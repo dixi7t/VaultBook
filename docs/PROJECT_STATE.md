@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-04 (app 1.66.0, data format 8)
+- Last update: 2026-12-04 (app 1.66.0, data format 8; EBITDA module phase 1 engine on branch claude/project-thread-aryoup)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -398,6 +398,13 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 ## 1.65.0 checkpoint (2026-11-27) — Citi card statements
 - The user attached a Citi Costco Anywhere Visa Business statement and asked for support in VaultBook and Statement Studio. The general reader found 116 of 118 lines, glued words, pulled the rewards panel and footer into descriptions and could not reconcile.
 - A Citi-only reader (readCitiCard) runs before the general reader and returns null for any other statement. On the client statement: 118 of 118 lines, both totals match. Fixture is made up (tests/fixtures/statements/citi-card-sample.pdf).
+
+## EBITDA phase 1 checkpoint (2026-12-04) — engine core (no UI yet)
+- Branch `claude/project-thread-aryoup` from main 2f3567c (1.66.0). Plan reviewed by the user; storage DEC-055. Research, rules and status: docs/EBITDA.md.
+- Files: `app/js/ebitda.js` (new engine: roles, suggestions, `Book.saveEbitdaMapping` with audit, `OB.ebitda.compute`), `app/tests/ebitda.tests.js` (EB-01..EB-12), `app/tests/run-node.js`, `app/tests/tests.html`, `app/index.src.html` (loads ebitda.js after taxreports.js), rebuilt `app/index.html` + bundle.
+- Tests: `node app/tests/run-node.js` 288 passed, 0 failed (276 before + 12 new). `build-site.py --check` up to date. Browser `tests/tests.html` in Chromium: 283 passed, 5 failed; the same 5 fail on unchanged main (271/5), all EB tests pass. `index.html` loads with no page errors and `OB.ebitda` present. e2e_playwright.py NOT RUN (Python Playwright not installed in this sandbox).
+- Risks: none to existing data (read-only engine; mapping is a new optional field). No version bump until the module has a UI.
+- Next action: phase 2 — adjustments (`company.ebitda.adjustments[]`, Draft→Submitted→Approved/Rejected, audit entries, attachments owned by adjustment id, 24-month recurrence check, double-count rules), then Adjusted EBITDA in `OB.ebitda.compute`.
 
 ## 1.66.0 checkpoint (2026-12-04) — Bank feed: Explorer-style selection, bulk payee, rule from search
 - Branch `claude/project-thread-j7g2m8`. First merged the user's local 1.65.x source (zip; bank .iif fixes in qbexport.js, Shift-range selection in ui-bankfeed.js, selection_ui.py) with GitHub 1.65.1 (lists fill width); that local release is logged as 1.65.2.

@@ -506,6 +506,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: js/vendor/statement-engine.js; Statement Studio V8.16.
 - Verification needed: the user imports the real statement.
 
+### DEC-055 — EBITDA data is an optional field on the company record
+- Date: 2026-12-04
+- Status: Accepted (user chose "Build, store on company record" after reviewing the EBITDA plan)
+- Context: the EBITDA module needs an account mapping, adjustments with approvals and forecast scenarios. Original transactions must never change.
+- Decision: store it as `company.ebitda` (optional field), like `company.reclassBatches` and `company.fixedAssets`. DATA_VERSION stays 8, IndexedDB stays v6. Every change writes a hash-chained audit entry with the previous state. Supporting files will use the attachments store.
+- Alternatives considered: a new `ebitda` object store (rejected: needs IndexedDB v7 and a migration for no benefit at this size).
+- Risks: the company record grows with many adjustments; Doc Center assumes an attachment owner is a transaction (check in phase 2).
+- Impact on requirements/tasks: docs/EBITDA.md; app/js/ebitda.js.
+- Verification needed: backup/restore round trip (Node EB-11 PASS); encrypted company round trip in the browser (phase 5).
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded

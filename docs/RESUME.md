@@ -437,3 +437,10 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 276/276; e2e 192/192; selection_ui 33/33; bankfeed_ui 43/43; qbo26_ui 47/47; feedengine_ui 11/11; bankplus_ui 19/19; hints_ui 12/12.
 - **Status:** NEEDS VERIFICATION (user review on the real company file).
 - **Next action:** cache `bankSuggestion` history per account (see PROJECT_STATE 1.66.0).
+
+### 2026-12-04 — EB — EBITDA module phase 1: engine core
+- **Change:** new `OB.ebitda` engine: P&L accounts mapped to interest/tax/depreciation/amortization roles (suggested, confirmed by the user, audited); standard EBITDA reconciled from net income with margin and month/quarter/year columns; cash basis labelled not GAAP.
+- **Files:** `app/js/ebitda.js`, `app/tests/ebitda.tests.js`, `app/tests/run-node.js`, `app/tests/tests.html`, `app/index.src.html`, `app/index.html`, `docs/EBITDA.md`, `docs/DECISIONS.md` (DEC-055).
+- **Verification:** Node 288/288; build --check OK; browser tests.html EB tests pass (5 pre-existing failures also on main); e2e NOT RUN (no Python Playwright here).
+- **Status:** PASS (engine); UI NOT STARTED.
+- **Next action:** phase 2 adjustments — see docs/EBITDA.md and PROJECT_STATE "EBITDA phase 1 checkpoint".

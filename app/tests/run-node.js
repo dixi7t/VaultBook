@@ -1,7 +1,7 @@
 /* global OB */
 /* Developer test runner: node tests/run-node.js  (the app itself needs no Node.js) */
 var path = require('path');
-['util', 'schema', 'crypto', 'ledger', 'reports', 'statements', 'backup', 'xlsx', 'pdf', 'report-model', 'invoice-layout', 'designer', 'workbook', 'importer', 'sample', 'qbimport', 'paste', 'qbexport', 'business', 'inventory', 'projects', 'doccenter', 'calendar', 'sales', 'taxreports', 'bankfeed', 'bankplus', 'registers', 'reclass', 'find', 'recon-report', 'paydays', 'qbsend', 'qbsync', 'qbfull', 'paystub', 'paydocs', 'intel', 'merchants', 'hints', 'close', 'qbupdate'].forEach(function (f) { require(path.join(__dirname, '..', 'js', f + '.js')); });
+['util', 'schema', 'crypto', 'ledger', 'reports', 'statements', 'backup', 'xlsx', 'pdf', 'report-model', 'invoice-layout', 'designer', 'workbook', 'importer', 'sample', 'qbimport', 'paste', 'qbexport', 'business', 'inventory', 'projects', 'doccenter', 'calendar', 'sales', 'taxreports', 'bankfeed', 'bankplus', 'registers', 'reclass', 'find', 'recon-report', 'paydays', 'qbsend', 'qbsync', 'qbfull', 'paystub', 'paydocs', 'intel', 'merchants', 'hints', 'close', 'qbupdate', 'ebitda'].forEach(function (f) { require(path.join(__dirname, '..', 'js', f + '.js')); });
 require('./engine.tests.js');
 require('./cpa.tests.js');
 require('./bankfeed.tests.js');
@@ -24,6 +24,7 @@ require('./sheets.tests.js');
 require('./paste.tests.js');
 require('./docs.tests.js');
 require('./calendar.tests.js');
+require('./ebitda.tests.js');
 var pass = 0, fail = 0;
 OB.runTests(function (r) {
   if (r.ok) { pass++; console.log('  ok   ' + r.name + ' (' + r.ms + 'ms)' + (r.info ? ' — ' + r.info : '')); }
