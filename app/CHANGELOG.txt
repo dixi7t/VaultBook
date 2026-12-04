@@ -1,6 +1,25 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.68.0  (2026-12-04)  Credit card feed
+-------------------------------------------------------------------------------
+  * New: Banking > Credit card feed (also in the Tools menu, the command
+    palette and Import). It opens the bank feed on your credit card account.
+    With no active Credit Card account, a "+ Add a credit card account" tile
+    sets one up.
+  * Card accounts read as cards: the page is titled Credit card feed, the
+    tile shows the Card balance, and the column reads Card description.
+  * Card payments: "PAYMENT THANK YOU" / "AUTOPAY" on a card is suggested as
+    a transfer from the bank account (an opposite line of the same amount
+    within 7 days, else the account used before, else your only bank
+    account); a bank line that pays a card is suggested as a transfer to the
+    card. When one side is posted, the other side is offered as a match to
+    that transfer, so a payment is never recorded twice.
+  * Refunds on a card are suggested to the expense account the same
+    merchant's charges go to (or the common-merchant category).
+  * These suggestions are "check" level: shown with a Card payment / Refund
+    badge, never auto-posted by Close the books.
+
 1.67.0  (2026-12-04)  EBITDA reporting (non-GAAP)
 -------------------------------------------------------------------------------
   * New: Reports > EBITDA (non-GAAP), and the EBITDA screen (dashboard,

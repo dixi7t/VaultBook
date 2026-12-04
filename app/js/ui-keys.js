@@ -247,7 +247,7 @@
       ['App and storage', route('#/settings?tab=storage')]] },
     O: { label: 'Import', items: () => [
       ['QuickBooks company files (migrate)', route('#/migrate')],
-      ['Bank feed', route('#/bankfeed')], ['Bank transactions file', route('#/bankfeed?import=1')],
+      ['Bank feed', route('#/bankfeed')], ['Credit card feed', route('#/bankfeed?cards=1')], ['Bank transactions file', route('#/bankfeed?import=1')],
       ['Bank statement (PDF)', route('#/pdfimport')],
       ['Accounts, customers, vendors (CSV)', route('#/settings?tab=data')]] },
     X: { label: 'Export', items: () => [

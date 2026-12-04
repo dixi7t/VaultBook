@@ -251,4 +251,37 @@
       }
     });
   });
+
+  test('BP-10 credit card feed (1.68): card payments suggested as transfers both ways, one transfer only; refunds to the merchant\'s expense', function () {
+    var b, ck, cc, sup, line = function (acct, txt) { return b.bankLinesFor(acct).find(function (l) { return l.description === txt; }); };
+    return newBook().then(function (x) {
+      b = x; ck = acc(b, 'Checking'); cc = acc(b, 'Business Credit Card'); sup = acc(b, 'Office Supplies & Software');
+      ok(OB.bankplus.isCardPayment('PAYMENT THANK YOU') && OB.bankplus.isCardPayment('AUTOPAY 241105') && !OB.bankplus.isCardPayment('AMAZON REFUND'), 'card payment wording');
+      ok(OB.bankplus.paysCard('AMEX EPAYMENT ACH PMT') && !OB.bankplus.paysCard('CHECKCARD PURCHASE VISA SHOP') && !OB.bankplus.paysCard('PAYMENT FROM ACME'), 'bank wording that pays a card');
+      return b.importBankLines(ck, rows([['2026-11-04', 'AMEX EPAYMENT ACH PMT', -50000], ['2026-11-04', 'CHECKCARD PURCHASE VISA SHOP', -1000]]), { fileName: 'bank.csv' });
+    }).then(function () { return b.importBankLines(cc, rows([['2026-11-01', 'AMAZON MARKETPLACE', -4520], ['2026-11-05', 'PAYMENT THANK YOU', 50000], ['2026-11-06', 'AMAZON REFUND', 1200]]), { fileName: 'card.csv' }); })
+      .then(function () {
+        var s1 = b.bankSuggestion(line(ck, 'AMEX EPAYMENT ACH PMT').id), s2 = b.bankSuggestion(line(cc, 'PAYMENT THANK YOU').id), s3 = b.bankSuggestion(line(ck, 'CHECKCARD PURCHASE VISA SHOP').id);
+        eq(s1.categoryId, cc, 'bank payment goes to the card'); eq(s1.source, 'cardPayment'); ok(/same|line on/.test(s1.reason) || /\$500\.00/.test(s1.reason), s1.reason);
+        eq(s2.categoryId, ck, 'card payment comes from the bank'); eq(s2.source, 'cardPayment');
+        ok(!s3 || s3.source !== 'cardPayment', 'a debit card purchase is not a card payment');
+        var s4 = b.bankSuggestion(line(cc, 'AMAZON REFUND').id); eq(s4 && s4.categoryId, sup, 'refund with no history: common merchant category'); eq(s4.source, 'refund');
+        return b.postBankLine(line(cc, 'AMAZON MARKETPLACE').id, { kind: 'add', categoryId: sup });
+      }).then(function () {
+        var s = b.bankSuggestion(line(cc, 'AMAZON REFUND').id); eq(s.categoryId, sup); ok(/usually/.test(s.reason), 'refund follows the merchant\'s charges: ' + s.reason);
+        return b.postBankLine(line(ck, 'AMEX EPAYMENT ACH PMT').id, { kind: 'add', categoryId: cc });
+      }).then(function () {
+        var best = b.bankCandidates(line(cc, 'PAYMENT THANK YOU').id).find(function (c) { return c.best; });
+        ok(best && best.kind === 'register', 'the posted bank side is the best match for the card payment');
+        eq(b.txById[best.txnId].type, 'transfer');
+        return b.postBankLine(line(cc, 'PAYMENT THANK YOU').id, { kind: 'match', txnId: best.txnId, splitIndex: best.splitIndex });
+      }).then(function () { return b.postBankLine(line(cc, 'AMAZON REFUND').id, { kind: 'add', categoryId: sup }); })
+      .then(function () {
+        eq(b.transactions.filter(function (t) { return t.type === 'transfer' && t.status === 'posted'; }).length, 1, 'one payment, one transfer');
+        eq(b.accountBalance(cc), 4520 - 50000 - 1200, 'card owes charges less payment and refund');
+        eq(b.accountBalance(ck), -50000);
+        var r = b.txById[line(cc, 'AMAZON REFUND').txnId]; eq(r.type, 'ccCredit', 'a refund on a card is a credit card credit');
+        clean(b);
+      });
+  });
 })(typeof window !== 'undefined' ? window : globalThis);

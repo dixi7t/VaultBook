@@ -297,6 +297,16 @@ VaultBook, plus how many lines wait for review.
 2. The preview shows how many lines are new, how many were already imported
    (skipped), and whether the running balance checks out. Add them to For
    review. Nothing is posted on import.
+   CREDIT CARDS (1.68): Banking -> Credit card feed opens the same feed on
+   your credit card account (or offers "+ Add a credit card account" when
+   there is none). Import the card's CSV, Excel, OFX/QFX/QBO or PDF the same
+   way; card files that show charges as positive are flipped for you.
+   Charges are Spent; payments and refunds are Received. A card payment
+   ("PAYMENT THANK YOU", "AUTOPAY") is suggested as a transfer from your bank
+   account, and a bank line that pays a card ("AMEX EPAYMENT") as a transfer
+   to the card. Post one side and the other side shows it as a match, so the
+   payment is recorded once. A refund is suggested to the expense account
+   the same merchant's charges go to.
 3. For review: each line shows a match (an entry you already recorded, the
    other side of a transfer, or an open invoice or bill for that amount) or a
    category from your rules or from what you used last time for that

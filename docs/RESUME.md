@@ -472,3 +472,10 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 309/309; ebitda_ui.js 47/47; build --check OK; e2e and axe NOT RUN (sandbox).
 - **Status:** NEEDS VERIFICATION (user review on a real file; e2e and axe on a full machine).
 - **Next action:** see PROJECT_STATE "1.67.0 checkpoint".
+
+### 2026-12-04 — BF — Credit card feed (1.68.0)
+- **Change:** Banking > Credit card feed (also Tools menu, palette, Import menu) opens the bank feed on a card; "+ Add a credit card account" tile when no active cc account; card wording (page title, tile "Card", "Card description"). Engine: card payments suggested as transfers (card ↔ bank, opposite line within 7 days, else history, else only account); refunds on a card suggested to the merchant's expense. Check-level only; the posted other side still wins as a register match, so a payment is recorded once.
+- **Files:** `app/js/bankplus.js`, `app/js/ui-bankfeed.js`, `app/js/ui-menubar.js`, `app/js/ui-nav.js`, `app/js/ui-palette.js`, `app/js/ui-keys.js`, `app/css/vault.css`, `app/js/schema.js`, `app/tests/bankplus.tests.js` (BP-10), `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`.
+- **Verification:** Node 310/310; e2e 192/192; build --check OK; manual Playwright run (card import, transfer suggestion both ways, match after bank side posted, add-card tile). axe NOT RUN.
+- **Status:** PASS (engine + e2e); NEEDS VERIFICATION with the user's real card file.
+- **Next action:** user imports a real card statement via Banking > Credit card feed and reviews payment/refund suggestions.
