@@ -399,6 +399,12 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - The user attached a Citi Costco Anywhere Visa Business statement and asked for support in VaultBook and Statement Studio. The general reader found 116 of 118 lines, glued words, pulled the rewards panel and footer into descriptions and could not reconcile.
 - A Citi-only reader (readCitiCard) runs before the general reader and returns null for any other statement. On the client statement: 118 of 118 lines, both totals match. Fixture is made up (tests/fixtures/statements/citi-card-sample.pdf).
 
+## EBITDA phase 3 checkpoint (2026-12-04) — comparisons (no UI yet)
+- Files: `app/js/ebitda.js` (`E.shift`, `E.change`, `E.insideAccounts`, `E.yoy`, `E.ttm`, `E.bridge`, `E.budgetVsActual`, `E.byClass`), `app/tests/ebitda.tests.js` (EB-25..EB-29), rebuilt bundle.
+- Rules: % change is n/m when the prior is zero or the sign flips; TTM = 12 full months ending with the as-of month, "partial" when the books start later; bridge steps = revenue, COGS, largest operating-expense accounts (default 8) + other, other income/expense kept inside EBITDA; budgeted EBITDA = budgeted net income + budgeted mapped amounts (missing role budgets warned); by class puts lines with no class in Unallocated.
+- Tests: Node 305 passed, 0 failed; build --check OK; browser tests.html EB tests pass (5 pre-existing failures as on main).
+- Next action: phase 4 forecast and pro forma scenarios (`company.ebitda.scenarios[]`, assumptions required, labels per EB-C17..C19).
+
 ## EBITDA phase 2 checkpoint (2026-12-04) — Adjusted EBITDA adjustments (no UI yet)
 - Branch `claude/project-thread-aryoup` (phase 1 pushed at 007c3a9). Details: docs/EBITDA.md "Data".
 - Files: `app/js/ebitda.js` (adjustments: categories, `saveEbitdaAdjustment`, submit/approve/reject/delete, `saveEbitdaOptions`, `OB.ebitda.reviewAdjustment`; `compute` now returns `adjustments`, `pending`, `adjustedEbitda`, `adjustedMargin`, checks EB-C06, EB-C08, EB-C02A), `app/js/projects.js` (addAttachment accepts an adjustment id as owner), `app/tests/ebitda.tests.js` (EB-13..EB-24), rebuilt `app/index.html` + bundle.

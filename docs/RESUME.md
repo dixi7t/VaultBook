@@ -451,3 +451,10 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 300/300; build --check OK; browser tests.html EB tests pass; e2e NOT RUN.
 - **Status:** PASS (engine); UI NOT STARTED.
 - **Next action:** phase 3 comparisons (see PROJECT_STATE "EBITDA phase 2 checkpoint").
+
+### 2026-12-04 — EB — EBITDA module phase 3: comparisons
+- **Change:** year over year, trailing twelve months (prior TTM, 12-point trend, partial flag), bridge, budget vs actual, by class; each ties back to `E.compute`.
+- **Files:** `app/js/ebitda.js`, `app/tests/ebitda.tests.js`, `app/index.html`, `docs/EBITDA.md`.
+- **Verification:** Node 305/305; build --check OK; e2e NOT RUN.
+- **Status:** PASS (engine); UI NOT STARTED.
+- **Next action:** phase 4 forecast and pro forma.

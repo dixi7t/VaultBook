@@ -386,6 +386,99 @@
     });
   });
 
+  /* ---------- Phase 3: comparisons ----------
+   * withPrior adds Q1 2025: invoice Services 8,000 (paid), rent 1,800, depreciation 400, interest 350.
+   * Q1 2025: net income 5,450.00, EBITDA 6,200.00. Q1 2026 (fixture): net income 5,950.00, EBITDA 7,850.00.
+   */
+  function withPrior() {
+    return fixture().then(function (f) {
+      var b = f.b, ck = acc(b, 'Checking'), cust = b.contacts[0].id;
+      return b.saveEbitdaMapping({ mapping: fullMapping(f) }).then(function () {
+        return b.saveTransactions([
+          { type: 'salesReceipt', date: '2025-01-15', contactId: cust, accountId: ck, lines: [{ accountId: acc(b, 'Services'), amount: '8000' }] },
+          { type: 'expense', date: '2025-01-20', accountId: ck, lines: [{ accountId: acc(b, 'Rent & Lease'), amount: '1800' }] },
+          { type: 'journal', date: '2025-02-28', jlines: [{ accountId: acc(b, 'Depreciation'), debit: '400' }, { accountId: acc(b, 'Accumulated Depreciation'), credit: '400' }] },
+          { type: 'expense', date: '2025-02-28', accountId: ck, lines: [{ accountId: acc(b, 'Interest Expense'), amount: '350' }] }]);
+      }).then(function () { return f; });
+    });
+  }
+  function row(r, label) { var x = r.rows.find(function (y) { return y.label === label; }); if (!x) throw new Error('No row ' + label); return x; }
+
+  test('EB-25 year over year: prior period, $ and % change, n/m rules', function () {
+    return withPrior().then(function (f) {
+      var r = E.yoy(f.b, Q1);
+      eq(r.prior.from, '2025-01-01'); eq(r.prior.to, '2025-03-31');
+      var e = row(r, 'EBITDA'); eq(e.current, 785000); eq(e.prior, 620000); eq(e.change.amount, 165000); eq(e.change.pct, 26.61);
+      eq(row(r, 'Net income (accrual basis)').prior, 545000);
+      eq(row(r, 'Add: Income tax expense').change.pct, null, 'prior zero: n/m');
+      eq(E.change(-100, 200).pct, null, 'sign flip: n/m'); eq(E.change(0, 200).pct, -100);
+      eq(E.shift('2024-02-01', '2024-02-29', -12).to, '2023-02-28', 'month end kept');
+    });
+  });
+
+  test('EB-26 bridge from last year: revenue, largest operating expense moves, ties to EBITDA', function () {
+    return withPrior().then(function (f) {
+      var r = E.bridge(f.b, Q1);
+      eq(r.start, 620000); eq(r.end, 785000);
+      eq(r.steps.map(function (s) { return s.label + ' ' + s.amount; }).join(' | '), 'Revenue 200000 | 6400 Rent & Lease -20000 | 6500 Taxes & Licenses -15000');
+      eq(r.steps[2].end, 785000); ok(r.checks.find(function (c) { return c.code === 'EB-BRIDGE'; }).ok);
+      var pp = E.bridge(f.b, { from: '2026-01-01', to: '2026-03-31', compare: 'pp' });
+      eq(pp.prior.from, '2025-10-01'); eq(pp.start, 0); eq(pp.end, 785000); ok(pp.ok || pp.checks.find(function (c) { return c.code === 'EB-BRIDGE'; }).ok);
+      var small = E.bridge(f.b, { from: Q1.from, to: Q1.to, maxSteps: 1 });
+      eq(small.steps.map(function (s) { return s.key; }).join(','), 'revenue,acct,opexOther'); eq(small.steps[2].amount, -15000);
+    });
+  });
+
+  test('EB-27 trailing twelve months, prior TTM, trend and partial flag', function () {
+    return withPrior().then(function (f) {
+      var r = E.ttm(f.b, { asOf: '2026-03-15' });
+      eq(r.from, '2025-04-01'); eq(r.to, '2026-03-31'); eq(r.partial, false);
+      eq(r.current.ebitda[0], 785000); eq(r.prior.ebitda[0], 620000); eq(r.change.amount, 165000);
+      eq(r.trend.length, 12); eq(r.trend[11].ebitda, 785000); eq(r.trend[0].month, '2025-04'); eq(r.trend[0].ebitda, 620000); eq(r.trend[0].partial, true);
+      var early = E.ttm(f.b, { asOf: '2025-06-30' }); eq(early.partial, true); ok(early.warnings.some(function (w) { return w.code === 'EB-TTM'; }));
+    });
+  });
+
+  test('EB-28 budget vs actual: budgeted EBITDA from the budget, over/under, missing budget lines flagged', function () {
+    return fixture().then(function (f) {
+      var b = f.b, am = {};
+      am[acc(b, 'Services')] = new Array(12).fill('3000'); am[acc(b, 'Rent & Lease')] = new Array(12).fill('2000'); am[acc(b, 'Depreciation')] = new Array(12).fill('200');
+      return b.saveEbitdaMapping({ mapping: fullMapping(f) }).then(function () { return b.saveBudget({ name: 'Plan 2026', fyStart: '2026-01-01', amounts: am }); }).then(function (bud) {
+        var r = E.budgetVsActual(b, { from: Q1.from, to: Q1.to, budgetId: bud.id });
+        var e = row(r, 'EBITDA'); eq(e.budget[0], 300000); eq(e.actual[0], 785000); eq(e.over[0], 485000); eq(e.pctOfBudget[0], 261.67);
+        eq(row(r, 'Net income (accrual basis)').budget[0], 240000); eq(row(r, 'Add: Depreciation').budget[0], 60000);
+        eq(r.warnings.filter(function (w) { return w.code === 'EB-BUDGET'; }).length, 4, 'interest expense, interest income, income tax, amortization');
+        ok(r.checks.find(function (c) { return c.code === 'EB-BUDGET-TIE'; }).ok);
+        var m = E.budgetVsActual(b, { from: Q1.from, to: Q1.to, budgetId: bud.id, columns: 'month' });
+        eq(row(m, 'EBITDA').budget[0], 100000); eq(row(m, 'EBITDA').budget[3], 300000);
+        b.budgets = []; eq(E.budgetVsActual(b, Q1).none, true);
+      });
+    });
+  });
+
+  test('EB-29 by class: class columns plus Unallocated tie to company EBITDA', function () {
+    return fixture().then(function (f) {
+      var b = f.b, east, west, ck = acc(b, 'Checking');
+      return b.saveCompany({ useClasses: true }).then(function () { return b.saveClass({ name: 'East' }); })
+        .then(function (c) { east = c; return b.saveClass({ name: 'West' }); })
+        .then(function (c) { west = c; return b.saveEbitdaMapping({ mapping: fullMapping(f) }); })
+        .then(function () {
+          return b.saveTransactions([
+            { type: 'salesReceipt', date: '2026-04-10', contactId: b.contacts[0].id, accountId: ck, lines: [{ accountId: acc(b, 'Services'), amount: '5000', classId: east.id }] },
+            { type: 'expense', date: '2026-04-11', accountId: ck, lines: [{ accountId: acc(b, 'Rent & Lease'), amount: '1000', classId: west.id }] },
+            { type: 'expense', date: '2026-04-12', accountId: ck, lines: [{ accountId: acc(b, 'Interest Expense'), amount: '100' }] }]);
+        })
+        .then(function () {
+          var r = E.byClass(b, { from: '2026-04-01', to: '2026-04-30' });
+          eq(r.columns.map(function (c) { return c.label + ':' + c.netIncome + '/' + c.ebitda; }).join(' '), 'East:500000/500000 West:-100000/-100000 Unallocated:-10000/0');
+          eq(r.total.ebitda, 400000); eq(r.total.netIncome, 390000); eq(r.columns[0].margin, 100); eq(r.columns[1].margin, null);
+          ok(r.checks.find(function (c) { return c.code === 'EB-CLASS-TIE'; }).ok);
+          var all = E.byClass(b, { from: '2026-01-01', to: '2026-04-30', basis: 'cash' });
+          eq(all.total.ebitda, E.compute(b, { from: '2026-01-01', to: '2026-04-30', basis: 'cash' }).ebitda[0]);
+        });
+    });
+  });
+
   test('EB-12 invalid period refused', function () {
     return fixture().then(function (f) {
       var threw = false; try { E.compute(f.b, { from: '2026-03-31', to: '2026-01-01' }); } catch (e) { threw = /valid period/.test(e.message); }

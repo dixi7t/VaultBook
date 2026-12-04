@@ -57,7 +57,7 @@ linked account, the approved adjustment is left out and listed with the reason.
 |---|---|---|
 | 1 | Engine core: mapping roles/suggestions/save with audit; standard EBITDA, reconciliation, margin, month/quarter/year columns, cash-basis label, checks EB-C01..C03, warnings | PASS (Node EB-01..EB-12) — no UI yet |
 | 2 | Adjustments: workflow, approval, attachments, recurrence check (EB-C13), recurring-opex warning (EB-C15), double counting (EB-C08), Adjusted EBITDA, SEC profile + usefulness statement (EB-C12) | PASS (Node EB-13..EB-24) — no UI yet |
-| 3 | YoY, TTM, bridge, budget vs actual, by class | NOT STARTED |
+| 3 | YoY (`E.yoy`), TTM with prior TTM and trend (`E.ttm`), bridge (`E.bridge`, py or pp), budget vs actual (`E.budgetVsActual`), by class (`E.byClass`) — each with a tie-out check | PASS (Node EB-25..EB-29) — no UI yet |
 | 4 | Forecast and pro forma scenarios | NOT STARTED |
 | 5 | Dashboard, mapping screen, adjustment register, report pages, drill-down | NOT STARTED |
 | 6 | PDF / Excel / CSV exports | NOT STARTED |

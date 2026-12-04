@@ -422,4 +422,170 @@
       ]
     };
   };
+  /* ====================== Comparisons: YoY, TTM, bridge, budget vs actual, by class ======================
+   * All built on E.compute or on the same identity: EBITDA = Σ over accounts kept inside EBITDA of (−raw amount),
+   * because net income = Σ(−raw) over all P&L accounts and the add-backs cancel exactly the mapped accounts.
+   */
+  /** Shift a date range by n months, keeping month ends at month ends. */
+  E.shift = function (from, to, n) {
+    var t = U.addMonths(to, n);
+    if (to === U.monthEnd(to)) t = U.monthEnd(t);
+    return { from: U.addMonths(from, n), to: t };
+  };
+  E.change = function (cur, prior) {
+    return { amount: cur - prior, pct: prior === 0 || (prior < 0) !== (cur < 0) && cur !== 0 ? null : Math.round((cur - prior) / Math.abs(prior) * 10000) / 100 };
+  };
+  /** Accounts whose activity stays inside EBITDA (i.e. not added back). */
+  E.insideAccounts = function (book) {
+    var set = E.settings(book);
+    return book.accounts.filter(function (a) { var r = set.mapping[a.id]; return S.isPL(a.type) && (!r || (r === 'interestIncome' && set.interestIncome === 'ignore')); });
+  };
+
+  /** Year-over-year: the period and the same period a year earlier. */
+  E.yoy = function (book, opts) {
+    var p = E.shift(opts.from, opts.to, -12);
+    var cur = E.compute(book, { from: opts.from, to: opts.to, basis: opts.basis }), pri = E.compute(book, { from: p.from, to: p.to, basis: opts.basis });
+    var row = function (label, c, q, kind) { return { label: label, kind: kind || 'amount', current: c, prior: q, change: kind === 'pct' ? { amount: c === null || q === null ? null : Math.round((c - q) * 100) / 100, pct: null } : E.change(c, q) }; };
+    var rows = [row(cur.netIncomeLabel, cur.netIncome[0], pri.netIncome[0])];
+    cur.lines.forEach(function (l, k) { rows.push(row(l.label, l.values[0], pri.lines[k].values[0])); });
+    rows.push(row('EBITDA', cur.ebitda[0], pri.ebitda[0], 'total'));
+    var adjCur = cur.adjustedEbitda[0] - cur.ebitda[0], adjPri = pri.adjustedEbitda[0] - pri.ebitda[0];
+    rows.push(row('Approved adjustments', adjCur, adjPri));
+    rows.push(row('Adjusted EBITDA', cur.adjustedEbitda[0], pri.adjustedEbitda[0], 'total'));
+    rows.push(row('Total revenue', cur.revenue[0], pri.revenue[0]));
+    rows.push(row('EBITDA margin %', cur.margin[0], pri.margin[0], 'pct'));
+    rows.push(row('Adjusted EBITDA margin %', cur.adjustedMargin[0], pri.adjustedMargin[0], 'pct'));
+    return { title: 'EBITDA — Year over Year', current: { from: opts.from, to: opts.to }, prior: p, rows: rows, cur: cur, pri: pri,
+      warnings: cur.warnings.concat(pri.warnings.filter(function (w) { return w.code !== 'EB-C22'; })), checks: cur.checks.concat(pri.checks), ok: cur.ok && pri.ok };
+  };
+
+  /** Trailing twelve months ending with the month of asOf, the prior TTM and a 12-point TTM trend. */
+  E.ttm = function (book, opts) {
+    var end = U.monthEnd(opts.asOf), from = U.monthStart(U.addMonths(end, -11));
+    var first = book.posted().reduce(function (m, t) { return !m || t.date < m ? t.date : m; }, '');
+    var cur = E.compute(book, { from: from, to: end, basis: opts.basis });
+    var p = E.shift(from, end, -12), pri = E.compute(book, { from: p.from, to: p.to, basis: opts.basis });
+    var trend = [];
+    for (var k = 11; k >= 0; k--) {
+      var e = U.monthEnd(U.addMonths(end, -k)), s = U.monthStart(U.addMonths(e, -11)), r = E.compute(book, { from: s, to: e, basis: opts.basis });
+      trend.push({ month: e.slice(0, 7), from: s, to: e, ebitda: r.ebitda[0], adjustedEbitda: r.adjustedEbitda[0], partial: !first || first > s });
+    }
+    var partial = !first || first > from;
+    var w = cur.warnings.slice();
+    if (partial) w.push({ code: 'EB-TTM', level: 'warn', text: 'Partial TTM: the books start ' + (first ? U.fmtDate(first) : '(no transactions)') + ', after the start of the twelve months (' + U.fmtDate(from) + ').' });
+    return { title: 'EBITDA — Trailing Twelve Months', from: from, to: end, partial: partial, current: cur, prior: pri, priorRange: p,
+      change: E.change(cur.ebitda[0], pri.ebitda[0]), adjustedChange: E.change(cur.adjustedEbitda[0], pri.adjustedEbitda[0]), trend: trend, warnings: w, checks: cur.checks, ok: cur.ok };
+  };
+
+  /**
+   * Bridge (waterfall) from the comparison period's EBITDA to this period's.
+   * opts: { from, to, basis, compare: 'py' (same period last year, default) | 'pp' (previous period of equal months), maxSteps (default 8) }
+   * Steps: revenue, cost of goods sold, the largest operating-expense movements by account, other operating expenses,
+   * other income and expense kept inside EBITDA. Positive step = raises EBITDA.
+   */
+  E.bridge = function (book, opts) {
+    var basis = R.basis(book, opts), ent = R.entries(book, basis);
+    var months = (+opts.to.slice(0, 4) - +opts.from.slice(0, 4)) * 12 + (+opts.to.slice(5, 7) - +opts.from.slice(5, 7)) + 1;
+    var p = opts.compare === 'pp' ? E.shift(opts.from, opts.to, -months) : E.shift(opts.from, opts.to, -12);
+    var cur = E.compute(book, { from: opts.from, to: opts.to, basis: basis }), pri = E.compute(book, { from: p.from, to: p.to, basis: basis });
+    var groups = { income: 0, cogs: 0, oi: 0, oe: 0 }, opex = [];
+    E.insideAccounts(book).forEach(function (a) {
+      var d = -(R.rawSum(ent[a.id], opts.from, opts.to) - R.rawSum(ent[a.id], p.from, p.to));
+      if (!d) return;
+      if (a.type === 'expense') opex.push({ accountId: a.id, label: book.accountLabel(a.id), amount: d });
+      else if (a.type === 'income') groups.income += d; else if (a.type === 'cogs') groups.cogs += d; else if (a.type === 'oi') groups.oi += d; else groups.oe += d;
+    });
+    opex.sort(function (x, y) { return Math.abs(y.amount) - Math.abs(x.amount) || x.label.localeCompare(y.label); });
+    var max = opts.maxSteps || 8, top = opex.slice(0, max), rest = U.sum(opex.slice(max), function (x) { return x.amount; });
+    var steps = [];
+    if (groups.income) steps.push({ key: 'revenue', label: 'Revenue', amount: groups.income });
+    if (groups.cogs) steps.push({ key: 'cogs', label: 'Cost of goods sold', amount: groups.cogs });
+    top.forEach(function (x) { steps.push({ key: 'acct', label: x.label, accountId: x.accountId, amount: x.amount }); });
+    if (rest) steps.push({ key: 'opexOther', label: 'Other operating expenses', amount: rest, accountIds: opex.slice(max).map(function (x) { return x.accountId; }) });
+    if (groups.oi || groups.oe) steps.push({ key: 'other', label: 'Other income and expense (inside EBITDA)', amount: groups.oi + groups.oe });
+    var run = pri.ebitda[0];
+    steps.forEach(function (s) { s.start = run; run += s.amount; s.end = run; });
+    var ok = run === cur.ebitda[0];
+    return { title: 'EBITDA Bridge', current: { from: opts.from, to: opts.to }, prior: p, compare: opts.compare === 'pp' ? 'pp' : 'py', basis: basis,
+      start: pri.ebitda[0], end: cur.ebitda[0], steps: steps,
+      checks: cur.checks.concat([{ code: 'EB-BRIDGE', ok: ok, text: 'Prior EBITDA plus every bridge step equals this period’s EBITDA.' }]),
+      warnings: cur.warnings, ok: cur.ok && ok,
+      reconciliation: cur };
+  };
+
+  /** Budget vs actual. Budgeted EBITDA = budgeted net income + budgeted amounts on mapped accounts (same roles and signs). */
+  E.budgetVsActual = function (book, opts) {
+    var budget = (book.budgets || []).find(function (b) { return b.id === opts.budgetId && !b.deleted; }) || (book.activeBudgets ? book.activeBudgets()[0] : null);
+    var act = E.compute(book, { from: opts.from, to: opts.to, columns: opts.columns, basis: opts.basis }), set = E.settings(book);
+    var warnings = act.warnings.slice();
+    if (!budget) return { title: 'EBITDA — Budget vs. Actual', none: true, actual: act, warnings: warnings.concat([{ code: 'EB-BUDGET', level: 'block', text: 'There is no budget. Create one under Budgets first.' }]), checks: act.checks, ok: false };
+    var cols = act.columns.map(function (c) {
+      var m = R.budgetMap(book, budget, c.from, c.to).values, ni = 0, rev = 0, roles = {};
+      Object.keys(m).forEach(function (id) {
+        var a = book.accById[id]; if (!a || !S.isPL(a.type)) return;
+        var side = sideOf(a.type), v = m[id];
+        ni += side === 'income' ? v : -v;
+        if (a.type === 'income') rev += v;
+        var r = set.mapping[id]; if (r) roles[r] = (roles[r] || 0) + v;
+      });
+      var lines = E.ROLES.map(function (r) { return r.id === 'interestIncome' && set.interestIncome === 'ignore' ? 0 : r.sign * (roles[r.id] || 0); });
+      var e = ni + U.sum(lines, function (v) { return v; });
+      return { netIncome: ni, lines: lines, ebitda: e, revenue: rev, margin: E.margin(e, rev) };
+    });
+    E.ROLES.forEach(function (r, k) {
+      var hasActual = act.lines[k].values.some(Boolean), hasBudget = cols.some(function (c) { return c.lines[k]; });
+      if (hasActual && !hasBudget) warnings.push({ code: 'EB-BUDGET', level: 'warn', text: 'The budget has nothing for ' + r.label.toLowerCase() + ', so budgeted EBITDA treats it as zero.' });
+    });
+    if (budget.classId) warnings.push({ code: 'EB-BUDGET', level: 'info', text: 'This budget is for one class, but actuals here are for the whole company.' });
+    var rows = [
+      { label: act.netIncomeLabel, actual: act.netIncome, budget: cols.map(function (c) { return c.netIncome; }) }
+    ];
+    act.lines.forEach(function (l, k) { rows.push({ label: l.label, actual: l.values, budget: cols.map(function (c) { return c.lines[k]; }) }); });
+    rows.push({ label: 'EBITDA', total: true, actual: act.ebitda, budget: cols.map(function (c) { return c.ebitda; }) });
+    rows.push({ label: 'Total revenue', actual: act.revenue, budget: cols.map(function (c) { return c.revenue; }) });
+    rows.forEach(function (r) {
+      r.over = r.actual.map(function (v, k) { return v - r.budget[k]; });
+      r.pctOfBudget = r.actual.map(function (v, k) { return r.budget[k] > 0 ? Math.round(v / r.budget[k] * 10000) / 100 : null; });
+    });
+    var budOk = cols.every(function (c) { return c.ebitda === c.netIncome + U.sum(c.lines, function (v) { return v; }); });
+    return { title: 'EBITDA — Budget vs. Actual', budgetId: budget.id, budgetName: budget.name, columns: act.columns, rows: rows, actual: act, budget: cols,
+      margin: { actual: act.margin, budget: cols.map(function (c) { return c.margin; }) }, warnings: warnings,
+      checks: act.checks.concat([{ code: 'EB-BUDGET-TIE', ok: budOk, text: 'Budgeted net income plus budgeted add-backs equals budgeted EBITDA.' }]), ok: act.ok && budOk };
+  };
+
+  /** EBITDA by class (department, location or job): one column per class used, plus Unallocated and Total (ties to E.compute). */
+  E.byClass = function (book, opts) {
+    var basis = R.basis(book, opts), ent = R.entries(book, basis), set = E.settings(book), tot = E.compute(book, { from: opts.from, to: opts.to, basis: basis });
+    var keys = {}, acc = function () { return { ni: 0, rev: 0, roles: {} }; }, by = {};
+    book.accounts.forEach(function (a) {
+      if (!S.isPL(a.type)) return;
+      (ent[a.id] || []).forEach(function (e) {
+        if (e.t.date < opts.from || e.t.date > opts.to) return;
+        var k = e.s.classId && book.classById[e.s.classId] ? e.s.classId : '';
+        var b = by[k] = by[k] || acc(); keys[k] = 1;
+        b.ni -= e.s.amount;
+        if (a.type === 'income') b.rev -= e.s.amount;
+        var r = set.mapping[a.id]; if (r) b.roles[r] = (b.roles[r] || 0) + (E.ROLE[r].side === 'income' ? -e.s.amount : e.s.amount);
+      });
+    });
+    var ids = Object.keys(keys).filter(Boolean).sort(function (x, y) { return book.classFullName(x).localeCompare(book.classFullName(y)); });
+    if (keys['']) ids.push('');
+    var col = function (k) {
+      var b = by[k] || acc();
+      var lines = E.ROLES.map(function (r) { return r.id === 'interestIncome' && set.interestIncome === 'ignore' ? 0 : r.sign * (b.roles[r.id] || 0); });
+      var e = b.ni + U.sum(lines, function (v) { return v; });
+      return { classId: k, label: k ? book.classFullName(k) : 'Unallocated', netIncome: b.ni, lines: lines, ebitda: e, revenue: b.rev, margin: E.margin(e, b.rev) };
+    };
+    var cols = ids.map(col);
+    var sum = function (f) { return U.sum(cols, f); };
+    var total = { classId: null, label: 'Total', netIncome: sum(function (c) { return c.netIncome; }), lines: E.ROLES.map(function (r, k) { return sum(function (c) { return c.lines[k]; }); }), ebitda: sum(function (c) { return c.ebitda; }), revenue: sum(function (c) { return c.revenue; }) };
+    total.margin = E.margin(total.ebitda, total.revenue);
+    var tieOk = total.ebitda === tot.ebitda[0] && total.netIncome === tot.netIncome[0];
+    var warnings = tot.warnings.slice();
+    if (!book.company.useClasses) warnings.push({ code: 'EB-CLASS', level: 'info', text: 'Class tracking is off in Settings > Features, so everything is Unallocated.' });
+    if (keys['']) warnings.push({ code: 'EB-CLASS', level: 'info', text: 'Lines without a class (often interest and income taxes) are shown as Unallocated.' });
+    return { title: 'EBITDA by Class', from: opts.from, to: opts.to, basis: basis, columns: cols, total: total, roles: E.ROLES.map(function (r) { return r.short; }),
+      checks: tot.checks.concat([{ code: 'EB-CLASS-TIE', ok: tieOk, text: 'The class columns add up to the company’s net income and EBITDA.' }]), warnings: warnings, ok: tot.ok && tieOk };
+  };
+
 })(typeof window !== 'undefined' ? window : globalThis);
