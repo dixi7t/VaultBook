@@ -6,9 +6,9 @@
 
   /* ---------- attachments ---------- */
   Book.ATTACH_MAX = 4 * 1024 * 1024; // bytes per file (kept in the company's books and backups)
-  /** Attach a file (data URL) to a transaction, contact or fixed asset. */
+  /** Attach a file (data URL) to a transaction, contact, fixed asset or EBITDA adjustment (supporting document). */
   Book.prototype.addAttachment = function (input) {
-    var self = this, owner = input.ownerId && (this.txById[input.ownerId] || this.contactById[input.ownerId] || this.fixedAssetById(input.ownerId));
+    var self = this, owner = input.ownerId && (this.txById[input.ownerId] || this.contactById[input.ownerId] || this.fixedAssetById(input.ownerId) || (this.ebitdaAdjustmentById ? this.ebitdaAdjustmentById(input.ownerId) : null));
     if (!owner) return Promise.reject(LedgerError('Save the transaction before attaching files.'));
     var m = String(input.dataUrl || '').match(/^data:([\w.+\/-]+)?(;base64)?,/);
     if (!m) return Promise.reject(LedgerError('That file could not be read.'));

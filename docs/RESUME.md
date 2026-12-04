@@ -437,3 +437,38 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 276/276; e2e 192/192; selection_ui 33/33; bankfeed_ui 43/43; qbo26_ui 47/47; feedengine_ui 11/11; bankplus_ui 19/19; hints_ui 12/12.
 - **Status:** NEEDS VERIFICATION (user review on the real company file).
 - **Next action:** cache `bankSuggestion` history per account (see PROJECT_STATE 1.66.0).
+
+### 2026-12-04 — EB — EBITDA module phase 1: engine core
+- **Change:** new `OB.ebitda` engine: P&L accounts mapped to interest/tax/depreciation/amortization roles (suggested, confirmed by the user, audited); standard EBITDA reconciled from net income with margin and month/quarter/year columns; cash basis labelled not GAAP.
+- **Files:** `app/js/ebitda.js`, `app/tests/ebitda.tests.js`, `app/tests/run-node.js`, `app/tests/tests.html`, `app/index.src.html`, `app/index.html`, `docs/EBITDA.md`, `docs/DECISIONS.md` (DEC-055).
+- **Verification:** Node 288/288; build --check OK; browser tests.html EB tests pass (5 pre-existing failures also on main); e2e NOT RUN (no Python Playwright here).
+- **Status:** PASS (engine); UI NOT STARTED.
+- **Next action:** phase 2 adjustments — see docs/EBITDA.md and PROJECT_STATE "EBITDA phase 1 checkpoint".
+
+### 2026-12-04 — EB — EBITDA module phase 2: adjustments and Adjusted EBITDA
+- **Change:** add-backs with draft → submitted → approved/rejected workflow, named approver, supporting documents, linked or manual amounts, double-count and two-year recurrence checks, SEC registrant profile; Adjusted EBITDA includes approved items only.
+- **Files:** `app/js/ebitda.js`, `app/js/projects.js`, `app/tests/ebitda.tests.js`, `app/index.html`, `docs/EBITDA.md`.
+- **Verification:** Node 300/300; build --check OK; browser tests.html EB tests pass; e2e NOT RUN.
+- **Status:** PASS (engine); UI NOT STARTED.
+- **Next action:** phase 3 comparisons (see PROJECT_STATE "EBITDA phase 2 checkpoint").
+
+### 2026-12-04 — EB — EBITDA module phase 3: comparisons
+- **Change:** year over year, trailing twelve months (prior TTM, 12-point trend, partial flag), bridge, budget vs actual, by class; each ties back to `E.compute`.
+- **Files:** `app/js/ebitda.js`, `app/tests/ebitda.tests.js`, `app/index.html`, `docs/EBITDA.md`.
+- **Verification:** Node 305/305; build --check OK; e2e NOT RUN.
+- **Status:** PASS (engine); UI NOT STARTED.
+- **Next action:** phase 4 forecast and pro forma.
+
+### 2026-12-04 — EB — EBITDA module phase 4: forecast and pro forma
+- **Change:** saved forecast and pro forma scenarios with required assumptions, forecast reconciliation or disclosed reason, standalone pro forma schedule and CPA-status labels.
+- **Files:** `app/js/ebitda.js`, `app/tests/ebitda.tests.js`, `app/index.html`, `docs/EBITDA.md`.
+- **Verification:** Node 309/309; build --check OK; e2e NOT RUN.
+- **Status:** PASS (engine); UI NOT STARTED.
+- **Next action:** phase 5 screens (see PROJECT_STATE "EBITDA phase 4 checkpoint").
+
+### 2026-12-04 — EB — EBITDA module screens, exports and validation (1.67.0)
+- **Change:** EBITDA dashboard, mapping, adjustments workflow, forecast & pro forma and presentation screens; 10 report pages with drill-down and CSV/Excel/PDF; validation results document; user guide and changelog.
+- **Files:** `app/js/ui-ebitda.js`, `app/js/ui-reports.js`, `app/css/reports.css`, `app/index.src.html`, `app/js/schema.js`, `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`, `app/tests/dev/ebitda_ui.js`, `docs/EBITDA*.md`.
+- **Verification:** Node 309/309; ebitda_ui.js 47/47; build --check OK; e2e and axe NOT RUN (sandbox).
+- **Status:** NEEDS VERIFICATION (user review on a real file; e2e and axe on a full machine).
+- **Next action:** see PROJECT_STATE "1.67.0 checkpoint".

@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-04 (app 1.66.0, data format 8)
+- Last update: 2026-12-04 (app 1.67.0 EBITDA module on branch claude/project-thread-aryoup, data format 8)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -398,6 +398,39 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 ## 1.65.0 checkpoint (2026-11-27) — Citi card statements
 - The user attached a Citi Costco Anywhere Visa Business statement and asked for support in VaultBook and Statement Studio. The general reader found 116 of 118 lines, glued words, pulled the rewards panel and footer into descriptions and could not reconcile.
 - A Citi-only reader (readCitiCard) runs before the general reader and returns null for any other statement. On the client statement: 118 of 118 lines, both totals match. Fixture is made up (tests/fixtures/statements/citi-card-sample.pdf).
+
+## 1.67.0 checkpoint (2026-12-04) — EBITDA reporting module (phases 5–7: screens, exports, validation)
+- Branch `claude/project-thread-aryoup`. Files: `app/js/ui-ebitda.js` (new), `app/js/ui-reports.js` (`UI.REPORT_RENDER` exposed), `app/css/reports.css` (EBITDA styles), `app/index.src.html` (loads ui-ebitda.js after ui-charts.js), `app/js/schema.js` (1.67.0), `app/CHANGELOG.txt`, `app/USER_GUIDE.txt` §17, `app/tests/dev/ebitda_ui.js` (new, Node Playwright), `docs/EBITDA.md`, `docs/EBITDA_VALIDATION.md` (new), rebuilt `app/index.html` + bundles.
+- Tests: Node 309/309; `node app/tests/dev/ebitda_ui.js` 47/47 (mapping, reports, adjustment workflow, drill-down, CSV/Excel/PDF content, scenarios, SEC profile, audit and integrity); build --check OK; tests.html 304/5 (5 pre-existing). Smoke of 16 routes incl. Doc Center with an adjustment-owned file: no page errors. NOT RUN: e2e_playwright.py, a11y_audit.py (no Python Playwright/axe here).
+- Bug found and fixed by the UI test: the adjustment window stayed open over the next page after following a link; it now closes on navigation.
+- Risks: approval is a typed-name attestation; Doc Center does not list adjustment-owned files in its inbox (by design, like transaction files).
+- Next action: user review of the module on a real company file; then run e2e_playwright.py and the axe audit on a machine with Python Playwright; open a PR when the user asks.
+
+## EBITDA phase 4 checkpoint (2026-12-04) — forecast and pro forma (no UI yet)
+- Files: `app/js/ebitda.js` (`saveEbitdaScenario`, `deleteEbitdaScenario`, `E.cleanScenario`, `E.scenario`, `E.SCENARIO_LABEL`), `app/tests/ebitda.tests.js` (EB-30..EB-33), rebuilt bundle.
+- Rules: at least one written assumption (EB-C19); forecast must reconcile to forecast net income or disclose why not (EB-C17); pro forma is a standalone schedule labelled "not pro forma financial information under Regulation S-X Article 11" (EB-C18); every pro forma item needs an assumption; labels say not examined, reviewed or compiled by a CPA.
+- Tests: Node 309 passed, 0 failed; build --check OK; browser tests.html EB tests pass (5 pre-existing failures as on main).
+- Next action: phase 5 screens — `app/js/ui-ebitda.js`: route `#/ebitda` dashboard, mapping screen, adjustment register with submit/approve/reject and `UI.attachCard`, report pages for the 13 reports via `UI.REPORTS` group "EBITDA (non-GAAP)", drill-down to transactions; load after ui-reports.js.
+
+## EBITDA phase 3 checkpoint (2026-12-04) — comparisons (no UI yet)
+- Files: `app/js/ebitda.js` (`E.shift`, `E.change`, `E.insideAccounts`, `E.yoy`, `E.ttm`, `E.bridge`, `E.budgetVsActual`, `E.byClass`), `app/tests/ebitda.tests.js` (EB-25..EB-29), rebuilt bundle.
+- Rules: % change is n/m when the prior is zero or the sign flips; TTM = 12 full months ending with the as-of month, "partial" when the books start later; bridge steps = revenue, COGS, largest operating-expense accounts (default 8) + other, other income/expense kept inside EBITDA; budgeted EBITDA = budgeted net income + budgeted mapped amounts (missing role budgets warned); by class puts lines with no class in Unallocated.
+- Tests: Node 305 passed, 0 failed; build --check OK; browser tests.html EB tests pass (5 pre-existing failures as on main).
+- Next action: phase 4 forecast and pro forma scenarios (`company.ebitda.scenarios[]`, assumptions required, labels per EB-C17..C19).
+
+## EBITDA phase 2 checkpoint (2026-12-04) — Adjusted EBITDA adjustments (no UI yet)
+- Branch `claude/project-thread-aryoup` (phase 1 pushed at 007c3a9). Details: docs/EBITDA.md "Data".
+- Files: `app/js/ebitda.js` (adjustments: categories, `saveEbitdaAdjustment`, submit/approve/reject/delete, `saveEbitdaOptions`, `OB.ebitda.reviewAdjustment`; `compute` now returns `adjustments`, `pending`, `adjustedEbitda`, `adjustedMargin`, checks EB-C06, EB-C08, EB-C02A), `app/js/projects.js` (addAttachment accepts an adjustment id as owner), `app/tests/ebitda.tests.js` (EB-13..EB-24), rebuilt `app/index.html` + bundle.
+- Tests: Node 300 passed, 0 failed. Mutation check: including unapproved adjustments fails 2 tests; removing the double-count guard fails 1. build --check OK. Browser tests.html 295 passed / 5 failed (same 5 as main). index.html loads, no page errors. e2e NOT RUN (no Python Playwright).
+- Risks: approval is a named attestation (single-user app; review item 6). Recurrence check compares by category and account only.
+- Next action: phase 3 — year-over-year, TTM, bridge, budget vs actual and by-class in `OB.ebitda` (reuse `compute` per column set; budgets via `R.budgetMap` in js/statements.js:75; class via `split.classId`).
+
+## EBITDA phase 1 checkpoint (2026-12-04) — engine core (no UI yet)
+- Branch `claude/project-thread-aryoup` from main 2f3567c (1.66.0). Plan reviewed by the user; storage DEC-055. Research, rules and status: docs/EBITDA.md.
+- Files: `app/js/ebitda.js` (new engine: roles, suggestions, `Book.saveEbitdaMapping` with audit, `OB.ebitda.compute`), `app/tests/ebitda.tests.js` (EB-01..EB-12), `app/tests/run-node.js`, `app/tests/tests.html`, `app/index.src.html` (loads ebitda.js after taxreports.js), rebuilt `app/index.html` + bundle.
+- Tests: `node app/tests/run-node.js` 288 passed, 0 failed (276 before + 12 new). `build-site.py --check` up to date. Browser `tests/tests.html` in Chromium: 283 passed, 5 failed; the same 5 fail on unchanged main (271/5), all EB tests pass. `index.html` loads with no page errors and `OB.ebitda` present. e2e_playwright.py NOT RUN (Python Playwright not installed in this sandbox).
+- Risks: none to existing data (read-only engine; mapping is a new optional field). No version bump until the module has a UI.
+- Next action: phase 2 — adjustments (`company.ebitda.adjustments[]`, Draft→Submitted→Approved/Rejected, audit entries, attachments owned by adjustment id, 24-month recurrence check, double-count rules), then Adjusted EBITDA in `OB.ebitda.compute`.
 
 ## 1.66.0 checkpoint (2026-12-04) — Bank feed: Explorer-style selection, bulk payee, rule from search
 - Branch `claude/project-thread-j7g2m8`. First merged the user's local 1.65.x source (zip; bank .iif fixes in qbexport.js, Shift-range selection in ui-bankfeed.js, selection_ui.py) with GitHub 1.65.1 (lists fill width); that local release is logged as 1.65.2.
