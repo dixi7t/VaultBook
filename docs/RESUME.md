@@ -444,3 +444,10 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 288/288; build --check OK; browser tests.html EB tests pass (5 pre-existing failures also on main); e2e NOT RUN (no Python Playwright here).
 - **Status:** PASS (engine); UI NOT STARTED.
 - **Next action:** phase 2 adjustments — see docs/EBITDA.md and PROJECT_STATE "EBITDA phase 1 checkpoint".
+
+### 2026-12-04 — EB — EBITDA module phase 2: adjustments and Adjusted EBITDA
+- **Change:** add-backs with draft → submitted → approved/rejected workflow, named approver, supporting documents, linked or manual amounts, double-count and two-year recurrence checks, SEC registrant profile; Adjusted EBITDA includes approved items only.
+- **Files:** `app/js/ebitda.js`, `app/js/projects.js`, `app/tests/ebitda.tests.js`, `app/index.html`, `docs/EBITDA.md`.
+- **Verification:** Node 300/300; build --check OK; browser tests.html EB tests pass; e2e NOT RUN.
+- **Status:** PASS (engine); UI NOT STARTED.
+- **Next action:** phase 3 comparisons (see PROJECT_STATE "EBITDA phase 2 checkpoint").

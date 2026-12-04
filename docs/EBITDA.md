@@ -36,14 +36,27 @@ Best practice: EB-C15 recurring cash opex · EB-C16 tailored principles · EB-C1
 7. Forecast and pro forma: labelled, no AICPA report issued.
 
 ## Data (DEC-055)
-`company.ebitda = { version, mapping: { accountId: role }, interestIncome, confirmedAt, note }` — optional field; DATA_VERSION stays 8;
-IndexedDB stays v6. Roles: interestExpense, interestIncome, incomeTax, depreciation, amortization. Phase 2 adds `adjustments[]`.
+`company.ebitda = { version, mapping: { accountId: role }, interestIncome, confirmedAt, note, secProfile, usefulness, otherPurposes, adjustments[] }` —
+optional field; DATA_VERSION stays 8; IndexedDB stays v6. Roles: interestExpense, interestIncome, incomeTax, depreciation, amortization.
+
+Adjustment: `{ id 'eba_…', title, category, basis 'manual'|'linked', date, amount (cents; + raises Adjusted EBITDA), links[{txnId, i, accountId, amount}],
+explanation, recurrence, cashSettled, status draft|submitted|approved|rejected, preparedBy/At, submittedAt, approvedBy/At, approvalNote, selfApproved,
+rejectedBy/At, rejectReason, version, createdAt, updatedAt, deleted }`. Linked amounts = the lines' debit amounts (adding back an expense raises Adjusted
+EBITDA; removing a gain lowers it); each link keeps a fingerprint (account, amount) so later edits or voids drop the adjustment out of the report with a
+warning. Supporting documents are attachments whose `ownerId` is the adjustment id (`addAttachment` accepts it; projects.js).
+
+Workflow (each step = hash-chained audit entry with the previous state): create/edit → draft; submit; approve (named approver; blocked by errors;
+under the SEC profile also by an EB-C13 recurrence warning) or reject (reason required). Editing a submitted/approved adjustment returns it to draft
+and removes the approval. Only drafts/rejected can be deleted (tombstone kept). Nothing is approved automatically; a `status` in the input is ignored.
+
+Double counting (EB-C08): a line in a mapped account cannot be linked; a line can be in only one active adjustment; if the mapping later maps a
+linked account, the approved adjustment is left out and listed with the reason.
 
 ## Build status
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Engine core: mapping roles/suggestions/save with audit; standard EBITDA, reconciliation, margin, month/quarter/year columns, cash-basis label, checks EB-C01..C03, warnings | PASS (Node EB-01..EB-12) — no UI yet |
-| 2 | Adjustments: workflow, approval, attachments, recurrence check, double counting, Adjusted EBITDA | NOT STARTED |
+| 2 | Adjustments: workflow, approval, attachments, recurrence check (EB-C13), recurring-opex warning (EB-C15), double counting (EB-C08), Adjusted EBITDA, SEC profile + usefulness statement (EB-C12) | PASS (Node EB-13..EB-24) — no UI yet |
 | 3 | YoY, TTM, bridge, budget vs actual, by class | NOT STARTED |
 | 4 | Forecast and pro forma scenarios | NOT STARTED |
 | 5 | Dashboard, mapping screen, adjustment register, report pages, drill-down | NOT STARTED |

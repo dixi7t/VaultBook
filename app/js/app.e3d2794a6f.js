@@ -11885,9 +11885,9 @@
 
   /* ---------- attachments ---------- */
   Book.ATTACH_MAX = 4 * 1024 * 1024; // bytes per file (kept in the company's books and backups)
-  /** Attach a file (data URL) to a transaction, contact or fixed asset. */
+  /** Attach a file (data URL) to a transaction, contact, fixed asset or EBITDA adjustment (supporting document). */
   Book.prototype.addAttachment = function (input) {
-    var self = this, owner = input.ownerId && (this.txById[input.ownerId] || this.contactById[input.ownerId] || this.fixedAssetById(input.ownerId));
+    var self = this, owner = input.ownerId && (this.txById[input.ownerId] || this.contactById[input.ownerId] || this.fixedAssetById(input.ownerId) || (this.ebitdaAdjustmentById ? this.ebitdaAdjustmentById(input.ownerId) : null));
     if (!owner) return Promise.reject(LedgerError('Save the transaction before attaching files.'));
     var m = String(input.dataUrl || '').match(/^data:([\w.+\/-]+)?(;base64)?,/);
     if (!m) return Promise.reject(LedgerError('That file could not be read.'));
@@ -12865,7 +12865,7 @@
   E.settings = function (book) {
     var e = book.company.ebitda || {};
     return { version: e.version || 0, mapping: U.clone(e.mapping || {}), interestIncome: e.interestIncome === 'ignore' ? 'ignore' : 'deduct',
-      confirmedAt: e.confirmedAt || '', note: e.note || '' };
+      confirmedAt: e.confirmedAt || '', note: e.note || '', secProfile: !!e.secProfile, usefulness: e.usefulness || '', otherPurposes: e.otherPurposes || '' };
   };
 
   /** Suggested role per P&L account, with the evidence behind it. Suggestions are advice only — nothing is saved. */
@@ -12931,6 +12931,223 @@
   var raw = Book.prototype.saveEbitdaMapping;
   Book.prototype.saveEbitdaMapping = function () { var self = this, args = arguments, p = this._queue.then(function () { return raw.apply(self, args); }); this._queue = p.catch(function () {}); return p; };
 
+  /* ====================== Adjusted EBITDA: adjustments (add-backs) ======================
+   * company.ebitda.adjustments[] — never journal entries; transactions are only read.
+   * { id, title, category, basis 'manual'|'linked', date, amount (manual, cents; + raises Adjusted EBITDA),
+   *   links [{ txnId, i (split index), accountId, amount }] (linked: fingerprint taken when linked),
+   *   explanation, recurrence 'nonrecurring'|'recurring'|'', cashSettled, status 'draft'|'submitted'|'approved'|'rejected',
+   *   preparedBy, preparedAt, submittedAt, approvedBy, approvedAt, approvalNote, selfApproved, rejectedBy, rejectedAt, rejectReason,
+   *   version, createdAt, updatedAt, deleted }
+   * Linked amounts follow the books: amount = −(credit-positive effect on net income) = Σ split debit amounts, so adding back
+   * an expense raises Adjusted EBITDA and removing a gain lowers it. Supporting documents are attachments owned by the id.
+   */
+  E.CATEGORIES = [
+    { id: 'restructuring', label: 'Restructuring and severance' },
+    { id: 'transaction', label: 'Transaction and acquisition costs' },
+    { id: 'litigation', label: 'Litigation and settlements' },
+    { id: 'impairment', label: 'Impairment' },
+    { id: 'disposal', label: 'Gain or loss on sale of assets' },
+    { id: 'stockComp', label: 'Share-based compensation' },
+    { id: 'ownerComp', label: 'Owner compensation normalization (private company)' },
+    { id: 'relatedParty', label: 'Related-party normalization (private company)' },
+    { id: 'other', label: 'Other (written support required)' }
+  ];
+  E.CATEGORY = {}; E.CATEGORIES.forEach(function (c) { E.CATEGORY[c.id] = c; });
+  E.STATUS_LABEL = { draft: 'Draft', submitted: 'Submitted', approved: 'Approved', rejected: 'Rejected' };
+
+  function adjList(book) { return ((book.company.ebitda || {}).adjustments || []); }
+  function active(a) { return !a.deleted && a.status !== 'rejected'; }
+  E.adjustments = function (book, opts) {
+    var all = opts && opts.all;
+    return adjList(book).filter(function (a) { return all || !a.deleted; }).map(U.clone);
+  };
+  Book.prototype.ebitdaAdjustmentById = function (id) { return adjList(this).find(function (a) { return a.id === id && !a.deleted; }) || null; };
+
+  function txSplit(book, l) { var t = book.txById[l.txnId]; return t && t.status === 'posted' && t.splits && t.splits[l.i] ? { t: t, s: t.splits[l.i] } : null; }
+  /** Problems with one link right now (stale or double counted). */
+  function linkProblem(book, l, set) {
+    var x = txSplit(book, l);
+    if (!x) return 'The linked transaction was voided or deleted.';
+    if (x.s.accountId !== l.accountId || x.s.amount !== l.amount) return 'The linked line of ' + (x.t.number || U.fmtDate(x.t.date)) + ' was edited after it was linked.';
+    if ((set || {}).mapping && set.mapping[l.accountId]) return book.accountLabel(l.accountId) + ' is mapped as ' + E.ROLE[set.mapping[l.accountId]].label.toLowerCase() + ', so it is already added back (double counting).';
+    return '';
+  }
+  /** Per-column amounts of one adjustment for the given columns (cents). Linked lines count on their transaction date. */
+  function adjValues(book, a, cols) {
+    return cols.map(function (c) {
+      if (a.basis === 'linked') return U.sum((a.links || []).filter(function (l) { var x = txSplit(book, l); return x && x.t.date >= c.from && x.t.date <= c.to; }), function (l) { return l.amount; });
+      return a.date >= c.from && a.date <= c.to ? a.amount : 0;
+    });
+  }
+  function adjDate(book, a) {
+    if (a.basis !== 'linked') return a.date;
+    var ds = (a.links || []).map(function (l) { var x = txSplit(book, l); return x ? x.t.date : ''; }).filter(Boolean).sort();
+    return ds[0] || a.date || '';
+  }
+
+  /** Validate and normalize an adjustment draft against the books. Throws LedgerError. */
+  E.cleanAdjustment = function (book, input, prior) {
+    var err = function (m, f) { return OB.LedgerError(m, f); };
+    var set = E.settings(book), a = prior ? U.clone(prior) : { id: U.uid('eba'), status: 'draft', version: 0, createdAt: new Date().toISOString() };
+    var title = String(input.title || '').trim();
+    if (!title) throw err('Give the adjustment a title.', 'title');
+    if (title.length > 120) throw err('Keep the title to 120 characters or fewer.', 'title');
+    if (/^\s*ebitda\s*$/i.test(title)) throw err('Use a title that describes the adjustment, not “EBITDA”.', 'title');
+    if (!E.CATEGORY[input.category]) throw err('Choose a category for the adjustment.', 'category');
+    var expl = String(input.explanation || '').trim();
+    if (!expl) throw err('Explain why this amount is adjusted.', 'explanation');
+    if (input.category === 'other' && expl.length < 40) throw err('“Other” adjustments need a fuller explanation (at least 40 characters).', 'explanation');
+    var by = String(input.preparedBy || '').trim();
+    if (!by) throw err('Enter the name of the person preparing this adjustment.', 'preparedBy');
+    a.title = title; a.category = input.category; a.explanation = expl.slice(0, 4000); a.preparedBy = by.slice(0, 100);
+    a.recurrence = input.recurrence === 'nonrecurring' || input.recurrence === 'recurring' ? input.recurrence : '';
+    a.cashSettled = !!input.cashSettled;
+    a.basis = input.basis === 'linked' ? 'linked' : 'manual';
+    if (a.basis === 'manual') {
+      if (!U.isDate(input.date || '')) throw err('Enter the date the adjustment belongs to.', 'date');
+      var amt = typeof input.amount === 'number' ? input.amount : U.toCents(input.amount);
+      if (!Number.isInteger(amt) || !amt) throw err('Enter the amount of the adjustment (not zero).', 'amount');
+      a.date = input.date; a.amount = amt; a.links = [];
+    } else {
+      var seen = {}, links = (input.links || []).map(function (l) {
+        var k = l.txnId + '#' + l.i; if (seen[k]) throw err('The same transaction line is linked twice.', 'links'); seen[k] = 1;
+        var x = txSplit(book, { txnId: l.txnId, i: +l.i });
+        if (!x) throw err('A linked transaction is missing or void.', 'links');
+        if (!S.isPL(book.accById[x.s.accountId].type)) throw err('Only income and expense lines change net income, so only those can be linked (' + book.accountLabel(x.s.accountId) + ' is not).', 'links');
+        var link = { txnId: l.txnId, i: +l.i, accountId: x.s.accountId, amount: x.s.amount };
+        var pr = linkProblem(book, link, set); if (pr) throw err(pr, 'links');
+        var other = adjList(book).find(function (o) { return o.id !== a.id && active(o) && (o.links || []).some(function (m) { return m.txnId === link.txnId && m.i === link.i; }); });
+        if (other) throw err('That line is already part of the adjustment “' + other.title + '” (double counting).', 'links');
+        return link;
+      });
+      if (!links.length) throw err('Link at least one transaction line.', 'links');
+      a.links = links; a.amount = U.sum(links, function (l) { return l.amount; }); a.date = '';
+      if (!a.amount) throw err('The linked lines add up to zero.', 'links');
+    }
+    return a;
+  };
+
+  function adjWrite(book, next, action, summary, before) {
+    var c = U.clone(book.company), e = c.ebitda = c.ebitda || {}, list = e.adjustments = (e.adjustments || []).slice();
+    var k = list.findIndex(function (x) { return x.id === next.id; });
+    if (k >= 0) list[k] = next; else list.push(next);
+    var audit = book._auditEntry(action, null, summary, before ? { ebitdaAdjustment: before } : null);
+    return book._commit([{ store: 'company', value: c }, { store: 'audit', value: audit }], function () { book.company = c; book.audit.push(audit); }).then(function () { return U.clone(next); });
+  }
+  function findAdj(book, id) {
+    var a = adjList(book).find(function (x) { return x.id === id && !x.deleted; });
+    if (!a) throw OB.LedgerError('That adjustment no longer exists.');
+    return a;
+  }
+  var money = function (c) { return U.fmt(c); };
+
+  /** Create or edit. Editing anything but a draft sends it back to draft and removes its approval (EB-C06). */
+  Book.prototype.saveEbitdaAdjustment = function (input) {
+    var prior = null, next;
+    try {
+      if (input.id) { prior = findAdj(this, input.id); if (input.version !== undefined && input.version !== prior.version) throw OB.LedgerError('Someone changed this adjustment since you opened it. Reopen it and try again.'); }
+      next = E.cleanAdjustment(this, input, prior);
+    } catch (e) { return Promise.reject(e); }
+    var now = new Date().toISOString(), wasApproved = prior && prior.status === 'approved';
+    next.version = (prior ? prior.version : 0) + 1; next.updatedAt = now; next.preparedAt = now;
+    if (prior && prior.status !== 'draft') {
+      next.status = 'draft';
+      ['submittedAt', 'approvedBy', 'approvedAt', 'approvalNote', 'selfApproved', 'rejectedBy', 'rejectedAt', 'rejectReason'].forEach(function (k) { delete next[k]; });
+    }
+    var s = (prior ? 'Edited' : 'Created') + ' EBITDA adjustment “' + next.title + '” (' + money(next.amount) + ', ' + E.CATEGORY[next.category].label + ')' + (wasApproved ? ' — approval removed; needs approval again' : '');
+    return adjWrite(this, next, prior ? 'ebitda-adjustment-edit' : 'ebitda-adjustment-create', s, prior ? U.clone(prior) : null);
+  };
+  Book.prototype.submitEbitdaAdjustment = function (id) {
+    var a; try { a = findAdj(this, id); if (a.status !== 'draft') throw OB.LedgerError('Only a draft can be submitted for approval.'); } catch (e) { return Promise.reject(e); }
+    var next = U.clone(a); next.status = 'submitted'; next.submittedAt = new Date().toISOString(); next.version++;
+    return adjWrite(this, next, 'ebitda-adjustment-submit', 'Submitted EBITDA adjustment “' + a.title + '” for approval', U.clone(a));
+  };
+  /** Approve: a named person attests (VaultBook has no user accounts — see docs/EBITDA.md review item 6). Never automatic. */
+  Book.prototype.approveEbitdaAdjustment = function (id, input) {
+    var self = this, a, by = String((input || {}).by || '').trim(), v;
+    try {
+      a = findAdj(this, id);
+      if (a.status !== 'submitted') throw OB.LedgerError('Only a submitted adjustment can be approved.');
+      if (!by) throw OB.LedgerError('Enter the name of the person approving.', 'by');
+      v = E.reviewAdjustment(this, a);
+      if (v.errors.length) throw OB.LedgerError('This adjustment cannot be approved: ' + v.errors[0]);
+      if (E.settings(this).secProfile && v.warnings.some(function (w) { return w.code === 'EB-C13'; })) throw OB.LedgerError('SEC registrant profile: ' + v.warnings.find(function (w) { return w.code === 'EB-C13'; }).text);
+    } catch (e) { return Promise.reject(e); }
+    var next = U.clone(a); next.status = 'approved'; next.approvedBy = by.slice(0, 100); next.approvedAt = new Date().toISOString();
+    next.approvalNote = String((input || {}).note || '').slice(0, 1000); next.selfApproved = by.toLowerCase() === String(a.preparedBy).toLowerCase(); next.version++;
+    var docs = this.attachmentsFor(a.id).length;
+    return adjWrite(this, next, 'ebitda-adjustment-approve', 'Approved EBITDA adjustment “' + a.title + '” (' + money(a.amount) + ') by ' + next.approvedBy +
+      (next.selfApproved ? ' (same person who prepared it)' : '') + '; ' + docs + ' supporting document' + (docs === 1 ? '' : 's') + (v.warnings.length ? '; ' + v.warnings.length + ' warning' + (v.warnings.length === 1 ? '' : 's') + ' acknowledged' : ''), U.clone(a));
+  };
+  Book.prototype.rejectEbitdaAdjustment = function (id, input) {
+    var a, by = String((input || {}).by || '').trim(), why = String((input || {}).reason || '').trim();
+    try {
+      a = findAdj(this, id);
+      if (a.status !== 'submitted' && a.status !== 'approved') throw OB.LedgerError('Only a submitted or approved adjustment can be rejected.');
+      if (!by) throw OB.LedgerError('Enter the name of the person rejecting.', 'by');
+      if (!why) throw OB.LedgerError('Give the reason for rejecting.', 'reason');
+    } catch (e) { return Promise.reject(e); }
+    var next = U.clone(a); next.status = 'rejected'; next.rejectedBy = by.slice(0, 100); next.rejectedAt = new Date().toISOString(); next.rejectReason = why.slice(0, 1000); next.version++;
+    delete next.approvedBy; delete next.approvedAt; delete next.approvalNote; delete next.selfApproved;
+    return adjWrite(this, next, 'ebitda-adjustment-reject', 'Rejected EBITDA adjustment “' + a.title + '” by ' + next.rejectedBy + ': ' + next.rejectReason, U.clone(a));
+  };
+  /** Only drafts and rejected adjustments can be deleted; the record stays as a tombstone for the audit trail. */
+  Book.prototype.deleteEbitdaAdjustment = function (id) {
+    var a; try { a = findAdj(this, id); if (a.status !== 'draft' && a.status !== 'rejected') throw OB.LedgerError('Reject an adjustment before deleting it.'); } catch (e) { return Promise.reject(e); }
+    var next = U.clone(a); next.deleted = new Date().toISOString(); next.version++;
+    return adjWrite(this, next, 'ebitda-adjustment-delete', 'Deleted EBITDA adjustment “' + a.title + '”', U.clone(a));
+  };
+  /** SEC registrant profile and management's statements (S-K 10(e)(1)(i)(C),(D)) — written by the user, never by VaultBook. */
+  Book.prototype.saveEbitdaOptions = function (input) {
+    var self = this, c = U.clone(this.company), prev = U.clone(c.ebitda || {}), e = c.ebitda = c.ebitda || {};
+    if (input.secProfile !== undefined) e.secProfile = !!input.secProfile;
+    if (input.usefulness !== undefined) e.usefulness = String(input.usefulness).slice(0, 4000);
+    if (input.otherPurposes !== undefined) e.otherPurposes = String(input.otherPurposes).slice(0, 4000);
+    var audit = this._auditEntry('ebitda-options', null, 'EBITDA presentation options updated' + (input.secProfile !== undefined ? ' (SEC registrant profile ' + (e.secProfile ? 'on' : 'off') + ')' : ''), { ebitda: prev });
+    return this._commit([{ store: 'company', value: c }, { store: 'audit', value: audit }], function () { self.company = c; self.audit.push(audit); }).then(function () { return E.settings(self); });
+  };
+  ['saveEbitdaAdjustment', 'submitEbitdaAdjustment', 'approveEbitdaAdjustment', 'rejectEbitdaAdjustment', 'deleteEbitdaAdjustment', 'saveEbitdaOptions'].forEach(function (name) {
+    var fn = Book.prototype[name];
+    Book.prototype[name] = function () { var self = this, args = arguments, p = this._queue.then(function () { return fn.apply(self, args); }); this._queue = p.catch(function () {}); return p; };
+  });
+
+  /**
+   * Review one adjustment against the books now: errors block approval and exclude it from reports;
+   * warnings are shown and recorded when approved.
+   */
+  E.reviewAdjustment = function (book, a) {
+    var set = E.settings(book), errors = [], warnings = [], ent = R.entries(book, 'accrual');
+    if (a.basis === 'linked') (a.links || []).forEach(function (l) { var p = linkProblem(book, l, set); if (p) errors.push(p); });
+    if (a.basis === 'linked') (a.links || []).forEach(function (l) {
+      var o = adjList(book).find(function (x) { return x.id !== a.id && active(x) && (x.links || []).some(function (m) { return m.txnId === l.txnId && m.i === l.i; }); });
+      if (o) errors.push('A linked line is also part of “' + o.title + '” (double counting).');
+    });
+    var d = adjDate(book, a);
+    // EB-C13: "non-recurring" while similar items occurred within the prior two years or are recorded within the next two
+    if (a.recurrence === 'nonrecurring' && d) {
+      var lo = U.addMonths(d, -24), hi = U.addMonths(d, 24);
+      var similar = adjList(book).filter(function (x) { if (x.id === a.id || !active(x) || x.category !== a.category) return false; var xd = adjDate(book, x); return xd && xd >= lo && xd <= hi; });
+      if (similar.length) warnings.push({ code: 'EB-C13', text: 'Called non-recurring, but “' + similar[0].title + '” in the same category is dated ' + U.fmtDate(adjDate(book, similar[0])) + ', within two years (Regulation S-K Item 10(e)(1)(ii)(B)).' });
+      if (a.basis === 'linked') {
+        var accts = {}; a.links.forEach(function (l) { accts[l.accountId] = 1; });
+        var mine = {}; a.links.forEach(function (l) { mine[l.txnId + '#' + l.i] = 1; });
+        var prior = Object.keys(accts).some(function (id) { return (ent[id] || []).some(function (e) { return e.t.date >= lo && e.t.date < d && !mine[e.t.id + '#' + e.i]; }); });
+        if (prior) warnings.push({ code: 'EB-C13', text: 'Called non-recurring, but the same account had other entries in the two years before.' });
+      }
+    }
+    // EB-C15: adding back a normal, recurring cash operating expense
+    if (a.basis === 'linked') {
+      var opAccts = {}; a.links.forEach(function (l) { var t = book.accById[l.accountId]; if (t && (t.type === 'expense' || t.type === 'cogs')) opAccts[l.accountId] = 1; });
+      Object.keys(opAccts).forEach(function (id) {
+        var months = {}; (ent[id] || []).forEach(function (e) { if (e.t.date < d && e.t.date >= U.addMonths(d, -12)) months[e.t.date.slice(0, 7)] = 1; });
+        if (Object.keys(months).length >= 9) warnings.push({ code: 'EB-C15', text: book.accountLabel(id) + ' had entries in ' + Object.keys(months).length + ' of the 12 months before; adding back a normal, recurring operating expense can be misleading (SEC C&DI 100.01).' });
+      });
+    } else warnings.push({ code: 'EB-MANUAL', text: 'The amount is entered by hand and not traced to transactions; keep supporting documents.' });
+    if (!book.attachmentsFor(a.id).length) warnings.push({ code: 'EB-DOCS', text: 'No supporting document is attached.' });
+    if (a.selfApproved) warnings.push({ code: 'EB-SOD', text: 'Approved by the same person who prepared it.' });
+    return { errors: errors, warnings: warnings, date: d };
+  };
+
   /** EBITDA margin in percent (2 decimals) or null when revenue is zero or negative ("n/m"). */
   E.margin = function (amount, revenue) { return revenue > 0 ? Math.round(amount / revenue * 10000) / 100 : null; };
 
@@ -12965,6 +13182,22 @@
     var revenue = pl.sections.income.totals.slice();
     var margin = cols.map(function (c, k) { return E.margin(ebitda[k], revenue[k]); });
 
+    // ---- Adjusted EBITDA: approved adjustments only (EB-C06); anything with a problem is left out and listed ----
+    var included = [], pending = [], letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', inRange = function (vals) { return vals.some(Boolean); };
+    adjList(book).filter(function (a) { return !a.deleted && a.status !== 'rejected'; }).forEach(function (a) {
+      var vals = adjValues(book, a, cols), rv = E.reviewAdjustment(book, a);
+      var row = { id: a.id, title: a.title, category: a.category, categoryLabel: E.CATEGORY[a.category].label, basis: a.basis, status: a.status, values: vals,
+        explanation: a.explanation, preparedBy: a.preparedBy, approvedBy: a.approvedBy || '', approvedAt: a.approvedAt || '', approvalNote: a.approvalNote || '',
+        recurrence: a.recurrence, cashSettled: a.cashSettled, documents: book.attachmentsFor(a.id).map(function (x) { return { id: x.id, name: x.name }; }),
+        links: (a.links || []).map(function (l) { return { txnId: l.txnId, i: l.i, accountId: l.accountId, amount: l.amount }; }), errors: rv.errors, warnings: rv.warnings };
+      if (!inRange(vals) && !(a.basis === 'linked' && rv.errors.length)) return;
+      if (a.status === 'approved' && !rv.errors.length) included.push(row);
+      else { row.reason = a.status !== 'approved' ? E.STATUS_LABEL[a.status] + ' — not approved, not included' : 'Approved, but left out: ' + rv.errors[0]; pending.push(row); }
+    });
+    included.sort(function (x, y) { return x.title.localeCompare(y.title); }).forEach(function (r, k) { r.note = letters[k % 26] + (k >= 26 ? Math.floor(k / 26) : ''); });
+    var adjusted = cols.map(function (c, k) { return ebitda[k] + U.sum(included, function (r) { return r.values[k]; }); });
+    var adjustedMargin = cols.map(function (c, k) { return E.margin(adjusted[k], revenue[k]); });
+
     // ---- warnings (best practice; shown on every report) ----
     if (!set.version) warnings.push({ code: 'EB-MAP', level: 'block', text: 'The EBITDA account mapping has not been confirmed yet, so nothing is added back. Review and confirm the mapping first.' });
     if (basis === 'cash') warnings.push({ code: 'EB-C10', level: 'info', text: 'Cash basis: net income here is not US GAAP net income, so this EBITDA is not reconciled to a GAAP measure.' });
@@ -12988,6 +13221,14 @@
       return ebitda[k] === pl.netIncome[k] + sumLines && sumLines === sumAccts;
     });
     checks.push({ code: 'EB-C02', ok: tieOk, text: 'Net income plus each add-back equals EBITDA, and each add-back equals its mapped accounts.' });
+    var linked = {}, dbl = false;
+    included.forEach(function (r) { r.links.forEach(function (l) { var k = l.txnId + '#' + l.i; if (linked[k] || set.mapping[l.accountId]) dbl = true; linked[k] = 1; }); });
+    checks.push({ code: 'EB-C06', ok: included.every(function (r) { return r.status === 'approved'; }), text: 'Only approved adjustments are included in Adjusted EBITDA.' });
+    checks.push({ code: 'EB-C08', ok: !dbl, text: 'No transaction line is added back twice (by the mapping and an adjustment, or by two adjustments).' });
+    checks.push({ code: 'EB-C02A', ok: cols.every(function (c, k) { return adjusted[k] === ebitda[k] + U.sum(included, function (r) { return r.values[k]; }); }), text: 'EBITDA plus each approved adjustment equals Adjusted EBITDA.' });
+    pending.forEach(function (r) { if (r.status === 'approved') warnings.push({ code: 'EB-C08', level: 'warn', text: 'Adjustment “' + r.title + '” is approved but left out: ' + r.errors[0] }); });
+    if (pending.some(function (r) { return r.status !== 'approved'; })) warnings.push({ code: 'EB-PENDING', level: 'info', text: pending.filter(function (r) { return r.status !== 'approved'; }).length + ' adjustment(s) in this period are not approved and are not included.' });
+    if (set.secProfile && !set.usefulness.trim()) warnings.push({ code: 'EB-C12', level: 'block', text: 'SEC registrant profile: management’s statement of why EBITDA is useful to investors is missing (Regulation S-K Item 10(e)(1)(i)(C)).' });
     var titleOk = lines.every(function (l) { return !!E.ROLE[l.role]; });
     checks.push({ code: 'EB-C03', ok: titleOk, text: 'EBITDA adds back only interest, income taxes, depreciation and amortization.' });
 
@@ -12995,12 +13236,14 @@
       title: 'EBITDA', subtitle: 'Non-GAAP measure — reconciled from net income', basis: basis, gaapBasis: basis === 'accrual',
       netIncomeLabel: basis === 'cash' ? 'Net income (cash basis, not US GAAP)' : 'Net income (accrual basis)',
       from: opts.from, to: opts.to, columns: cols, netIncome: pl.netIncome.slice(), lines: lines, ebitda: ebitda, revenue: revenue, margin: margin,
+      adjustments: included, pending: pending, adjustedEbitda: adjusted, adjustedMargin: adjustedMargin, secProfile: set.secProfile, usefulness: set.usefulness, otherPurposes: set.otherPurposes,
       mappingVersion: set.version, interestIncome: set.interestIncome, warnings: warnings, checks: checks,
       ok: checks.every(function (c) { return c.ok; }) && !warnings.some(function (w) { return w.level === 'block'; }),
       limitations: [
         'EBITDA is not a measure defined by US GAAP and is not a substitute for net income or cash flow from operations.',
         'It leaves out capital spending, working capital changes, debt service and taxes paid.',
-        'Book EBITDA is not adjusted taxable income under IRC section 163(j).'
+        'Book EBITDA is not adjusted taxable income under IRC section 163(j).',
+        'Adjusted EBITDA reflects management’s judgment about which items to adjust; each adjustment is listed with its explanation and approval.'
       ]
     };
   };

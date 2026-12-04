@@ -194,6 +194,198 @@
     });
   });
 
+  /* ---------- Phase 2: Adjusted EBITDA (adjustments) ----------
+   * withLegal adds a one-time lawsuit expense: Legal & Professional Services 4,000.00 on 2026-03-15.
+   * Net income 1,950.00 · EBITDA 3,850.00 · Adjusted EBITDA with the lawsuit added back 7,850.00 (margin 78.5%).
+   */
+  function withLegal() {
+    return fixture().then(function (f) {
+      return f.b.saveEbitdaMapping({ mapping: fullMapping(f) }).then(function () {
+        return f.b.saveTransaction({ type: 'expense', date: '2026-03-15', number: 'LAW-1', accountId: acc(f.b, 'Checking'), lines: [{ accountId: acc(f.b, 'Legal & Professional Services'), amount: '4000' }] });
+      }).then(function (t) { f.legal = t; f.legalLine = { txnId: t.id, i: t.splits.findIndex(function (x) { return x.accountId === acc(f.b, 'Legal & Professional Services'); }) }; return f; });
+    });
+  }
+  function lawsuit(f, extra) {
+    return Object.assign({ title: 'Lawsuit settlement — Smith v. EBITDA Co', category: 'litigation', basis: 'linked', links: [f.legalLine], explanation: 'One-time settlement of a customer lawsuit; no similar claims in company history.', recurrence: 'nonrecurring', preparedBy: 'Pat Preparer' }, extra || {});
+  }
+  function approved(f, extra) {
+    var b = f.b, a;
+    return b.saveEbitdaAdjustment(lawsuit(f, extra)).then(function (x) { a = x; return b.submitEbitdaAdjustment(a.id); })
+      .then(function () { return b.approveEbitdaAdjustment(a.id, { by: 'Riley Reviewer', note: 'Agreed to settlement agreement' }); });
+  }
+
+  test('EB-13 a new adjustment is a draft and is NOT included; it shows as pending (EB-C06)', function () {
+    return withLegal().then(function (f) {
+      return f.b.saveEbitdaAdjustment(lawsuit(f, { status: 'approved', approvedBy: 'Sneaky' })).then(function (a) {
+        eq(a.status, 'draft', 'status from input is ignored'); eq(a.approvedBy, undefined); eq(a.amount, 400000); eq(a.links[0].accountId, acc(f.b, 'Legal & Professional Services'));
+        var r = E.compute(f.b, Q1);
+        eq(r.netIncome[0], 195000); eq(r.ebitda[0], 385000); eq(r.adjustedEbitda[0], 385000, 'draft not included');
+        eq(r.adjustments.length, 0); eq(r.pending.length, 1); ok(/not approved/.test(r.pending[0].reason));
+        eq(warn(r, 'EB-PENDING').length, 1);
+      });
+    });
+  });
+
+  test('EB-14 submit then approve: Adjusted EBITDA known answer, note letters, margins, checks, audit chain', function () {
+    return withLegal().then(function (f) {
+      var n0 = f.b.audit.length;
+      return approved(f).then(function (a) {
+        eq(a.status, 'approved'); eq(a.approvedBy, 'Riley Reviewer'); eq(a.selfApproved, false);
+        var r = E.compute(f.b, { from: Q1.from, to: Q1.to, columns: 'month' });
+        eq(r.ebitda[3], 385000); eq(r.adjustedEbitda[3], 785000); eq(r.adjustedMargin[3], 78.5); eq(r.margin[3], 38.5);
+        eq(r.adjustments[0].values[2], 400000, 'March'); eq(r.adjustments[0].values[0], 0); eq(r.adjustments[0].note, 'A');
+        ok(check(r, 'EB-C06').ok && check(r, 'EB-C08').ok && check(r, 'EB-C02A').ok && check(r, 'EB-C02').ok);
+        eq(f.b.audit.length, n0 + 3, 'create, submit, approve');
+        eq(f.b.audit[f.b.audit.length - 1].action, 'ebitda-adjustment-approve');
+        ok(/0 supporting documents/.test(f.b.audit[f.b.audit.length - 1].summary));
+        eq(f.b.verifyAudit().problems.length, 0);
+      });
+    });
+  });
+
+  test('EB-15 approval rules: only submitted, approver name required, self-approval recorded and warned', function () {
+    return withLegal().then(function (f) {
+      var b = f.b, a;
+      return b.saveEbitdaAdjustment(lawsuit(f)).then(function (x) { a = x; return rejects(b.approveEbitdaAdjustment(a.id, { by: 'Riley' }), /Only a submitted/); })
+        .then(function () { return b.submitEbitdaAdjustment(a.id); })
+        .then(function () { return rejects(b.approveEbitdaAdjustment(a.id, { by: ' ' }), /name of the person approving/); })
+        .then(function () { return b.approveEbitdaAdjustment(a.id, { by: 'pat preparer' }); })
+        .then(function (x) {
+          eq(x.selfApproved, true); ok(/same person who prepared it/.test(b.audit[b.audit.length - 1].summary));
+          ok(E.reviewAdjustment(b, x).warnings.some(function (w) { return w.code === 'EB-SOD'; }));
+        });
+    });
+  });
+
+  test('EB-16 editing an approved adjustment removes its approval and takes it out of Adjusted EBITDA', function () {
+    return withLegal().then(function (f) {
+      var b = f.b;
+      return approved(f).then(function (a) { return b.saveEbitdaAdjustment(Object.assign(lawsuit(f), { id: a.id, version: a.version, explanation: 'Settlement of a customer lawsuit, see agreement dated 2026-03-10.' })); })
+        .then(function (a) {
+          eq(a.status, 'draft'); eq(a.approvedBy, undefined); ok(/approval removed/.test(b.audit[b.audit.length - 1].summary));
+          eq(b.audit[b.audit.length - 1].before.ebitdaAdjustment.status, 'approved', 'previous version kept in the audit entry');
+          eq(E.compute(b, Q1).adjustedEbitda[0], 385000);
+          return rejects(b.saveEbitdaAdjustment(Object.assign(lawsuit(f), { id: a.id, version: a.version - 1 })), /changed this adjustment/);
+        });
+    });
+  });
+
+  test('EB-17 double counting refused: mapped (depreciation) lines, the same line twice, and a mapping change after approval', function () {
+    return withLegal().then(function (f) {
+      var b = f.b, dep = b.transactions.find(function (t) { return t.type === 'journal' && t.splits.some(function (x) { return x.accountId === acc(b, 'Depreciation'); }); });
+      var depLine = { txnId: dep.id, i: dep.splits.findIndex(function (x) { return x.accountId === acc(b, 'Depreciation'); }) };
+      return rejects(b.saveEbitdaAdjustment(lawsuit(f, { links: [depLine] })), /already added back \(double counting\)/)
+        .then(function () { return rejects(b.saveEbitdaAdjustment(lawsuit(f, { links: [f.legalLine, f.legalLine] })), /linked twice/); })
+        .then(function () { return approved(f); })
+        .then(function () { return rejects(b.saveEbitdaAdjustment(lawsuit(f, { title: 'Second copy' })), /already part of the adjustment/); })
+        .then(function () { var m = fullMapping(f); m[acc(b, 'Legal & Professional Services')] = 'interestExpense'; return b.saveEbitdaMapping({ mapping: m }); })
+        .then(function () {
+          var r = E.compute(b, Q1);
+          eq(r.adjustments.length, 0, 'conflicting approved adjustment left out'); eq(r.pending.length, 1); ok(/double counting/.test(r.pending[0].reason));
+          eq(r.adjustedEbitda[0], r.ebitda[0]); ok(check(r, 'EB-C08').ok); ok(warn(r, 'EB-C08').length === 1);
+        });
+    });
+  });
+
+  test('EB-18 a voided linked transaction drops the adjustment out with a warning', function () {
+    return withLegal().then(function (f) {
+      var b = f.b;
+      return approved(f).then(function () { return b.voidTransaction(f.legal.id, 'Entered in error'); }).then(function () {
+        var r = E.compute(b, Q1);
+        eq(r.adjustedEbitda[0], r.ebitda[0]); eq(r.ebitda[0], 785000); eq(r.pending.length, 1); ok(/voided or deleted/.test(r.pending[0].reason));
+      });
+    });
+  });
+
+  test('EB-19 two-year recurrence (S-K 10(e)(1)(ii)(B)): warned normally, blocks approval under the SEC profile; usefulness statement required', function () {
+    return withLegal().then(function (f) {
+      var b = f.b, second;
+      var manual = { title: 'Earlier lawsuit', category: 'litigation', basis: 'manual', date: '2025-01-20', amount: '1500', explanation: 'Settlement of a vendor dispute.', recurrence: 'nonrecurring', preparedBy: 'Pat Preparer' };
+      return b.saveEbitdaAdjustment(manual).then(function () { return b.saveEbitdaAdjustment(lawsuit(f)); })
+        .then(function (a) { second = a; ok(E.reviewAdjustment(b, a).warnings.some(function (w) { return w.code === 'EB-C13'; }), 'warned'); return b.saveEbitdaOptions({ secProfile: true }); })
+        .then(function () {
+          var r = E.compute(b, Q1); eq(warn(r, 'EB-C12').length, 1); eq(r.ok, false);
+          return b.submitEbitdaAdjustment(second.id);
+        })
+        .then(function () { return rejects(b.approveEbitdaAdjustment(second.id, { by: 'Riley Reviewer' }), /SEC registrant profile: Called non-recurring/); })
+        .then(function () { return b.saveEbitdaOptions({ secProfile: false, usefulness: 'Management uses EBITDA to compare operating performance across periods.' }); })
+        .then(function () { return b.approveEbitdaAdjustment(second.id, { by: 'Riley Reviewer' }); })
+        .then(function (a) { eq(a.status, 'approved'); ok(/1 warning/.test(b.audit[b.audit.length - 1].summary) || /warnings acknowledged/.test(b.audit[b.audit.length - 1].summary)); });
+    });
+  });
+
+  test('EB-20 manual adjustments: required fields, “other” needs full support, dated to a month, gains reduce Adjusted EBITDA', function () {
+    return withLegal().then(function (f) {
+      var b = f.b, base = { title: 'Gain on sale of truck', category: 'disposal', basis: 'manual', date: '2026-02-14', amount: '-250', explanation: 'Gain on the sale of the delivery truck is not part of operations.', preparedBy: 'Pat' };
+      return rejects(b.saveEbitdaAdjustment(Object.assign({}, base, { title: '' })), /title/)
+        .then(function () { return rejects(b.saveEbitdaAdjustment(Object.assign({}, base, { explanation: '' })), /Explain why/); })
+        .then(function () { return rejects(b.saveEbitdaAdjustment(Object.assign({}, base, { preparedBy: '' })), /preparing/); })
+        .then(function () { return rejects(b.saveEbitdaAdjustment(Object.assign({}, base, { amount: '0' })), /not zero/); })
+        .then(function () { return rejects(b.saveEbitdaAdjustment(Object.assign({}, base, { category: 'other', explanation: 'misc' })), /fuller explanation/); })
+        .then(function () { return rejects(b.saveEbitdaAdjustment(Object.assign({}, base, { title: 'EBITDA' })), /describes the adjustment/); })
+        .then(function () { return b.saveEbitdaAdjustment(base); })
+        .then(function (a) { eq(a.amount, -25000); return b.submitEbitdaAdjustment(a.id).then(function () { return b.approveEbitdaAdjustment(a.id, { by: 'Riley' }); }); })
+        .then(function (a) {
+          ok(E.reviewAdjustment(b, a).warnings.some(function (w) { return w.code === 'EB-MANUAL'; }));
+          var r = E.compute(b, { from: Q1.from, to: Q1.to, columns: 'month' });
+          eq(r.adjustments[0].values[1], -25000, 'February'); eq(r.adjustedEbitda[3], 385000 - 25000);
+        });
+    });
+  });
+
+  test('EB-21 reject needs a reason; only drafts and rejected adjustments can be deleted; a tombstone stays', function () {
+    return withLegal().then(function (f) {
+      var b = f.b, a;
+      return approved(f).then(function (x) { a = x; return rejects(b.deleteEbitdaAdjustment(a.id), /Reject an adjustment before deleting/); })
+        .then(function () { return rejects(b.rejectEbitdaAdjustment(a.id, { by: 'Riley' }), /reason/); })
+        .then(function () { return b.rejectEbitdaAdjustment(a.id, { by: 'Riley', reason: 'Settlement is a normal cost of business' }); })
+        .then(function (x) { eq(x.status, 'rejected'); eq(x.approvedBy, undefined); eq(E.compute(b, Q1).adjustedEbitda[0], 385000); return b.deleteEbitdaAdjustment(a.id); })
+        .then(function () {
+          eq(E.adjustments(b).length, 0); eq(E.adjustments(b, { all: true }).length, 1, 'tombstone kept'); eq(b.ebitdaAdjustmentById(a.id), null);
+          return b.saveEbitdaAdjustment(lawsuit(f, { title: 'Re-entered' })); // the line is free again
+        });
+    });
+  });
+
+  test('EB-22 supporting documents attach to the adjustment and appear on the report', function () {
+    return withLegal().then(function (f) {
+      var b = f.b, a;
+      return b.saveEbitdaAdjustment(lawsuit(f)).then(function (x) { a = x; ok(E.reviewAdjustment(b, a).warnings.some(function (w) { return w.code === 'EB-DOCS'; })); return b.addAttachment({ ownerId: a.id, name: 'settlement.pdf', dataUrl: 'data:application/pdf;base64,JVBERi0xLjQK' }); })
+        .then(function () { return b.submitEbitdaAdjustment(a.id); })
+        .then(function () { return b.approveEbitdaAdjustment(a.id, { by: 'Riley' }); })
+        .then(function () {
+          ok(/1 supporting document;/.test(b.audit[b.audit.length - 1].summary) || /1 supporting document$/.test(b.audit[b.audit.length - 1].summary), b.audit[b.audit.length - 1].summary);
+          var r = E.compute(b, Q1); eq(r.adjustments[0].documents[0].name, 'settlement.pdf');
+          ok(!E.reviewAdjustment(b, b.ebitdaAdjustmentById(a.id)).warnings.some(function (w) { return w.code === 'EB-DOCS'; }));
+        });
+    });
+  });
+
+  test('EB-23 adding back a recurring operating expense is warned (C&DI 100.01)', function () {
+    return withLegal().then(function (f) {
+      var b = f.b, drafts = [];
+      for (var m = 1; m <= 11; m++) drafts.push({ type: 'expense', date: '2025-' + (m < 10 ? '0' : '') + m + '-05', accountId: acc(b, 'Checking'), lines: [{ accountId: acc(b, 'Rent & Lease'), amount: '2000' }] });
+      return b.saveTransactions(drafts).then(function () {
+        var rent = b.transactions.find(function (t) { return t.date === '2026-01-20'; });
+        return b.saveEbitdaAdjustment(lawsuit(f, { title: 'Rent', category: 'other', recurrence: '', explanation: 'Testing the recurring operating expense warning on rent paid every month.', links: [{ txnId: rent.id, i: rent.splits.findIndex(function (x) { return x.accountId === acc(b, 'Rent & Lease'); }) }] }));
+      }).then(function (a) { ok(E.reviewAdjustment(b, a).warnings.some(function (w) { return w.code === 'EB-C15'; })); });
+    });
+  });
+
+  test('EB-24 adjustments never change transactions and survive backup and restore', function () {
+    return withLegal().then(function (f) {
+      var before;
+      return approved(f).then(function () {
+        before = JSON.stringify(f.b.transactions);
+        E.compute(f.b, { from: Q1.from, to: Q1.to, columns: 'month' }); E.compute(f.b, { from: Q1.from, to: Q1.to, basis: 'cash' });
+        eq(JSON.stringify(f.b.transactions), before);
+        var v = OB.backup.validate(JSON.parse(JSON.stringify(OB.backup.create(f.b)))); ok(v.ok, (v.errors || []).join('; '));
+        var b2 = new OB.Book(new OB.MemoryAdapter(), OB.backup.prepareRestore(v.data, 'copy', 'R'));
+        eq(E.compute(b2, Q1).adjustedEbitda[0], 785000);
+      });
+    });
+  });
+
   test('EB-12 invalid period refused', function () {
     return fixture().then(function (f) {
       var threw = false; try { E.compute(f.b, { from: '2026-03-31', to: '2026-01-01' }); } catch (e) { threw = /valid period/.test(e.message); }
