@@ -1,6 +1,36 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.67.0  (2026-12-04)  EBITDA reporting (non-GAAP)
+-------------------------------------------------------------------------------
+  * New: Reports > EBITDA (non-GAAP), and the EBITDA screen (dashboard,
+    account mapping, adjustments, forecast & pro forma, presentation).
+  * Account mapping: say which income and expense accounts hold interest,
+    income taxes, depreciation and amortization. VaultBook suggests them
+    (from names, tax lines and the Fixed Asset Register) but applies
+    nothing until you confirm. Each confirmation is a new version in the
+    audit log. Taxes & Licenses is never treated as income tax.
+  * EBITDA always starts from net income in the Profit and Loss and adds
+    back only interest, income taxes, depreciation and amortization.
+    Cash-basis reports say "not US GAAP".
+  * Adjusted EBITDA: adjustments (add-backs) with a category, explanation,
+    supporting documents and either transaction lines or an amount. They
+    go Draft > Submitted > Approved by a named person; only approved ones
+    count, and editing one sends it back for approval. A line cannot be
+    added back twice. "Non-recurring" items with similar items within two
+    years are flagged.
+  * Reports: EBITDA (by month, quarter or year), Adjusted EBITDA, EBITDA
+    Reconciliation from Net Income, EBITDA Margin, Year over Year, TTM,
+    Bridge (waterfall), Budget vs. Actual, by Class. Every amount drills
+    down; CSV, Excel and PDF carry the non-GAAP labels, the notes and the
+    validation result.
+  * Forecast and pro forma EBITDA with required assumptions and labels.
+  * Optional SEC registrant profile turns the SEC rules (Regulation G,
+    Regulation S-K Item 10(e)) from warnings into blocks and asks for
+    management's statement of why EBITDA is useful.
+  * Your transactions are never changed. The data lives on the company
+    record (no database change) and is in backups.
+
 1.66.0  (2026-12-04)  Bank feed: select like Explorer, post a searched group
 -------------------------------------------------------------------------------
   * Lines are selected as in Windows Explorer and Excel. A click selects

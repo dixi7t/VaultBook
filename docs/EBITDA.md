@@ -59,6 +59,6 @@ linked account, the approved adjustment is left out and listed with the reason.
 | 2 | Adjustments: workflow, approval, attachments, recurrence check (EB-C13), recurring-opex warning (EB-C15), double counting (EB-C08), Adjusted EBITDA, SEC profile + usefulness statement (EB-C12) | PASS (Node EB-13..EB-24) — no UI yet |
 | 3 | YoY (`E.yoy`), TTM with prior TTM and trend (`E.ttm`), bridge (`E.bridge`, py or pp), budget vs actual (`E.budgetVsActual`), by class (`E.byClass`) — each with a tie-out check | PASS (Node EB-25..EB-29) — no UI yet |
 | 4 | Forecast (TTM base + % drivers, reconciliation to forecast net income or disclosed reason) and pro forma (historical EBITDA + itemized, assumption-backed items) in `company.ebitda.scenarios[]`; `E.scenario` | PASS (Node EB-30..EB-33) — no UI yet |
-| 5 | Dashboard, mapping screen, adjustment register, report pages, drill-down | NOT STARTED |
-| 6 | PDF / Excel / CSV exports | NOT STARTED |
-| 7 | Validation report, user guide, changelog, version bump | NOT STARTED |
+| 5 | `app/js/ui-ebitda.js`: `#/ebitda` (dashboard, mapping, adjustments with submit/approve/reject and attachments, forecast & pro forma, presentation) and 10 report pages in the Reports center group "EBITDA (non-GAAP)" with drill-down to the General Ledger / P&L / transactions | PASS (`tests/dev/ebitda_ui.js` 47/47) |
+| 6 | CSV / Excel / PDF via the existing report frame (`UI.exportMatrix`); notes, labels and validation rows included | PASS (UI test reads the three files) |
+| 7 | docs/EBITDA_VALIDATION.md, USER_GUIDE §17, CHANGELOG 1.67.0, APP_VERSION 1.67.0 | PASS |

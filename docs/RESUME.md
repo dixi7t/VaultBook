@@ -465,3 +465,10 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 309/309; build --check OK; e2e NOT RUN.
 - **Status:** PASS (engine); UI NOT STARTED.
 - **Next action:** phase 5 screens (see PROJECT_STATE "EBITDA phase 4 checkpoint").
+
+### 2026-12-04 — EB — EBITDA module screens, exports and validation (1.67.0)
+- **Change:** EBITDA dashboard, mapping, adjustments workflow, forecast & pro forma and presentation screens; 10 report pages with drill-down and CSV/Excel/PDF; validation results document; user guide and changelog.
+- **Files:** `app/js/ui-ebitda.js`, `app/js/ui-reports.js`, `app/css/reports.css`, `app/index.src.html`, `app/js/schema.js`, `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`, `app/tests/dev/ebitda_ui.js`, `docs/EBITDA*.md`.
+- **Verification:** Node 309/309; ebitda_ui.js 47/47; build --check OK; e2e and axe NOT RUN (sandbox).
+- **Status:** NEEDS VERIFICATION (user review on a real file; e2e and axe on a full machine).
+- **Next action:** see PROJECT_STATE "1.67.0 checkpoint".

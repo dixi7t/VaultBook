@@ -1285,3 +1285,40 @@ Each panel has its own settings, applied instantly and remembered:
   per customer; overdue only; top 5/10/20; how many slices in a breakdown;
   receivables or payables aging.
 "Reset this panel" in the options returns that panel to its defaults.
+
+
+17. EBITDA (NON-GAAP)
+--------------------
+EBITDA (earnings before interest, taxes, depreciation and amortization)
+and Adjusted EBITDA are not defined by US GAAP. VaultBook always starts
+from net income and shows every step, so the figures can be traced.
+
+Setup (once): Reports > EBITDA dashboard > Account mapping. Press "Fill in
+suggestions", check each row, then "Confirm mapping". Only accounts mapped
+to interest, income tax, depreciation or amortization are added back.
+Choose whether interest income is deducted; have your CPA confirm it.
+
+Adjustments: EBITDA screen > Adjustments > New adjustment. Pick the
+transaction lines (or enter an amount and date), the category and the
+explanation, and attach the support (agreement, invoice). Submit it, then
+the approver opens it, types their name and approves. Only approved
+adjustments are in Adjusted EBITDA; the others are listed as a memo.
+VaultBook has no user accounts, so the typed name is the record of who
+approved; keep your own controls if two different people must sign off.
+
+Reports (Reports > EBITDA (non-GAAP)): EBITDA, Adjusted EBITDA,
+Reconciliation from Net Income, Margin, Year over Year, Trailing Twelve
+Months, Bridge, Budget vs. Actual, by Class, and the dashboard. Click any
+amount to see its transactions. Each report ends with a Validation list;
+"Not ready to issue" means a required check failed or the mapping is not
+confirmed.
+
+Forecast & pro forma: list your assumptions; a forecast reconciles to
+forecast net income or says why it cannot. These are illustrations, not
+results, and are not examined, reviewed or compiled by a CPA.
+
+Presentation: companies that file with the SEC should turn on the SEC
+registrant profile and write management's statement of why EBITDA is
+useful. VaultBook does not write that statement or decide close calls
+(for example, state margin taxes); ask your CPA.
+

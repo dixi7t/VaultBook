@@ -1990,6 +1990,41 @@ table.sb-table td.num.nil { border-top-color: transparent !important; border-bot
 @page vb-wide { size: landscape; }
 @media print { .sb-tog, .sb-sort { visibility: hidden; } .sb-report.look-two { page: vb-wide; } }
 
+/* ---------- EBITDA (non-GAAP) — js/ui-ebitda.js ---------- */
+.eb-notice { margin: 0 0 1rem; max-width: 60rem; }
+.eb-table tr.eb-acct td { font-size: .92em; color: var(--text-2); }
+.eb-table tr.eb-acct td.indent { padding-left: 1.6rem; }
+.eb-table tr.eb-sep td { border-top: 1px solid var(--line-subtle); padding-top: .5rem; }
+.eb-table tr.eb-strong td { font-weight: 600; }
+.eb-validation, .eb-notes, .eb-pending, .eb-assumptions { margin: 1.25rem 0 0; max-width: 60rem; text-align: left; }
+.eb-validation h3, .eb-notes h3, .eb-pending h3, .eb-assumptions h3 { font-size: .95rem; margin: 0 0 .4rem; }
+.eb-validation .check-line { text-align: left; margin: 0 0 .4rem; }
+.eb-checks { list-style: none; padding: 0; margin: 0; font-size: .9em; }
+.eb-checks li { padding: .15rem 0; }
+.eb-checks li.bad, .eb-checks li.w-block { color: var(--danger); }
+.eb-checks li.w-warn { color: var(--text-1); }
+.eb-checks li.w-info { color: var(--text-2); }
+.eb-notes dt { font-weight: 600; margin-top: .4rem; }
+.eb-notes dd { margin: .1rem 0 0 1rem; }
+.eb-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .75rem; margin: 0 0 1rem; }
+.eb-tile { display: flex; flex-direction: column; gap: .25rem; padding: .75rem 1rem; border: 1px solid var(--line-subtle); border-radius: 10px; background: var(--surface, #fff); color: inherit; text-decoration: none; }
+.eb-tile strong { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.eb-tile:hover, .eb-tile:focus-visible { border-color: var(--accent); }
+.eb-dash-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; align-items: start; }
+.eb-todo, .eb-links { margin: .25rem 0 .75rem; padding-left: 1.1rem; }
+.eb-waterfall { margin: 0 0 1rem; max-width: 52rem; }
+.eb-waterfall svg { width: 100%; height: auto; }
+.eb-waterfall .tick { font-size: 11px; fill: var(--text-3); font-family: var(--ui); }
+.eb-waterfall .grid.zero { stroke: var(--line-strong); }
+.eb-wf-total { fill: var(--accent); }
+.eb-wf-up { fill: var(--success); }
+.eb-wf-down { fill: var(--danger); }
+.eb-lines { max-height: 18rem; overflow: auto; border: 1px solid var(--line-subtle); border-radius: 6px; }
+.eb-acts { margin-top: 1rem; gap: .5rem; display: flex; flex-wrap: wrap; justify-content: flex-end; }
+.eb-int { margin: 1rem 0; }
+@media (max-width: 900px) { .eb-dash-grid { grid-template-columns: 1fr; } }
+@media print { .eb-waterfall .eb-wf-up, .eb-waterfall .eb-wf-down, .eb-waterfall .eb-wf-total { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+
 /* == css/nav.css == */
 /* OfflineBooks US — QuickBooks-style hover-triggered flyout navigation.
    Primary items stay in the rail; hovering a group opens a floating submenu

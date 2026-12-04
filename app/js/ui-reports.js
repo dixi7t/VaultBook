@@ -308,6 +308,7 @@
   const cell = (c, opts) => `<td class="num">${UI.money(c, opts)}</td>`;
 
   const RENDER = {};
+  UI.REPORT_RENDER = RENDER;   // other files (ui-ebitda.js) add their own reports
 
   /* ---------- Trial balance ---------- */
   RENDER.tb = (b, p) => {

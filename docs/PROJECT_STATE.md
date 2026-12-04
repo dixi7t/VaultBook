@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-04 (app 1.66.0, data format 8; EBITDA module phase 1 engine on branch claude/project-thread-aryoup)
+- Last update: 2026-12-04 (app 1.67.0 EBITDA module on branch claude/project-thread-aryoup, data format 8)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -398,6 +398,13 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 ## 1.65.0 checkpoint (2026-11-27) — Citi card statements
 - The user attached a Citi Costco Anywhere Visa Business statement and asked for support in VaultBook and Statement Studio. The general reader found 116 of 118 lines, glued words, pulled the rewards panel and footer into descriptions and could not reconcile.
 - A Citi-only reader (readCitiCard) runs before the general reader and returns null for any other statement. On the client statement: 118 of 118 lines, both totals match. Fixture is made up (tests/fixtures/statements/citi-card-sample.pdf).
+
+## 1.67.0 checkpoint (2026-12-04) — EBITDA reporting module (phases 5–7: screens, exports, validation)
+- Branch `claude/project-thread-aryoup`. Files: `app/js/ui-ebitda.js` (new), `app/js/ui-reports.js` (`UI.REPORT_RENDER` exposed), `app/css/reports.css` (EBITDA styles), `app/index.src.html` (loads ui-ebitda.js after ui-charts.js), `app/js/schema.js` (1.67.0), `app/CHANGELOG.txt`, `app/USER_GUIDE.txt` §17, `app/tests/dev/ebitda_ui.js` (new, Node Playwright), `docs/EBITDA.md`, `docs/EBITDA_VALIDATION.md` (new), rebuilt `app/index.html` + bundles.
+- Tests: Node 309/309; `node app/tests/dev/ebitda_ui.js` 47/47 (mapping, reports, adjustment workflow, drill-down, CSV/Excel/PDF content, scenarios, SEC profile, audit and integrity); build --check OK; tests.html 304/5 (5 pre-existing). Smoke of 16 routes incl. Doc Center with an adjustment-owned file: no page errors. NOT RUN: e2e_playwright.py, a11y_audit.py (no Python Playwright/axe here).
+- Bug found and fixed by the UI test: the adjustment window stayed open over the next page after following a link; it now closes on navigation.
+- Risks: approval is a typed-name attestation; Doc Center does not list adjustment-owned files in its inbox (by design, like transaction files).
+- Next action: user review of the module on a real company file; then run e2e_playwright.py and the axe audit on a machine with Python Playwright; open a PR when the user asks.
 
 ## EBITDA phase 4 checkpoint (2026-12-04) — forecast and pro forma (no UI yet)
 - Files: `app/js/ebitda.js` (`saveEbitdaScenario`, `deleteEbitdaScenario`, `E.cleanScenario`, `E.scenario`, `E.SCENARIO_LABEL`), `app/tests/ebitda.tests.js` (EB-30..EB-33), rebuilt bundle.
