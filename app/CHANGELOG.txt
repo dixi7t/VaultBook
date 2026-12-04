@@ -1,6 +1,16 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.65.2  (2026-11-30)  .iif bank entries import cleanly
+-------------------------------------------------------------------------------
+  * Checks and card charges no longer put the payee on the expense line.
+    QuickBooks reads that line's name as the customer billed, so a vendor
+    there rejected the whole entry ("Invalid Customer Name on the
+    distribution line"). The payee stays on the check itself.
+  * The account list in a bank .iif no longer carries account numbers.
+    QuickBooks matches accounts by name; a number its file already used
+    for another account rejected the account and every entry on it.
+
 1.65.1  (2026-11-27)  Lists use the whole width of the screen
 -------------------------------------------------------------------------------
   * Vendors, Customers, Chart of accounts, Transactions and account

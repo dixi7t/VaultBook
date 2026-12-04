@@ -356,7 +356,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.65.1';
+  S.APP_VERSION = '1.65.2';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -9842,7 +9842,10 @@
       body.push(row(['TRNS', '', type, d, accName(head.accountId), who, clsName(head.classId || t.classId), money(head.amount), num, memo, clr(head)]));
       splits.forEach(function (s) {
         if (s === head) return; usedAcc[s.accountId] = 1;
-        body.push(row(['SPL', '', type, d, accName(s.accountId), nameOf(s.contactId) || who, clsName(s.classId || t.classId), money(s.amount), num, clean(s.memo).slice(0, 4000), t.type === 'transfer' ? clr(s) : 'N']));
+        // On a CHECK or card charge QuickBooks reads the line's name as the Customer:Job billed for it, so a vendor
+        // there fails the whole entry ("Invalid Customer Name on the distribution line"); only a customer goes there.
+        var sc = book.contactById[s.contactId || t.contactId || head.contactId], billTo = !/^(CHECK|CREDIT CARD|CCARD REFUND)$/.test(type) || (sc && sc.kind === 'customer');
+        body.push(row(['SPL', '', type, d, accName(s.accountId), billTo ? (nameOf(s.contactId) || who) : '', clsName(s.classId || t.classId), money(s.amount), num, clean(s.memo).slice(0, 4000), t.type === 'transfer' ? clr(s) : 'N']));
       });
       body.push('ENDTRNS');
     });
@@ -9853,7 +9856,8 @@
       var accs = Object.keys(withParents).map(function (k) { return withParents[k]; }).filter(Boolean)
         .sort(function (x, y) { return accName(x.id).split(':').length - accName(y.id).split(':').length || accName(x.id).localeCompare(accName(y.id)); });
       out.push(row(['!ACCNT', 'NAME', 'ACCNTTYPE', 'DESC', 'ACCNUM']));
-      accs.forEach(function (a) { out.push(row(['ACCNT', accName(a.id), ACC[a.type] || 'OCASSET', clean(a.description), names[a.id] ? '' : clean(a.number)])); });
+      // no account numbers: QuickBooks matches accounts by name, and a number its file already uses for another account rejects the account and every entry on it
+      accs.forEach(function (a) { out.push(row(['ACCNT', accName(a.id), ACC[a.type] || 'OCASSET', clean(a.description), ''])); });
       var groups = { vendor: [], customer: [], other: [] };
       Object.keys(usedName).forEach(function (k) { var c = usedName[k]; (groups[c.kind] || groups.other).push(c); });
       [['vendor', '!VEND', 'VEND'], ['customer', '!CUST', 'CUST'], ['other', '!OTHERNAME', 'OTHERNAME']].forEach(function (g) {
@@ -13656,6 +13660,8 @@
     document.getElementById('company-basis').textContent = (UI.book.company.basis === 'cash' ? 'Cash' : 'Accrual') + ' basis' + (UI.book.security ? ' · 🔒 protected' : '');
     document.getElementById('btn-lock').hidden = !UI.book.security;
     UI.applyFeatures();
+    // Re-rendering the same page (a tick, a sort, a selection) keeps the reader's place; a new page starts at the top.
+    const sameRoute = location.hash === UI._lastHash, keepTop = main.scrollTop;
     try {
       const res = fn(main, r);
       if (!known) UI.toast('There is no page at that address, so the Gateway is shown instead.');
@@ -13667,8 +13673,8 @@
     UI._lastHash = location.hash;
     const h1 = main.querySelector('h1');
     document.getElementById('topbar-title').textContent = h1 ? h1.textContent.trim() : '';
-    main.focus({ preventScroll: true });
-    main.scrollTop = 0;
+    if (!main.contains(document.activeElement)) main.focus({ preventScroll: true });   // keep a row the page put back in focus
+    main.scrollTop = sameRoute ? keepTop : 0;
     UI.markScrollRegions(main);
     if (UI.enhanceTables) UI.enhanceTables(main);
   };
@@ -16629,7 +16635,7 @@
     return f.ready;
   };
   let bf = null; // page state, kept while the app is open (lines themselves are in the database)
-  const fresh = (b) => ({ companyId: b.company.id, accountId: '', tab: 'review', q: '', dir: 'all', onlySug: false, show: 'all', help: 'off', sort: { key: 'date', desc: true }, sel: new Set(), open: '', openTab: 'cat', drafts: {}, imp: null, focus: '', page: 0 });
+  const fresh = (b) => ({ companyId: b.company.id, accountId: '', tab: 'review', q: '', dir: 'all', onlySug: false, show: 'all', help: 'off', sort: { key: 'date', desc: true }, sel: new Set(), anchor: '', base: new Set(), open: '', openTab: 'cat', drafts: {}, imp: null, focus: '', page: 0 });
 
   UI.routes.bankfeed = (el, r) => {
     const b = UI.book;
@@ -16980,10 +16986,11 @@
       if (pane) return paneClick(e, b, a, pane);
       if (!tr) return;
       const id = tr.dataset.id;
-      if (e.target.matches('[data-sel]')) { if (e.target.checked) bf.sel.add(id); else bf.sel.delete(id); return rerender(id); }
+      if (e.target.matches('[data-sel]')) { pickRows(id, e.target.checked, e.shiftKey); return rerender(id); }
       const act = e.target.closest('[data-act]');
       if (act) return rowAct(b, a, id, act.dataset.act, act);
       if (e.target.closest('a, input, button')) return;
+      if (e.shiftKey) { pickRows(id, true, true); return rerender(id); }   // Shift+click on a row selects the range, as in Excel
       toggle(id);
     });
     tb.addEventListener('change', (e) => { const pane = e.target.closest('.bf-pane'); if (pane) paneChange(e, b, pane); });
@@ -16993,6 +17000,20 @@
     wrap.addEventListener('keydown', (e) => keys(e, b, a));
     const f = bf.focus && wrap.querySelector(`tr.bf-row[data-id="${CSS.escape(bf.focus)}"]`); if (f && !wrap.contains(document.activeElement)) f.focus({ preventScroll: false });
   }
+  // Selection anchor: a plain click, tick or arrow move sets it; Shift extends the selection from it over the rows on screen.
+  function pickRows(id, on, shift) {
+    const ids = [...document.querySelectorAll('.bf-table tr.bf-row')].map((r) => r.dataset.id);
+    if (shift && ids.includes(bf.anchor)) return rangeSel(ids, id, on);
+    if (on) bf.sel.add(id); else bf.sel.delete(id);
+    bf.anchor = id; bf.base = new Set(bf.sel);
+  }
+  function rangeSel(ids, toId, on) {
+    if (!ids.includes(bf.anchor)) { bf.anchor = toId; bf.base = new Set(bf.sel); }
+    const a = ids.indexOf(bf.anchor), t = ids.indexOf(toId), band = ids.slice(Math.min(a, t), Math.max(a, t) + 1);
+    bf.sel = new Set(bf.base);
+    band.forEach((x) => (on ? bf.sel.add(x) : bf.sel.delete(x)));
+  }
+  function scrollRow(id) { const n = document.querySelector(`.bf-table tr.bf-row[data-id="${CSS.escape(id)}"]`); if (n) n.scrollIntoView({ block: 'nearest' }); }
   function toggle(id) {
     const l = UI.book.bankLineById[id];
     if (!l || l.status !== 'review') {   // Posted / Excluded: no review panel; open what the line became, if anything
@@ -17096,11 +17117,20 @@
     const rows = [...document.querySelectorAll('.bf-table tr.bf-row')], cur = e.target.closest('tr.bf-row') || rows.find((r) => r.dataset.id === bf.focus), i = rows.indexOf(cur);
     const go = (k) => { const n = rows[Math.max(0, Math.min(rows.length - 1, k))]; if (n) { bf.focus = n.dataset.id; n.focus(); } };
     const id = cur && cur.dataset.id, k = e.key.toLowerCase(), handled = () => { e.preventDefault(); e.stopPropagation(); };
-    if (e.key === 'ArrowDown') { handled(); return go(i + 1); }
-    if (e.key === 'ArrowUp') { handled(); return go(i - 1); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      handled();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      if (!e.shiftKey) { bf.anchor = ''; return go(i + step); }          // plain arrows move; the next Shift+arrow starts a new range here
+      if (!id || !rows.length) return;
+      const ids = rows.map((r) => r.dataset.id);
+      if (!ids.includes(bf.anchor)) { bf.anchor = id; bf.base = new Set(bf.sel); }
+      const t = e.ctrlKey || e.metaKey ? (step > 0 ? ids.length - 1 : 0) : Math.max(0, Math.min(ids.length - 1, i + step));   // Ctrl+Shift+arrow jumps to the first/last row
+      rangeSel(ids, ids[t], true); bf.focus = ids[t];
+      UI.render(); scrollRow(ids[t]); return;
+    }
     if (!id || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Enter') { handled(); return toggle(id); }
-    if (e.key === ' ') { handled(); if (bf.sel.has(id)) bf.sel.delete(id); else bf.sel.add(id); bf.focus = id; return UI.render(); }
+    if (e.key === ' ') { handled(); pickRows(id, !bf.sel.has(id), e.shiftKey); bf.focus = id; return UI.render(); }
     if (e.key === 'Escape' && bf.open) { handled(); bf.open = ''; return UI.render(); }
     if (bf.tab === 'review' && k === 'a') { handled(); return primary(b, id).then(() => { delete bf.drafts[id]; nextFocus(id); UI.toast('Posted.'); UI.render(); }, (err) => { UI.error(err); toggle(id); }); }
     if (bf.tab === 'review' && k === 'x') { handled(); return excludeAsk(bf.sel.size ? [...bf.sel] : [id]); }
@@ -22740,7 +22770,14 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       $('#rc-go').disabled = !pr.lines;
     };
     const tick = (k, on) => { if (on) sel.add(k); else sel.delete(k); const bx = el.querySelector(`[data-k="${CSS.escape(k)}"]`); if (bx) bx.checked = on; };
-    el.querySelectorAll('[data-k]').forEach((x) => x.addEventListener('change', () => { tick(x.dataset.k, x.checked); refresh(); }));
+    let shift = false, anchorK = '';
+    el.addEventListener('click', (e) => { shift = e.shiftKey; }, true);   // the change event that follows a click has no shift flag
+    el.querySelectorAll('[data-k]').forEach((x) => x.addEventListener('change', () => {
+      const ks = boxes().filter((y) => !y.disabled).map((y) => y.dataset.k), a = ks.indexOf(anchorK), t = ks.indexOf(x.dataset.k);
+      if (shift && a >= 0 && t >= 0) ks.slice(Math.min(a, t), Math.max(a, t) + 1).forEach((k) => tick(k, x.checked));   // Shift+click ticks the range from the last ticked line
+      else { tick(x.dataset.k, x.checked); anchorK = x.dataset.k; }
+      refresh();
+    }));
     const all = (on) => { boxes().filter((x) => !x.disabled).forEach((x) => tick(x.dataset.k, on)); refresh(); };
     if ($('#rc-all')) $('#rc-all').addEventListener('change', (e) => all(e.target.checked));
     $('#rc-selall').addEventListener('click', () => all(true));

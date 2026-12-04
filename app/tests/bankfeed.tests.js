@@ -268,7 +268,9 @@
       eq(r.txnCount, 5, 'Jan: expense, split deposit, transfer (once for both accounts), card charge, card refund');
       ok(/\r\n/.test(r.text) && r.text.indexOf('!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tNAME\tCLASS\tAMOUNT\tDOCNUM\tMEMO\tCLEAR') >= 0, 'IIF header');
       ok(r.text.indexOf('TRNS\t\tCHECK\t1/5/2026\tChecking\tComcast- Cable\t\t-189.99\t\tInternet\tY') >= 0, 'payment out = CHECK, bank credited, name without colon, cleared');
-      ok(r.text.indexOf('SPL\t\tCHECK\t1/5/2026\tUtilities\tComcast- Cable\t\t189.99\t') >= 0, 'expense line debited');
+      ok(r.text.indexOf('SPL\t\tCHECK\t1/5/2026\tUtilities\t\t\t189.99\t') >= 0, 'expense line debited, no vendor on the line (QuickBooks reads it as Customer:Job)');
+      ok(!/\nSPL\t\t(CHECK|CREDIT CARD|CCARD REFUND)\t[^\t]*\t[^\t]*\t[^\t]+\t/.test(r.text), 'no name on any check or card line');
+      ok(!/\nACCNT\t[^\r]*\t\d+\r/.test(r.text), 'no account numbers (a number QuickBooks already uses rejects the account)');
       ok(r.text.indexOf('TRNS\t\tDEPOSIT\t1/6/2026\tChecking\t\t\t2450.00') >= 0 && r.text.indexOf('SPL\t\tDEPOSIT\t1/6/2026\tServices\t\t\t-2000.00') >= 0 && r.text.indexOf('SPL\t\tDEPOSIT\t1/6/2026\tSales\t\t\t-450.00') >= 0, 'split deposit keeps both lines');
       eq(r.text.split('\tTRANSFER\t').length - 1, 2, 'the transfer is written once (TRNS + SPL)');
       ok(r.text.indexOf('TRNS\t\tCREDIT CARD\t1/9/2026') >= 0 && r.text.indexOf('TRNS\t\tCCARD REFUND\t1/20/2026') >= 0, 'card charge and refund types');
