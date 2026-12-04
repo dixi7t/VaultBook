@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-11-27 (app 1.65.1, data format 8)
+- Last update: 2026-12-04 (app 1.66.0, data format 8)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -398,6 +398,16 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 ## 1.65.0 checkpoint (2026-11-27) — Citi card statements
 - The user attached a Citi Costco Anywhere Visa Business statement and asked for support in VaultBook and Statement Studio. The general reader found 116 of 118 lines, glued words, pulled the rewards panel and footer into descriptions and could not reconcile.
 - A Citi-only reader (readCitiCard) runs before the general reader and returns null for any other statement. On the client statement: 118 of 118 lines, both totals match. Fixture is made up (tests/fixtures/statements/citi-card-sample.pdf).
+
+## 1.66.0 checkpoint (2026-12-04) — Bank feed: Explorer-style selection, bulk payee, rule from search
+- Branch `claude/project-thread-j7g2m8`. First merged the user's local 1.65.x source (zip; bank .iif fixes in qbexport.js, Shift-range selection in ui-bankfeed.js, selection_ui.py) with GitHub 1.65.1 (lists fill width); that local release is logged as 1.65.2.
+- Selection (js/ui-bankfeed.js): click = this line only; Ctrl/Cmd+click toggles; Shift+click = range from anchor (replaces); Ctrl+Shift+click adds the range; double-click or Enter opens (touch tap still opens). Ctrl+A = every line matching the filters (all pages); Home/End and Shift+Home/End; Esc closes the panel, then clears the selection, then goes Back (new `UI.keys.escLocal` hook in js/ui-keys.js; before, Esc on the feed always went Back).
+- Selection repaints rows in place (`paintSel`) instead of a full render; the bulk bar keeps its height when empty (shows a hint) so rows never shift between the clicks of a double-click.
+- Bulk bar: Payee picker (sets `drafts[id].contactId` for every selected line); "Select all N matching" when more lines match than the page shows. Toolbar: "Make rule from search" opens the rule editor with the search text, picked category/payee, money direction and this account; its preview lists the waiting lines it catches.
+- Behavior change: a plain click no longer opens a line. Tests updated: bankfeed_ui.py, qbo26_ui.py (double-click), feedengine_ui.py (bar state class `bf-nosel`).
+- Tests: Node 276/276; build --check OK; e2e 192/192; selection_ui 33/33; bankfeed_ui 43/43; qbo26_ui 47/47; feedengine_ui 11/11; bankplus_ui 19/19; hints_ui 12/12. a11y_audit.py NOT RUN to completion (timed out after 9 min in the sandbox; it does not visit the Bank feed).
+- Measured (Node, in-memory, synthetic): 3,000 waiting + 2,000 posted lines → `bankSuggestion` for all lines ≈7.5 s per full render (not cached; O(waiting × posted)); forFeed ≈8 s after each post. Selection no longer triggers it; other actions still do.
+- Next action: user review of the PR; then option 1 of the bank-feed scale plan (cache per-account history for `bankSuggestion`), then virtualized scroll.
 
 ## 1.65.1 checkpoint (2026-11-27) — lists fill the page width
 - Cause: `UI.enhanceTables` (js/ui-tables.js) gave every keyed table `width: <sum of columns>px`, so lists with few columns (Vendors with no company/email/phone: Name + Open balance) ended mid-page inside a full-width box.

@@ -121,6 +121,7 @@
     K.hooks.forEach((fn) => { try { fn(); } catch (err) { console.error(err); } });
     renderPanel();
   };
+  K.escLocal = [];   // (target) => true when the screen handles this Esc itself, so it does not also go Back
   K.hooks = [];   // other modules add post-render enhancers here (entry header, ...)
 
   /* ---------- row cursor (registers and reports) ---------- */
@@ -187,6 +188,7 @@
       if (inField && ctx === 'entry' && !t.closest('.modal, .drawer, .palette')) { e.preventDefault(); t.blur(); setTimeout(K.back); return; }   // like Tally/QuickBooks: Esc quits the entry
       if (inField) { if (t.closest('.modal, .drawer, .palette')) return; e.preventDefault(); t.blur(); const f = t.closest('form') || document.getElementById('main'); if (f) { if (!f.hasAttribute('tabindex')) f.setAttribute('tabindex', '-1'); f.focus({ preventScroll: true }); } return; }
       if (t.closest && t.closest('.modal, .drawer, .palette')) return;
+      if (K.escLocal.some((fn) => { try { return fn(t); } catch (err) { return false; } })) return;   // the screen closes or clears something first (Bank feed panel / selection)
       e.preventDefault(); setTimeout(K.back); return;   // after this keypress, so the Esc doesn't also dismiss the dialog it opens
     }
     if (k.startsWith('Alt+') && !/^Alt\+F/.test(k) && MAC && inField) return;   // Option+letter types characters on a Mac

@@ -1,6 +1,28 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.66.0  (2026-12-04)  Bank feed: select like Explorer, post a searched group
+-------------------------------------------------------------------------------
+  * Lines are selected as in Windows Explorer and Excel. A click selects
+    that line only; Ctrl+click (Cmd+click on a Mac) adds or removes one;
+    Shift+click selects from the last clicked line; Ctrl+Shift+click adds
+    that range. Double-click or Enter opens the line to review it. On a
+    phone or tablet a tap still opens it.
+  * Keys: Ctrl+A selects every line that matches the search and filters,
+    on all pages. Home and End go to the first and last line, and Shift
+    with them selects to there. Esc closes the open line, then clears the
+    selection, and only then goes back.
+  * Selecting no longer redraws the whole page, so ticking stays quick
+    on long statements and the list keeps its place.
+  * When the selection fills the page and more lines match, the bar
+    offers "Select all N matching".
+  * The bar has a Payee picker beside the category. Search a word (say a
+    Zelle name), press Ctrl+A, pick the ledger and the payee, and Post
+    selected posts every line with both.
+  * "Make rule from search" beside the search box opens a new rule for
+    that text, with the category and payee you picked, and lists the
+    waiting lines it will catch before you save.
+
 1.65.2  (2026-11-30)  .iif bank entries import cleanly
 -------------------------------------------------------------------------------
   * Checks and card charges no longer put the payee on the expense line.

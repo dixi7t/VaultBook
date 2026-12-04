@@ -87,15 +87,15 @@ async def main():
         check(st == ['posted', 'match', 'C'], 'Match links the line to the existing check and clears it', st)
 
         # ---- open a line, categorize with the combo, Add ----
-        await ev((tr % 'COMCAST') + ".querySelector('.bf-desc').click()"); await pg.wait_for_timeout(500)
-        check(await pg.locator('.bf-pane').count() == 1, 'Clicking a line opens it inline')
+        await ev((tr % 'COMCAST') + ".querySelector('.bf-desc').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))"); await pg.wait_for_timeout(500)
+        check(await pg.locator('.bf-pane').count() == 1, 'Double-clicking a line opens it inline')
         await pg.click('.bf-pane .combo:has([data-d=categoryId]) .combo-input'); await pg.keyboard.type('Utilities'); await pg.wait_for_timeout(300); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(500)
         await pg.click('[data-testid=bf-detail-add]'); await pg.wait_for_timeout(900)
         t = await ev("(() => { const b = OB.ui.book, l = b.bankLines.find(x => x.description.startsWith('COMCAST')); return [l.status, b.txById[l.txnId].type, b.accById[b.txById[l.txnId].lines[0].accountId].name]; })()")
         check(t == ['posted', 'expense', 'Utilities'], 'Categorize → Add posts an expense to Utilities', t)
 
         # ---- Transfer, then the savings side matches it ----
-        await ev((tr % 'TRANSFER TO SAV') + ".querySelector('.bf-desc').click()"); await pg.wait_for_timeout(400)
+        await ev((tr % 'TRANSFER TO SAV') + ".querySelector('.bf-desc').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))"); await pg.wait_for_timeout(400)
         await pg.click(".bf-pane [data-ptab=xfer]"); await pg.wait_for_timeout(300)
         await pg.select_option('.bf-pane [data-d=xferId]', sv); await pg.wait_for_timeout(300)
         await pg.click('[data-testid=bf-detail-xfer]'); await pg.wait_for_timeout(900)
@@ -110,7 +110,7 @@ async def main():
 
         # ---- Split with a live difference ----
         await go('#/bankfeed?account=' + ck)
-        await ev((tr % 'REMOTE ONLINE DEPOSIT') + ".querySelector('.bf-desc').click()"); await pg.wait_for_timeout(400)
+        await ev((tr % 'REMOTE ONLINE DEPOSIT') + ".querySelector('.bf-desc').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))"); await pg.wait_for_timeout(400)
         await pg.click(".bf-pane [data-ptab=split]"); await pg.wait_for_timeout(300)
         amts = pg.locator('.bf-split [data-s=amount]')
         await amts.nth(0).fill('2000'); await amts.nth(1).fill('400'); await pg.wait_for_timeout(200)
@@ -146,7 +146,7 @@ async def main():
         # ---- batch: select all, set category, post ----
         await pg.click('[data-testid=bf-tab-review]'); await pg.wait_for_timeout(400)
         await pg.check('#bf-all'); await pg.wait_for_timeout(300)
-        check(await pg.locator('[data-testid=bf-batch]').is_visible(), 'Selecting lines shows the batch bar')
+        check(await pg.locator('[data-testid=bf-batch]:not(.bf-nosel)').is_visible(), 'Selecting lines shows the batch bar')
         await pg.click('.bf-batch .combo-input'); await pg.keyboard.type('Utilities'); await pg.wait_for_timeout(250); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(300)
         await pg.click('[data-testid=bf-batch-post]'); await pg.wait_for_timeout(1000)
         check(await ev("OB.ui.book.bankLinesFor('%s', 'review').length" % ck) == 0, 'Batch post with one category clears For review')

@@ -52,7 +52,7 @@ async def main():
         await pg.click('.bf-row >> nth=0 >> [data-act=open]'); await pg.wait_for_selector('[data-testid=bf-like]')
         check('FE-05 an opened line offers every line of the same payee', (await pg.inner_text('[data-testid=bf-like]')) == 'Select the 3 lines of this payee')
         await ev("(() => { const id = document.querySelector('.bf-row.open').dataset.id; OB.ui.book && (window.__d = id); })()")
-        await pg.click('[data-testid=bf-like]'); await pg.wait_for_selector('[data-testid=bf-batch]:not([hidden])')
+        await pg.click('[data-testid=bf-like]'); await pg.wait_for_selector('[data-testid=bf-batch]:not(.bf-nosel)')
         check('FE-06 they are selected together', (await pg.inner_text('[data-testid=bf-batch] strong')) == '3 selected')
         await ev("(() => { const b = OB.ui.book; window.__cat = b.accounts.find((a) => a.name === 'Meals').id; })()")
         await pg.select_option('#bf-show', 'all'); await pg.wait_for_timeout(150)

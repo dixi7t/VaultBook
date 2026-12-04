@@ -142,6 +142,7 @@
       if (val) list = list.slice().sort((x, y) => { const vx = val(plans[x.id]), vy = val(plans[y.id]); return vx < vy ? -s : vx > vy ? s : (plans[x.id].label < plans[y.id].label ? -1 : plans[x.id].label > plans[y.id].label ? 1 : x.date < y.date ? 1 : x.date > y.date ? -1 : 0); });
     }
     const pages = Math.max(1, Math.ceil(list.length / pf.pageSize)); if (bf.page >= pages) bf.page = pages - 1;
+    bf.listIds = list.map((l) => l.id);
     const shown = list.slice(bf.page * pf.pageSize, (bf.page + 1) * pf.pageSize);
     [...bf.sel].forEach((id) => { if (!list.some((l) => l.id === id)) bf.sel.delete(id); });
     const ready = bf.tab === 'review' ? list.filter((l) => plans[l.id].best || (plans[l.id].categoryId && !(plans[l.id].sug && plans[l.id].sug.extra && !bf.drafts[l.id]))) : [];
@@ -151,6 +152,7 @@
     const ncol = 7 + (pf.cols.check ? 1 : 0) + (pf.cols.payee ? 1 : 0) + (pf.cols.balance ? 1 : 0);
     return `<div class="bf-tools">
         <input type="search" id="bf-q" placeholder="Search description, amount or check no." value="${esc(bf.q)}" aria-label="Search bank lines">
+        ${bf.tab === 'review' && bf.q.trim() ? `<button class="btn small" id="bf-qrule" data-testid="bf-qrule" title="Save a rule for every line containing “${esc(bf.q.trim())}”; you see the lines it catches before saving">Make rule from search</button>` : ''}
         <div class="segmented" role="group" aria-label="Direction">${[['all', 'All'], ['in', 'Money in'], ['out', 'Money out']].map(([k, t]) => `<button data-dir="${k}" aria-pressed="${bf.dir === k}">${t}</button>`).join('')}</div>
         <label class="bf-pick"><span>Sort by</span><select id="bf-sortby" data-testid="bf-sortby">${[['date:d', 'Date, newest first'], ['date:a', 'Date, oldest first'], ...(bf.tab === 'review' ? [['payee:a', 'Payee'], ['cat:a', 'Category'], ['level:a', 'Sure first']] : []), ['amount:a', 'Amount, largest spent first'], ['amount:d', 'Amount, largest received first'], ['desc:a', 'Bank description']]
           .map(([v, t]) => `<option value="${v}"${v === bf.sort.key + ':' + (bf.sort.desc ? 'd' : 'a') ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
@@ -165,8 +167,9 @@
       </div>
       ${bf.tab === 'review' && (count.sure || count.check) ? `<div class="banner info bf-ready" data-testid="bf-ready"><span class="bf-counts" data-testid="bf-counts"><strong>${count.sure}</strong> sure · <strong>${count.check}</strong> to check · <strong>${count.none}</strong> with no suggestion</span>
         ${count.sure ? `<button class="btn small primary" id="bf-sel-sure" data-testid="bf-sel-sure">Select the ${count.sure} sure</button>` : ''}<button class="btn small" id="bf-sel-ready">Select all ${count.sure + count.check} with a suggestion</button></div>` : ''}
-      <div class="bf-batch" ${bf.sel.size ? '' : 'hidden'} data-testid="bf-batch"><strong>${bf.sel.size} selected</strong>
+      <div class="bf-batch${bf.sel.size ? '' : ' bf-nosel'}" ${list.length ? '' : 'hidden'} data-testid="bf-batch"><span class="bf-batch-hint muted small" aria-hidden="${bf.sel.size ? 'true' : 'false'}">Click a line to select it · Ctrl+click adds · Shift+click selects a range · Ctrl+A selects all matching · double-click opens</span><strong id="bf-selcount">${bf.sel.size} selected</strong><span id="bf-selmore">${selMore()}</span>
         ${bf.tab === 'review' ? `<span class="bf-batch-cat">${UI.comboHtml('account', 'line', '', 'id="bf-bcat"', { placeholder: 'Set category…', label: 'Category for the selected lines' })}</span>
+          <span class="bf-batch-cat">${UI.comboHtml('contact', 'any', '', 'id="bf-bpayee" data-testid="bf-batch-payee"', { placeholder: 'Set payee…', label: 'Payee for the selected lines' })}</span>
           <button class="btn primary small" id="bf-bpost" data-testid="bf-batch-post">Post selected</button><button class="btn small" id="bf-bexcl">Exclude…</button>` : ''}
         ${bf.tab === 'posted' ? '<button class="btn small" id="bf-bundo" data-testid="bf-batch-undo">Undo selected</button>' : ''}
         ${bf.tab === 'excluded' ? '<button class="btn small" id="bf-brest">Restore selected</button>' : ''}
@@ -177,7 +180,7 @@
         ${bf.tab === 'review' ? sortH('cat', 'Category or match') : `<th>${bf.tab === 'posted' ? 'Posted as' : 'Reason'}</th>`}${sortH('amount', 'Spent', 'num')}<th class="num">Received</th>${pf.cols.balance ? '<th class="num">Balance</th>' : ''}<th><span class="sr-only">Action</span></th></tr></thead>
         <tbody>${shown.map((l) => row(b, a, l, plans[l.id], pf) + (bf.open === l.id && plans[l.id] ? `<tr class="bf-detail"><td colspan="${ncol}">${detail(b, a, l, plans[l.id])}</td></tr>` : '')).join('')}</tbody></table></div>
         ${pages > 1 ? `<div class="bf-pager"><button class="btn ghost small" id="bf-prev" ${bf.page ? '' : 'disabled'}>Previous</button><span>Page ${bf.page + 1} of ${pages} · ${list.length} lines</span><button class="btn ghost small" id="bf-next" ${bf.page < pages - 1 ? '' : 'disabled'}>Next</button></div>` : ''}
-        <p class="muted small bf-keys">Keys: ↑ ↓ move · Enter open · Space select · A post · X exclude · Esc close</p>`
+        <p class="muted small bf-keys">Mouse: click selects a line · Ctrl+click adds or removes one · Shift+click selects a range · double-click opens. Keys: ↑ ↓ move · Shift+↑ ↓ extend · Space tick · Ctrl+A select all matching · Enter open · A post · X exclude · Esc close or clear</p>`
       : UI.empty(bf.tab === 'review' ? (bf.q || bf.dir !== 'all' || bf.onlySug ? 'No lines match the filter.' : 'Nothing to review for ' + a.name + '. Import a CSV, Excel, OFX/QBO or PDF file from your bank.') : bf.tab === 'posted' ? 'No posted bank lines yet.' : 'No excluded lines.',
         bf.tab === 'review' && !bf.q ? '<button class="btn primary" id="bf-import2">Import file</button>' : '')}`;
   }
@@ -337,7 +340,10 @@
   }
 
   /* ---------------- events ---------------- */
+  let escHooked = false;
   function bind(el, b, a) {
+    // Esc on the list closes the open panel, then clears the selection; only then does it go Back (ui-keys loads after this file)
+    if (!escHooked && UI.keys && UI.keys.escLocal) { escHooked = true; UI.keys.escLocal.push((t) => !!(bf && t && t.closest && t.closest('.bf-table') && (bf.open || bf.sel.size))); }
     const $ = (s) => el.querySelector(s), on = (s, ev, fn) => { const x = $(s); if (x) x.addEventListener(ev, fn); };
     const rerender = (focus) => { if (focus) bf.focus = focus; UI.render(); };
     el.querySelectorAll('[data-acc]').forEach((x) => x.addEventListener('click', () => { bf.accountId = x.dataset.acc; bf.sel.clear(); bf.open = ''; bf.page = 0; UI.go('#/bankfeed?account=' + encodeURIComponent(x.dataset.acc)); }));
@@ -357,13 +363,19 @@
     on('#bf-ps', 'change', (e) => { setPref('pageSize', +e.target.value); bf.page = 0; rerender(); });
     on('#bf-prev', 'click', () => { bf.page--; rerender(); }); on('#bf-next', 'click', () => { bf.page++; rerender(); });
     el.querySelectorAll('[data-sort]').forEach((x) => x.addEventListener('click', () => { const k = x.dataset.sort; bf.sort = { key: k, desc: bf.sort.key === k ? !bf.sort.desc : k !== 'desc' }; rerender(); }));
-    on('#bf-all', 'change', (e) => { el.querySelectorAll('tr.bf-row').forEach((tr) => { if (e.target.checked) bf.sel.add(tr.dataset.id); else bf.sel.delete(tr.dataset.id); }); rerender(); });
+    on('#bf-all', 'change', (e) => { el.querySelectorAll('tr.bf-row').forEach((tr) => { if (e.target.checked) bf.sel.add(tr.dataset.id); else bf.sel.delete(tr.dataset.id); }); paintSel(); });
+    on('[data-testid=bf-batch]', 'click', (e) => { if (e.target.closest('#bf-selall')) { (bf.listIds || []).forEach((x) => bf.sel.add(x)); paintSel(); } });
+    on('#bf-qrule', 'click', () => {
+      const first = rowsFor(b, a)[0], payee = ($('#bf-bpayee') || {}).value || '';
+      UI.editRule({ contains: bf.q.trim(), accountId: (($('#bf-bcat') || {}).value) || '', contactId: payee, direction: bf.dir === 'all' ? 'any' : bf.dir, accountIds: [a.id], sample: first })
+        .then((r) => { if (r) UI.render(); });
+    });
     on('#bf-sortby', 'change', (e) => { const [k, d] = e.target.value.split(':'); bf.sort = { key: k, desc: d === 'd' }; bf.page = 0; rerender(); });
     on('#bf-show', 'change', (e) => { bf.show = e.target.value; bf.page = 0; rerender(); });
     on('#bf-sel-sure', 'click', () => { rowsFor(b, a).forEach((l) => { if (plan(b, l).level === 'sure') bf.sel.add(l.id); }); rerender(); });
     on('#bf-sel-ready', 'click', () => { rowsFor(b, a).forEach((l) => { const p = plan(b, l); if (p.best || p.categoryId) bf.sel.add(l.id); }); rerender(); });
-    on('#bf-bclear', 'click', () => { bf.sel.clear(); rerender(); });
-    on('#bf-bpost', 'click', (e) => UI.busy(e.target, () => batchPost(b, a, (($('#bf-bcat') || {}).value) || '')));
+    on('#bf-bclear', 'click', () => { bf.sel.clear(); bf.anchor = ''; paintSel(); });
+    on('#bf-bpost', 'click', (e) => UI.busy(e.target, () => batchPost(b, a, (($('#bf-bcat') || {}).value) || '', (($('#bf-bpayee') || {}).value) || '')));
     on('#bf-bexcl', 'click', () => excludeAsk([...bf.sel]));
     on('#bf-bundo', 'click', (e) => UI.busy(e.target, () => seq([...bf.sel], (id) => b.undoBankLine(id)).then((r) => { bf.sel.clear(); done(r, 'returned to For review'); })));
     on('#bf-brest', 'click', () => b.restoreBankLines([...bf.sel]).then(() => { const n = bf.sel.size; bf.sel.clear(); UI.toast(n + ' line' + (n === 1 ? '' : 's') + ' restored.'); rerender(); }).catch(UI.error));
@@ -376,13 +388,23 @@
       if (pane) return paneClick(e, b, a, pane);
       if (!tr) return;
       const id = tr.dataset.id;
-      if (e.target.matches('[data-sel]')) { pickRows(id, e.target.checked, e.shiftKey); return rerender(id); }
+      if (e.target.matches('[data-sel]')) { pickRows(id, e.target.checked, e.shiftKey); return paintSel(id); }   // a tick adds or removes one line; Shift ticks a range
       const act = e.target.closest('[data-act]');
       if (act) return rowAct(b, a, id, act.dataset.act, act);
-      if (e.target.closest('a, input, button')) return;
-      if (e.shiftKey) { pickRows(id, true, true); return rerender(id); }   // Shift+click on a row selects the range, as in Excel
-      toggle(id);
+      if (e.target.closest('a, input, button, select, textarea')) return;
+      if (e.pointerType === 'touch') return toggle(id);   // phones and tablets: a tap still opens the line
+      // 1.66: as in Windows Explorer and Excel. Click selects this line only; Ctrl/Cmd+click adds or removes it;
+      // Shift+click selects from the anchor to here (Ctrl+Shift+click adds that range); double-click or Enter opens.
+      if (e.shiftKey) { clickRange(id, e.ctrlKey || e.metaKey); return paintSel(id); }
+      if (e.ctrlKey || e.metaKey) { pickRows(id, !bf.sel.has(id), false); return paintSel(id); }
+      bf.sel = new Set([id]); bf.anchor = id; bf.base = new Set(); paintSel(id);
     });
+    tb.addEventListener('dblclick', (e) => {
+      const tr = e.target.closest('tr.bf-row'); if (!tr || e.target.closest('.bf-pane, a, input, button, select, textarea, [data-act]')) return;
+      const sel = window.getSelection && window.getSelection(); if (sel && sel.removeAllRanges) sel.removeAllRanges();
+      toggle(tr.dataset.id);
+    });
+    tb.addEventListener('mousedown', (e) => { if (e.shiftKey && e.target.closest('tr.bf-row') && !e.target.closest('input, select, textarea, .bf-pane')) e.preventDefault(); });   // Shift+click selects lines, not text
     tb.addEventListener('change', (e) => { const pane = e.target.closest('.bf-pane'); if (pane) paneChange(e, b, pane); });
     tb.addEventListener('input', (e) => { const pane = e.target.closest('.bf-pane'); if (pane) paneChange(e, b, pane); });
     tb.querySelectorAll('.bf-pane').forEach(manualSum);
@@ -402,6 +424,30 @@
     const a = ids.indexOf(bf.anchor), t = ids.indexOf(toId), band = ids.slice(Math.min(a, t), Math.max(a, t) + 1);
     bf.sel = new Set(bf.base);
     band.forEach((x) => (on ? bf.sel.add(x) : bf.sel.delete(x)));
+  }
+  function clickRange(id, add) {
+    const ids = [...document.querySelectorAll('.bf-table tr.bf-row')].map((r) => r.dataset.id);
+    if (!ids.includes(bf.anchor)) { bf.anchor = id; }
+    if (!add) bf.base = new Set();   // plain Shift+click replaces the selection with the range, as in Explorer
+    rangeSel(ids, id, true);
+  }
+  function selMore() {   // offer every line that matches the filter when more exist than this page shows
+    const all = bf.listIds || [], n = all.filter((x) => bf.sel.has(x)).length;
+    if (!bf.sel.size || all.length <= n) return '';
+    const page = document.querySelectorAll ? [...document.querySelectorAll('.bf-table tr.bf-row')].length : 0;
+    if (all.length <= page && page) return '';
+    return ` <button type="button" class="btn ghost small" id="bf-selall" data-testid="bf-selall">Select all ${all.length} matching</button>`;
+  }
+  // Selection changes repaint the rows in place: no full redraw, so the list keeps its place and stays quick on long statements.
+  function paintSel(focusId) {
+    const tbl = document.querySelector('.bf-table'); if (!tbl) return UI.render();
+    const rows = [...tbl.querySelectorAll('tr.bf-row')];
+    rows.forEach((tr) => { const on = bf.sel.has(tr.dataset.id); tr.classList.toggle('sel', on); const c = tr.querySelector('[data-sel]'); if (c) c.checked = on; });
+    const all = document.getElementById('bf-all'); if (all) all.checked = rows.length > 0 && rows.every((tr) => bf.sel.has(tr.dataset.id));
+    const bar = document.querySelector('[data-testid=bf-batch]'); if (bar) { bar.classList.toggle('bf-nosel', !bf.sel.size); const h = bar.querySelector('.bf-batch-hint'); if (h) h.setAttribute('aria-hidden', String(!!bf.sel.size)); }   // the bar keeps its height, so rows never shift under the pointer between the two clicks of a double-click
+    const cnt = document.getElementById('bf-selcount'); if (cnt) cnt.textContent = bf.sel.size + ' selected';
+    const more = document.getElementById('bf-selmore'); if (more) more.innerHTML = selMore();
+    if (focusId) { bf.focus = focusId; const n = rows.find((r) => r.dataset.id === focusId); if (n && document.activeElement !== n && !n.contains(document.activeElement)) n.focus({ preventScroll: true }); }
   }
   function scrollRow(id) { const n = document.querySelector(`.bf-table tr.bf-row[data-id="${CSS.escape(id)}"]`); if (n) n.scrollIntoView({ block: 'nearest' }); }
   function toggle(id) {
@@ -430,9 +476,10 @@
     if (p.sug && p.sug.splits && !d.categoryId) return { kind: 'split', lines: p.sug.splits, contactId: p.contactId, memo: d.memo !== undefined ? d.memo : p.sug.memo };
     return { kind: 'add', categoryId: p.categoryId, contactId: p.contactId, classId: p.sug && !d.categoryId ? p.sug.classId : '', memo: d.memo !== undefined ? d.memo : (p.sug && !d.categoryId && p.sug.memo) || undefined };
   }
-  function batchPost(b, a, cat) {
+  function batchPost(b, a, cat, payee) {
     const ids = [...bf.sel];
     if (cat) ids.forEach((id) => { const d = bf.drafts[id] || (bf.drafts[id] = {}); d.categoryId = cat; });
+    if (payee) ids.forEach((id) => { const d = bf.drafts[id] || (bf.drafts[id] = {}); d.contactId = payee; });   // 1.66: one payee for every selected line
     // 1.57: decide every line first, then post. Deciding after each post re-read the whole statement (a second per line on a long one).
     const drafts = {}; ids.forEach((id) => { try { drafts[id] = primaryDraft(b, id); } catch (e) { drafts[id] = e; } });
     return seq(ids, (id) => (drafts[id] instanceof Error ? Promise.reject(drafts[id]) : b.postBankLine(id, drafts[id])).then(() => { delete bf.drafts[id]; })).then((r) => { r.filter((x) => x.ok).forEach((x) => bf.sel.delete(x.id)); if (bf.open && !b.bankLineById[bf.open] || (b.bankLineById[bf.open] || {}).status !== 'review') bf.open = ''; done(r, 'posted'); });
@@ -515,13 +562,22 @@
       const ids = rows.map((r) => r.dataset.id);
       if (!ids.includes(bf.anchor)) { bf.anchor = id; bf.base = new Set(bf.sel); }
       const t = e.ctrlKey || e.metaKey ? (step > 0 ? ids.length - 1 : 0) : Math.max(0, Math.min(ids.length - 1, i + step));   // Ctrl+Shift+arrow jumps to the first/last row
-      rangeSel(ids, ids[t], true); bf.focus = ids[t];
-      UI.render(); scrollRow(ids[t]); return;
+      rangeSel(ids, ids[t], true);
+      paintSel(ids[t]); rows[t].focus(); scrollRow(ids[t]); return;
     }
+    if (e.key === 'Home' || e.key === 'End') {   // first / last line; Shift selects from the anchor to there
+      handled(); const t = e.key === 'Home' ? 0 : rows.length - 1;
+      if (!e.shiftKey || !id) { bf.anchor = ''; return go(t); }
+      const ids = rows.map((r) => r.dataset.id);
+      if (!ids.includes(bf.anchor)) { bf.anchor = id; bf.base = new Set(bf.sel); }
+      rangeSel(ids, ids[t], true); paintSel(ids[t]); rows[t].focus(); scrollRow(ids[t]); return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === 'a') { handled(); (bf.listIds || rows.map((r) => r.dataset.id)).forEach((x) => bf.sel.add(x)); return paintSel(id); }   // Ctrl+A: every line that matches the filter
     if (!id || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Enter') { handled(); return toggle(id); }
-    if (e.key === ' ') { handled(); pickRows(id, !bf.sel.has(id), e.shiftKey); bf.focus = id; return UI.render(); }
+    if (e.key === ' ') { handled(); pickRows(id, !bf.sel.has(id), e.shiftKey); return paintSel(id); }
     if (e.key === 'Escape' && bf.open) { handled(); bf.open = ''; return UI.render(); }
+    if (e.key === 'Escape' && bf.sel.size) { handled(); bf.sel.clear(); bf.anchor = ''; return paintSel(id); }
     if (bf.tab === 'review' && k === 'a') { handled(); return primary(b, id).then(() => { delete bf.drafts[id]; nextFocus(id); UI.toast('Posted.'); UI.render(); }, (err) => { UI.error(err); toggle(id); }); }
     if (bf.tab === 'review' && k === 'x') { handled(); return excludeAsk(bf.sel.size ? [...bf.sel] : [id]); }
   }
