@@ -2427,6 +2427,7 @@ main#main, #main { background: var(--surface); }
 .bf-tile:hover { border-color: var(--line-strong); }
 .bf-tile.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .bf-tname { grid-column: 1 / -1; font-weight: 600; }
+.bf-tile.bf-addcard { border-style: dashed; grid-template-columns: 1fr; align-content: center; }
 .bf-tbal span { display: block; font-size: var(--fs-caption); color: var(--text-2); }
 .bf-tbal b { font-variant-numeric: tabular-nums; }
 .bf-twait { grid-column: 1 / -1; font-size: var(--fs-caption); color: var(--text-2); }

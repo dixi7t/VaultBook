@@ -41,16 +41,23 @@
       bf.seenHash = h;
       if (r.params.import === '1' && !bf.imp) bf.imp = { step: 'pick', accountId: bf.accountId };
       if (r.params.tab && ['review', 'posted', 'excluded', 'imports'].includes(r.params.tab)) bf.tab = r.params.tab;
+      // 1.68: Banking → Credit card feed opens the feed on a card (the busiest one), or offers to add one
+      if (r.params.cards === '1') {
+        const cards = accs.filter((x) => x.type === 'cc'), c = cards.find((x) => b.bankLinesFor(x.id, 'review').length) || cards[0];
+        if (c && c.id !== bf.accountId) { bf.accountId = c.id; bf.sel.clear(); bf.open = ''; }
+        if (!c) UI.toast('No credit card account yet. Choose + Add a credit card account to set one up.');
+      }
     }
     if (!accs.length) {
-      el.innerHTML = UI.page('Bank feed', '', UI.empty('Add a bank or credit card account first, then import its transactions here.', '<a class="btn primary" href="#/accounts">Chart of accounts</a>'));
+      el.innerHTML = UI.page(r.params.cards === '1' ? 'Credit card feed' : 'Bank feed', '', UI.empty('Add a bank or credit card account first, then import its transactions here.', '<a class="btn primary" href="#/accounts">Chart of accounts</a>'));
       return;
     }
-    const a = b.accById[bf.accountId], pf = pref();
-    el.innerHTML = UI.page('Bank feed', `<button class="btn primary" id="bf-import" data-testid="bf-import-btn">Import file</button><a class="btn" href="#/rules">Rules</a><button class="btn" id="bf-recon" data-testid="bf-reconcile-btn">Reconcile</button>
+    const a = b.accById[bf.accountId], pf = pref(), isCard = a.type === 'cc';
+    const addCard = accs.some((x) => x.type === 'cc') ? '' : `<button class="bf-tile bf-addcard" id="bf-addcard" data-testid="bf-add-card"><span class="bf-tname">+ Add a credit card account</span><span class="muted small">Then import its statements here, like a bank account</span></button>`;
+    el.innerHTML = UI.page(isCard ? 'Credit card feed' : 'Bank feed', `<button class="btn primary" id="bf-import" data-testid="bf-import-btn">Import file</button><a class="btn" href="#/rules">Rules</a><button class="btn" id="bf-recon" data-testid="bf-reconcile-btn">Reconcile</button>
         <details class="bf-more"><summary class="btn ghost small" aria-label="More bank feed tools" data-testid="bf-more">More ▾</summary>
           <div class="bf-morepop" role="menu"><button role="menuitem" id="bf-export" data-testid="bf-export-btn">Export posted transactions to QuickBooks…<span class="muted small">Advanced: .iif for QuickBooks Desktop, or a bank-upload file for QuickBooks Online</span></button></div></details>`,
-      `<div class="bf-tiles" role="tablist" aria-label="Accounts">${accs.map((x) => tile(b, x)).join('')}</div>
+      `<div class="bf-tiles" role="tablist" aria-label="Accounts">${accs.map((x) => tile(b, x)).join('')}${addCard}</div>
        ${bf.imp ? `<section class="card bf-import" id="bf-imp" data-testid="bf-import-panel">${importPanel(b)}</section>` : ''}
        ${bf.exp ? `<section class="card bf-import" id="bf-exp" data-testid="bf-export-panel">${exportPanel(b, accs)}</section>` : ''}
        <div class="bf-tabs segmented" role="tablist" aria-label="Bank lines">${[['review', 'For review'], ['posted', 'Posted'], ['excluded', 'Excluded'], ['imports', 'Imports']].map(([k, t]) => {
@@ -72,7 +79,7 @@
     const bank = b.bankBalance(a.id), book = b.accountBalance(a.id), n = b.bankLinesFor(a.id, 'review').length;
     return `<button class="bf-tile${a.id === bf.accountId ? ' on' : ''}" role="tab" aria-selected="${a.id === bf.accountId}" data-acc="${esc(a.id)}" data-testid="bf-tile">
       <span class="bf-tname">${esc(b.accountLabel(a.id))}</span>
-      <span class="bf-tbal"><span>Bank${bank && bank.date ? ' ' + esc(U.fmtDate(bank.date)) : ''}</span><b>${bank ? UI.money(bank.amount, { symbol: true }) : '—'}</b></span>
+      <span class="bf-tbal"><span>${a.type === 'cc' ? 'Card' : 'Bank'}${bank && bank.date ? ' ' + esc(U.fmtDate(bank.date)) : ''}</span><b>${bank ? UI.money(bank.amount, { symbol: true }) : '—'}</b></span>
       <span class="bf-tbal"><span>In VaultBook</span><b>${UI.money(book, { symbol: true })}</b></span>
       <span class="bf-twait">${n ? `<em>${n}</em> to review` : 'Nothing to review'}</span></button>`;
   }
@@ -176,7 +183,7 @@
         <button class="btn ghost small" id="bf-bclear">Clear</button></div>
       ${list.length ? `<div class="scroll-x"><table class="bf-table ${pf.density === 'compact' ? 'compact' : ''}" data-testid="bf-table"><thead><tr>
         <th class="bf-ck"><input type="checkbox" id="bf-all" aria-label="Select all shown" ${shown.length && shown.every((l) => bf.sel.has(l.id)) ? 'checked' : ''}></th>
-        ${sortH('date', 'Date')}${sortH('desc', 'Bank description')}${pf.cols.check ? '<th>Check no.</th>' : ''}${pf.cols.payee ? (bf.tab === 'review' ? sortH('payee', 'Payee') : '<th>Payee</th>') : ''}
+        ${sortH('date', 'Date')}${sortH('desc', a.type === 'cc' ? 'Card description' : 'Bank description')}${pf.cols.check ? '<th>Check no.</th>' : ''}${pf.cols.payee ? (bf.tab === 'review' ? sortH('payee', 'Payee') : '<th>Payee</th>') : ''}
         ${bf.tab === 'review' ? sortH('cat', 'Category or match') : `<th>${bf.tab === 'posted' ? 'Posted as' : 'Reason'}</th>`}${sortH('amount', 'Spent', 'num')}<th class="num">Received</th>${pf.cols.balance ? '<th class="num">Balance</th>' : ''}<th><span class="sr-only">Action</span></th></tr></thead>
         <tbody>${shown.map((l) => row(b, a, l, plans[l.id], pf) + (bf.open === l.id && plans[l.id] ? `<tr class="bf-detail"><td colspan="${ncol}">${detail(b, a, l, plans[l.id])}</td></tr>` : '')).join('')}</tbody></table></div>
         ${pages > 1 ? `<div class="bf-pager"><button class="btn ghost small" id="bf-prev" ${bf.page ? '' : 'disabled'}>Previous</button><span>Page ${bf.page + 1} of ${pages} · ${list.length} lines</span><button class="btn ghost small" id="bf-next" ${bf.page < pages - 1 ? '' : 'disabled'}>Next</button></div>` : ''}
@@ -189,7 +196,7 @@
     let mid = '', act = '';
     if (bf.tab === 'review') {
       if (p.best) { mid = `<span class="badge ok">Match</span> ${candLabel(b, p.best)}`; act = `<button class="btn small primary" data-act="post" data-testid="bf-match-btn">Match</button>`; }
-      else if (p.categoryId) { mid = `${p.sug && p.sug.splits && !(bf.drafts[l.id] || {}).categoryId ? 'Split: ' + p.sug.splits.map((x) => esc(b.accountLabel(x.accountId))).join(' + ') : esc(b.accountLabel(p.categoryId))}${p.sug && !bf.drafts[l.id] ? ` <span class="badge ${p.sug.source === 'rule' || p.sug.sure ? 'ok' : ''}" title="${esc(p.sug.reason)}" data-testid="bf-badge">${{ rule: 'Rule', clients: 'Other clients', common: 'Common merchant', books: p.sug.sure ? 'Sure' : 'Check' }[p.sug.source] || 'Last time'}</span>` : ''}`; act = `<button class="btn small primary" data-act="post" data-testid="bf-add-btn">Add</button>`; }
+      else if (p.categoryId) { mid = `${p.sug && p.sug.splits && !(bf.drafts[l.id] || {}).categoryId ? 'Split: ' + p.sug.splits.map((x) => esc(b.accountLabel(x.accountId))).join(' + ') : esc(b.accountLabel(p.categoryId))}${p.sug && !bf.drafts[l.id] ? ` <span class="badge ${p.sug.source === 'rule' || p.sug.sure ? 'ok' : ''}" title="${esc(p.sug.reason)}" data-testid="bf-badge">${{ rule: 'Rule', clients: 'Other clients', common: 'Common merchant', books: p.sug.sure ? 'Sure' : 'Check', cardPayment: 'Card payment', refund: 'Refund' }[p.sug.source] || 'Last time'}</span>` : ''}`; act = `<button class="btn small primary" data-act="post" data-testid="bf-add-btn">Add</button>`; }
       else { mid = `<span class="muted">${p.cands.length ? p.cands.length + ' possible match' + (p.cands.length === 1 ? '' : 'es') : 'Choose a category'}</span>`; act = `<button class="btn small" data-act="open">Review</button>`; }
     } else if (bf.tab === 'posted') {
       mid = l.links ? `Matched to ${l.links.length} entries: ${l.links.slice(0, 3).map((x) => { const y = b.txById[x.txnId]; return y ? `<a href="#/txn/${esc(y.id)}">${esc(UI.typeLabel(y.type))}${y.number ? ' ' + esc(y.number) : ''}</a>` : ''; }).join(', ')}` : t ? `${l.auto === 'books' ? '<span class="badge ok" title="' + esc((l.matchReasons || []).join(' · ')) + '">Already in books</span> ' : ''}${l.via === 'match' ? 'Matched to ' : l.via === 'deposit' ? 'Deposit · ' : ''}<a href="#/txn/${esc(t.id)}">${esc(UI.typeLabel(t.type))}${t.number ? ' ' + esc(t.number) : ''}</a>${t.status === 'void' ? ' <span class="badge void">Void</span>' : ''}${l.categoryId ? ' · ' + esc(b.accountLabel(l.categoryId)) : ''}` : '<span class="muted">—</span>';
@@ -350,6 +357,7 @@
     el.querySelectorAll('[data-tab]').forEach((x) => x.addEventListener('click', () => { bf.tab = x.dataset.tab; bf.sel.clear(); bf.open = ''; bf.page = 0; rerender(); }));
     const openImport = () => { bf.imp = { step: 'pick', accountId: bf.accountId }; rerender(); };
     on('#bf-import', 'click', openImport); on('#bf-import2', 'click', openImport);
+    on('#bf-addcard', 'click', () => UI.editAccount(null, { type: 'cc', name: 'Credit Card' }).then((x) => { if (!x) return; if (x.id) { bf.accountId = x.id; bf.sel.clear(); bf.open = ''; } UI.render(); }).catch(UI.error));
     on('#bf-recon', 'click', () => { const bb = b.bankBalance(a.id); UI.go('#/reconcile?' + UI.qs(bb ? { account: a.id, date: bb.date || U.today(), ending: U.fmtPlain(bb.amount) } : { account: a.id })); });
     bindImport(el, b);
     bindExport(el, b, feedAccounts(b));

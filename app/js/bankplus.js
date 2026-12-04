@@ -146,8 +146,70 @@
       else return { categoryId: r.accountId, contactId: r.contactId || '', classId: r.classId || '', memo: r.memo || '', splits: sp, autoAdd: !!r.autoAdd, source: 'rule', ruleId: r.id, reason: 'Rule: ' + (r.name || r.contains) };
     }
     var old = suggestion0.call(Object.create(this, { matchRule: { value: function () { return null; } } }), lineId);
-    return old;
+    return old || cardSuggestion(this, l);
   };
+
+  /* ======================= 1b. Credit card feed (1.68) ======================= */
+  // A card statement shows charges (money out), payments and refunds (money in). With no rule and no history:
+  //  · a payment on the card ("PAYMENT THANK YOU") is suggested as a transfer from a bank account, and a bank line
+  //    that pays a card ("AMEX EPAYMENT") as a transfer to the card. When the other side is already posted, the
+  //    feed's register match wins over this suggestion, so one payment is never recorded twice.
+  //  · a refund on the card is suggested to the expense account the same merchant's charges usually go to.
+  // These are "check" suggestions (never sure, never posted by Close the books on their own).
+  var PAYS = /\b(PAYMENT|PAYMENTS|PYMT|PMT|AUTOPAY|AUTO PAY|AUTOPYMT|EPAY|EPAYMENT|THANK YOU)\b/;
+  var NOT_PAY = /\b(REFUND|RETURN|RETURNS|REVERSAL|CREDIT ADJ|CASHBACK|CASH BACK|REWARD|REWARDS|DEBIT CARD|CHECKCARD|CHECK CARD|PURCHASE)\b/;
+  var CARDISH = /\b(CARD|CRD|AMEX|AMERICAN EXPRESS|VISA|MASTERCARD|DISCOVER|CAPITAL ONE|BARCLAYCARD|CITI|CHASE CREDIT)\b/;
+  var REFUND_WORDS = /\b(REFUND|RETURN|RETURNS|REVERSAL|CREDIT|CR|ADJ|ADJUSTMENT)\b/g;
+  B.isCardPayment = function (desc) { var d = String(desc || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' '); return PAYS.test(d) && !NOT_PAY.test(d); };
+  B.paysCard = function (desc) { var d = String(desc || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' '); return B.isCardPayment(d) && CARDISH.test(d); };
+  function liveOf(book, type) { return book.accounts.filter(function (a) { return a.type === type && a.active !== false; }); }
+  // the other account of a card payment: an opposite line of the same amount within 7 days, then the account used
+  // for this card's payments before, then the only one there is
+  function otherSide(book, l, type) {
+    var list = liveOf(book, type); if (!list.length) return null;
+    var lo = U.addDays(l.date, -7), hi = U.addDays(l.date, 7), hit = null;
+    book.bankLines.forEach(function (x) {
+      if (hit || x.amount !== -l.amount || x.date < lo || x.date > hi || (x.status !== 'review' && x.status !== 'posted')) return;
+      var a = book.accById[x.accountId]; if (a && a.type === type && a.active !== false) hit = x;
+    });
+    if (hit) return { account: book.accById[hit.accountId], why: 'a ' + U.fmt(Math.abs(hit.amount), { symbol: true }) + ' line on ' + book.accById[hit.accountId].name + ' ' + U.fmtDate(hit.date) };
+    var used = {};
+    book.bankLines.forEach(function (x) {
+      if (x.status !== 'posted' || x.accountId !== l.accountId || (x.amount > 0) !== (l.amount > 0) || !x.categoryId) return;
+      var c = book.accById[x.categoryId]; if (c && c.type === type && c.active !== false) used[c.id] = (used[c.id] || 0) + 1;
+    });
+    var ids = Object.keys(used).sort(function (p, q) { return used[q] - used[p]; });
+    if (ids.length) return { account: book.accById[ids[0]], why: 'used for earlier card payments' };
+    if (list.length === 1) return { account: list[0], why: 'your only ' + (type === 'cc' ? 'credit card' : 'bank') + ' account' };
+    var named = list.filter(function (a) { return CARDISH.test(String(a.name).toUpperCase()) && words1(a.name).some(function (w) { return String(l.description).toUpperCase().indexOf(w) >= 0; }); });
+    return named.length === 1 ? { account: named[0], why: named[0].name + ' is in the bank text' } : null;
+  }
+  function words1(name) { return String(name || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(function (w) { return w.length >= 4 && !/^(CARD|CREDIT|BUSINESS|ACCOUNT)$/.test(w); }); }
+  function merchantKey(desc) { var k = I.ruleTextFor(String(desc || '').toUpperCase().replace(REFUND_WORDS, ' ')); return (k.split(' ')[0] || '').length >= 3 ? k.split(' ')[0] : ''; }
+  function cardSuggestion(book, l) {
+    var acc = book.accById[l.accountId]; if (!acc || l.status !== 'review') return null;
+    if (acc.type === 'cc' && l.amount > 0 && B.isCardPayment(l.description)) {
+      var o = otherSide(book, l, 'bank');
+      return o ? { categoryId: o.account.id, contactId: '', source: 'cardPayment', reason: 'Card payment: transfer from ' + o.account.name + ' (' + o.why + ')' } : null;
+    }
+    if (acc.type === 'bank' && l.amount < 0 && B.paysCard(l.description)) {
+      var c = otherSide(book, l, 'cc');
+      return c ? { categoryId: c.account.id, contactId: '', source: 'cardPayment', reason: 'Credit card payment: transfer to ' + c.account.name + ' (' + c.why + ')' } : null;
+    }
+    if (acc.type === 'cc' && l.amount > 0) {   // a refund or credit: back to where this merchant's charges go
+      var key = merchantKey(l.description); if (!key) return null;
+      var count = {};
+      book.bankLines.forEach(function (x) {
+        if (x.status !== 'posted' || x.amount >= 0 || !x.categoryId || merchantKey(x.description) !== key) return;
+        var a = book.accById[x.categoryId]; if (a && a.active !== false && S.TYPE[a.type] && S.TYPE[a.type].cls === 'expense') count[a.id] = (count[a.id] || 0) + 1;
+      });
+      var ids = Object.keys(count).sort(function (p, q) { return count[q] - count[p]; });
+      if (ids.length && !(ids.length > 1 && count[ids[0]] === count[ids[1]])) return { categoryId: ids[0], contactId: '', source: 'refund', reason: 'Refund: ' + key + ' charges usually go to ' + book.accById[ids[0]].name };
+      var h = OB.hints && OB.hints.fromCommon(book, { description: l.description, amount: -l.amount, accountId: l.accountId });
+      return h ? { categoryId: h.categoryId, contactId: '', source: 'refund', reason: 'Refund: ' + h.reason.replace(/^Common merchant: /, '') } : null;
+    }
+    return null;
+  }
 
   /* ======================= 2. Several entries for one bank line ======================= */
   /** Subsets of items (same-sign cents) whose amounts add up to target; up to `want` solutions, sizes min..max. */

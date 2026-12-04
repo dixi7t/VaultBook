@@ -356,7 +356,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.67.0';
+  S.APP_VERSION = '1.68.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -11183,8 +11183,70 @@
       else return { categoryId: r.accountId, contactId: r.contactId || '', classId: r.classId || '', memo: r.memo || '', splits: sp, autoAdd: !!r.autoAdd, source: 'rule', ruleId: r.id, reason: 'Rule: ' + (r.name || r.contains) };
     }
     var old = suggestion0.call(Object.create(this, { matchRule: { value: function () { return null; } } }), lineId);
-    return old;
+    return old || cardSuggestion(this, l);
   };
+
+  /* ======================= 1b. Credit card feed (1.68) ======================= */
+  // A card statement shows charges (money out), payments and refunds (money in). With no rule and no history:
+  //  · a payment on the card ("PAYMENT THANK YOU") is suggested as a transfer from a bank account, and a bank line
+  //    that pays a card ("AMEX EPAYMENT") as a transfer to the card. When the other side is already posted, the
+  //    feed's register match wins over this suggestion, so one payment is never recorded twice.
+  //  · a refund on the card is suggested to the expense account the same merchant's charges usually go to.
+  // These are "check" suggestions (never sure, never posted by Close the books on their own).
+  var PAYS = /\b(PAYMENT|PAYMENTS|PYMT|PMT|AUTOPAY|AUTO PAY|AUTOPYMT|EPAY|EPAYMENT|THANK YOU)\b/;
+  var NOT_PAY = /\b(REFUND|RETURN|RETURNS|REVERSAL|CREDIT ADJ|CASHBACK|CASH BACK|REWARD|REWARDS|DEBIT CARD|CHECKCARD|CHECK CARD|PURCHASE)\b/;
+  var CARDISH = /\b(CARD|CRD|AMEX|AMERICAN EXPRESS|VISA|MASTERCARD|DISCOVER|CAPITAL ONE|BARCLAYCARD|CITI|CHASE CREDIT)\b/;
+  var REFUND_WORDS = /\b(REFUND|RETURN|RETURNS|REVERSAL|CREDIT|CR|ADJ|ADJUSTMENT)\b/g;
+  B.isCardPayment = function (desc) { var d = String(desc || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' '); return PAYS.test(d) && !NOT_PAY.test(d); };
+  B.paysCard = function (desc) { var d = String(desc || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' '); return B.isCardPayment(d) && CARDISH.test(d); };
+  function liveOf(book, type) { return book.accounts.filter(function (a) { return a.type === type && a.active !== false; }); }
+  // the other account of a card payment: an opposite line of the same amount within 7 days, then the account used
+  // for this card's payments before, then the only one there is
+  function otherSide(book, l, type) {
+    var list = liveOf(book, type); if (!list.length) return null;
+    var lo = U.addDays(l.date, -7), hi = U.addDays(l.date, 7), hit = null;
+    book.bankLines.forEach(function (x) {
+      if (hit || x.amount !== -l.amount || x.date < lo || x.date > hi || (x.status !== 'review' && x.status !== 'posted')) return;
+      var a = book.accById[x.accountId]; if (a && a.type === type && a.active !== false) hit = x;
+    });
+    if (hit) return { account: book.accById[hit.accountId], why: 'a ' + U.fmt(Math.abs(hit.amount), { symbol: true }) + ' line on ' + book.accById[hit.accountId].name + ' ' + U.fmtDate(hit.date) };
+    var used = {};
+    book.bankLines.forEach(function (x) {
+      if (x.status !== 'posted' || x.accountId !== l.accountId || (x.amount > 0) !== (l.amount > 0) || !x.categoryId) return;
+      var c = book.accById[x.categoryId]; if (c && c.type === type && c.active !== false) used[c.id] = (used[c.id] || 0) + 1;
+    });
+    var ids = Object.keys(used).sort(function (p, q) { return used[q] - used[p]; });
+    if (ids.length) return { account: book.accById[ids[0]], why: 'used for earlier card payments' };
+    if (list.length === 1) return { account: list[0], why: 'your only ' + (type === 'cc' ? 'credit card' : 'bank') + ' account' };
+    var named = list.filter(function (a) { return CARDISH.test(String(a.name).toUpperCase()) && words1(a.name).some(function (w) { return String(l.description).toUpperCase().indexOf(w) >= 0; }); });
+    return named.length === 1 ? { account: named[0], why: named[0].name + ' is in the bank text' } : null;
+  }
+  function words1(name) { return String(name || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(function (w) { return w.length >= 4 && !/^(CARD|CREDIT|BUSINESS|ACCOUNT)$/.test(w); }); }
+  function merchantKey(desc) { var k = I.ruleTextFor(String(desc || '').toUpperCase().replace(REFUND_WORDS, ' ')); return (k.split(' ')[0] || '').length >= 3 ? k.split(' ')[0] : ''; }
+  function cardSuggestion(book, l) {
+    var acc = book.accById[l.accountId]; if (!acc || l.status !== 'review') return null;
+    if (acc.type === 'cc' && l.amount > 0 && B.isCardPayment(l.description)) {
+      var o = otherSide(book, l, 'bank');
+      return o ? { categoryId: o.account.id, contactId: '', source: 'cardPayment', reason: 'Card payment: transfer from ' + o.account.name + ' (' + o.why + ')' } : null;
+    }
+    if (acc.type === 'bank' && l.amount < 0 && B.paysCard(l.description)) {
+      var c = otherSide(book, l, 'cc');
+      return c ? { categoryId: c.account.id, contactId: '', source: 'cardPayment', reason: 'Credit card payment: transfer to ' + c.account.name + ' (' + c.why + ')' } : null;
+    }
+    if (acc.type === 'cc' && l.amount > 0) {   // a refund or credit: back to where this merchant's charges go
+      var key = merchantKey(l.description); if (!key) return null;
+      var count = {};
+      book.bankLines.forEach(function (x) {
+        if (x.status !== 'posted' || x.amount >= 0 || !x.categoryId || merchantKey(x.description) !== key) return;
+        var a = book.accById[x.categoryId]; if (a && a.active !== false && S.TYPE[a.type] && S.TYPE[a.type].cls === 'expense') count[a.id] = (count[a.id] || 0) + 1;
+      });
+      var ids = Object.keys(count).sort(function (p, q) { return count[q] - count[p]; });
+      if (ids.length && !(ids.length > 1 && count[ids[0]] === count[ids[1]])) return { categoryId: ids[0], contactId: '', source: 'refund', reason: 'Refund: ' + key + ' charges usually go to ' + book.accById[ids[0]].name };
+      var h = OB.hints && OB.hints.fromCommon(book, { description: l.description, amount: -l.amount, accountId: l.accountId });
+      return h ? { categoryId: h.categoryId, contactId: '', source: 'refund', reason: 'Refund: ' + h.reason.replace(/^Common merchant: /, '') } : null;
+    }
+    return null;
+  }
 
   /* ======================= 2. Several entries for one bank line ======================= */
   /** Subsets of items (same-sign cents) whose amounts add up to target; up to `want` solutions, sizes min..max. */
@@ -17383,16 +17445,23 @@
       bf.seenHash = h;
       if (r.params.import === '1' && !bf.imp) bf.imp = { step: 'pick', accountId: bf.accountId };
       if (r.params.tab && ['review', 'posted', 'excluded', 'imports'].includes(r.params.tab)) bf.tab = r.params.tab;
+      // 1.68: Banking → Credit card feed opens the feed on a card (the busiest one), or offers to add one
+      if (r.params.cards === '1') {
+        const cards = accs.filter((x) => x.type === 'cc'), c = cards.find((x) => b.bankLinesFor(x.id, 'review').length) || cards[0];
+        if (c && c.id !== bf.accountId) { bf.accountId = c.id; bf.sel.clear(); bf.open = ''; }
+        if (!c) UI.toast('No credit card account yet. Choose + Add a credit card account to set one up.');
+      }
     }
     if (!accs.length) {
-      el.innerHTML = UI.page('Bank feed', '', UI.empty('Add a bank or credit card account first, then import its transactions here.', '<a class="btn primary" href="#/accounts">Chart of accounts</a>'));
+      el.innerHTML = UI.page(r.params.cards === '1' ? 'Credit card feed' : 'Bank feed', '', UI.empty('Add a bank or credit card account first, then import its transactions here.', '<a class="btn primary" href="#/accounts">Chart of accounts</a>'));
       return;
     }
-    const a = b.accById[bf.accountId], pf = pref();
-    el.innerHTML = UI.page('Bank feed', `<button class="btn primary" id="bf-import" data-testid="bf-import-btn">Import file</button><a class="btn" href="#/rules">Rules</a><button class="btn" id="bf-recon" data-testid="bf-reconcile-btn">Reconcile</button>
+    const a = b.accById[bf.accountId], pf = pref(), isCard = a.type === 'cc';
+    const addCard = accs.some((x) => x.type === 'cc') ? '' : `<button class="bf-tile bf-addcard" id="bf-addcard" data-testid="bf-add-card"><span class="bf-tname">+ Add a credit card account</span><span class="muted small">Then import its statements here, like a bank account</span></button>`;
+    el.innerHTML = UI.page(isCard ? 'Credit card feed' : 'Bank feed', `<button class="btn primary" id="bf-import" data-testid="bf-import-btn">Import file</button><a class="btn" href="#/rules">Rules</a><button class="btn" id="bf-recon" data-testid="bf-reconcile-btn">Reconcile</button>
         <details class="bf-more"><summary class="btn ghost small" aria-label="More bank feed tools" data-testid="bf-more">More ▾</summary>
           <div class="bf-morepop" role="menu"><button role="menuitem" id="bf-export" data-testid="bf-export-btn">Export posted transactions to QuickBooks…<span class="muted small">Advanced: .iif for QuickBooks Desktop, or a bank-upload file for QuickBooks Online</span></button></div></details>`,
-      `<div class="bf-tiles" role="tablist" aria-label="Accounts">${accs.map((x) => tile(b, x)).join('')}</div>
+      `<div class="bf-tiles" role="tablist" aria-label="Accounts">${accs.map((x) => tile(b, x)).join('')}${addCard}</div>
        ${bf.imp ? `<section class="card bf-import" id="bf-imp" data-testid="bf-import-panel">${importPanel(b)}</section>` : ''}
        ${bf.exp ? `<section class="card bf-import" id="bf-exp" data-testid="bf-export-panel">${exportPanel(b, accs)}</section>` : ''}
        <div class="bf-tabs segmented" role="tablist" aria-label="Bank lines">${[['review', 'For review'], ['posted', 'Posted'], ['excluded', 'Excluded'], ['imports', 'Imports']].map(([k, t]) => {
@@ -17414,7 +17483,7 @@
     const bank = b.bankBalance(a.id), book = b.accountBalance(a.id), n = b.bankLinesFor(a.id, 'review').length;
     return `<button class="bf-tile${a.id === bf.accountId ? ' on' : ''}" role="tab" aria-selected="${a.id === bf.accountId}" data-acc="${esc(a.id)}" data-testid="bf-tile">
       <span class="bf-tname">${esc(b.accountLabel(a.id))}</span>
-      <span class="bf-tbal"><span>Bank${bank && bank.date ? ' ' + esc(U.fmtDate(bank.date)) : ''}</span><b>${bank ? UI.money(bank.amount, { symbol: true }) : '—'}</b></span>
+      <span class="bf-tbal"><span>${a.type === 'cc' ? 'Card' : 'Bank'}${bank && bank.date ? ' ' + esc(U.fmtDate(bank.date)) : ''}</span><b>${bank ? UI.money(bank.amount, { symbol: true }) : '—'}</b></span>
       <span class="bf-tbal"><span>In VaultBook</span><b>${UI.money(book, { symbol: true })}</b></span>
       <span class="bf-twait">${n ? `<em>${n}</em> to review` : 'Nothing to review'}</span></button>`;
   }
@@ -17518,7 +17587,7 @@
         <button class="btn ghost small" id="bf-bclear">Clear</button></div>
       ${list.length ? `<div class="scroll-x"><table class="bf-table ${pf.density === 'compact' ? 'compact' : ''}" data-testid="bf-table"><thead><tr>
         <th class="bf-ck"><input type="checkbox" id="bf-all" aria-label="Select all shown" ${shown.length && shown.every((l) => bf.sel.has(l.id)) ? 'checked' : ''}></th>
-        ${sortH('date', 'Date')}${sortH('desc', 'Bank description')}${pf.cols.check ? '<th>Check no.</th>' : ''}${pf.cols.payee ? (bf.tab === 'review' ? sortH('payee', 'Payee') : '<th>Payee</th>') : ''}
+        ${sortH('date', 'Date')}${sortH('desc', a.type === 'cc' ? 'Card description' : 'Bank description')}${pf.cols.check ? '<th>Check no.</th>' : ''}${pf.cols.payee ? (bf.tab === 'review' ? sortH('payee', 'Payee') : '<th>Payee</th>') : ''}
         ${bf.tab === 'review' ? sortH('cat', 'Category or match') : `<th>${bf.tab === 'posted' ? 'Posted as' : 'Reason'}</th>`}${sortH('amount', 'Spent', 'num')}<th class="num">Received</th>${pf.cols.balance ? '<th class="num">Balance</th>' : ''}<th><span class="sr-only">Action</span></th></tr></thead>
         <tbody>${shown.map((l) => row(b, a, l, plans[l.id], pf) + (bf.open === l.id && plans[l.id] ? `<tr class="bf-detail"><td colspan="${ncol}">${detail(b, a, l, plans[l.id])}</td></tr>` : '')).join('')}</tbody></table></div>
         ${pages > 1 ? `<div class="bf-pager"><button class="btn ghost small" id="bf-prev" ${bf.page ? '' : 'disabled'}>Previous</button><span>Page ${bf.page + 1} of ${pages} · ${list.length} lines</span><button class="btn ghost small" id="bf-next" ${bf.page < pages - 1 ? '' : 'disabled'}>Next</button></div>` : ''}
@@ -17531,7 +17600,7 @@
     let mid = '', act = '';
     if (bf.tab === 'review') {
       if (p.best) { mid = `<span class="badge ok">Match</span> ${candLabel(b, p.best)}`; act = `<button class="btn small primary" data-act="post" data-testid="bf-match-btn">Match</button>`; }
-      else if (p.categoryId) { mid = `${p.sug && p.sug.splits && !(bf.drafts[l.id] || {}).categoryId ? 'Split: ' + p.sug.splits.map((x) => esc(b.accountLabel(x.accountId))).join(' + ') : esc(b.accountLabel(p.categoryId))}${p.sug && !bf.drafts[l.id] ? ` <span class="badge ${p.sug.source === 'rule' || p.sug.sure ? 'ok' : ''}" title="${esc(p.sug.reason)}" data-testid="bf-badge">${{ rule: 'Rule', clients: 'Other clients', common: 'Common merchant', books: p.sug.sure ? 'Sure' : 'Check' }[p.sug.source] || 'Last time'}</span>` : ''}`; act = `<button class="btn small primary" data-act="post" data-testid="bf-add-btn">Add</button>`; }
+      else if (p.categoryId) { mid = `${p.sug && p.sug.splits && !(bf.drafts[l.id] || {}).categoryId ? 'Split: ' + p.sug.splits.map((x) => esc(b.accountLabel(x.accountId))).join(' + ') : esc(b.accountLabel(p.categoryId))}${p.sug && !bf.drafts[l.id] ? ` <span class="badge ${p.sug.source === 'rule' || p.sug.sure ? 'ok' : ''}" title="${esc(p.sug.reason)}" data-testid="bf-badge">${{ rule: 'Rule', clients: 'Other clients', common: 'Common merchant', books: p.sug.sure ? 'Sure' : 'Check', cardPayment: 'Card payment', refund: 'Refund' }[p.sug.source] || 'Last time'}</span>` : ''}`; act = `<button class="btn small primary" data-act="post" data-testid="bf-add-btn">Add</button>`; }
       else { mid = `<span class="muted">${p.cands.length ? p.cands.length + ' possible match' + (p.cands.length === 1 ? '' : 'es') : 'Choose a category'}</span>`; act = `<button class="btn small" data-act="open">Review</button>`; }
     } else if (bf.tab === 'posted') {
       mid = l.links ? `Matched to ${l.links.length} entries: ${l.links.slice(0, 3).map((x) => { const y = b.txById[x.txnId]; return y ? `<a href="#/txn/${esc(y.id)}">${esc(UI.typeLabel(y.type))}${y.number ? ' ' + esc(y.number) : ''}</a>` : ''; }).join(', ')}` : t ? `${l.auto === 'books' ? '<span class="badge ok" title="' + esc((l.matchReasons || []).join(' · ')) + '">Already in books</span> ' : ''}${l.via === 'match' ? 'Matched to ' : l.via === 'deposit' ? 'Deposit · ' : ''}<a href="#/txn/${esc(t.id)}">${esc(UI.typeLabel(t.type))}${t.number ? ' ' + esc(t.number) : ''}</a>${t.status === 'void' ? ' <span class="badge void">Void</span>' : ''}${l.categoryId ? ' · ' + esc(b.accountLabel(l.categoryId)) : ''}` : '<span class="muted">—</span>';
@@ -17692,6 +17761,7 @@
     el.querySelectorAll('[data-tab]').forEach((x) => x.addEventListener('click', () => { bf.tab = x.dataset.tab; bf.sel.clear(); bf.open = ''; bf.page = 0; rerender(); }));
     const openImport = () => { bf.imp = { step: 'pick', accountId: bf.accountId }; rerender(); };
     on('#bf-import', 'click', openImport); on('#bf-import2', 'click', openImport);
+    on('#bf-addcard', 'click', () => UI.editAccount(null, { type: 'cc', name: 'Credit Card' }).then((x) => { if (!x) return; if (x.id) { bf.accountId = x.id; bf.sel.clear(); bf.open = ''; } UI.render(); }).catch(UI.error));
     on('#bf-recon', 'click', () => { const bb = b.bankBalance(a.id); UI.go('#/reconcile?' + UI.qs(bb ? { account: a.id, date: bb.date || U.today(), ending: U.fmtPlain(bb.amount) } : { account: a.id })); });
     bindImport(el, b);
     bindExport(el, b, feedAccounts(b));
@@ -22856,7 +22926,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       ['1099 contractor summary', '#/report/t1099', 'contractor nec misc irs report'],
       ['Create transaction…', () => UI.newMenu(), 'new menu all types', 'Alt N'],
       ['Import bank statement (PDF)', '#/pdfimport', 'upload statement pdf ocr qbo ofx excel extract'],
-      ['Bank feed', '#/bankfeed', 'bank feed review match categorize transactions'], ['Calendar', '#/calendar', 'calendar due dates deadlines bills invoices payroll tax 941 1099 sales tax reminders to-do todo cash forecast schedule ics outlook google'], ['Doc Center', '#/docs', 'documents receipts bills attachments inbox scan missing receipts clean up package zip cpa audit'], ['Paste entries', '#/paste', 'paste copy excel bulk entries batch multiple journal checks deposits ledger grid repeat monthly'], ['Close the books', '#/close', 'close month year end checklist prepare review sign off autopilot flux reconcile client questions'], ['Import bank file', '#/bankfeed?import=1', 'upload csv ofx qbo statement transactions'], ['Send to QuickBooks Desktop', '#/qbsend', 'quickbooks export invoices payments connector batch sync'], ['Payroll from paystubs', '#/payroll', 'payroll paystub pay stub paycheck journal entry gross up wages withholding'], ['Payroll settings', '#/payroll?tab=settings', 'payroll accounts employer taxes futa suta'], ['QuickBooks Desktop', '#/qbd', 'quickbooks desktop connector import everything export read snapshot months send tie out'], ['QuickBooks tie-out report', '#/qbd/tieout', 'quickbooks tie out balances compare import'],
+      ['Bank feed', '#/bankfeed', 'bank feed review match categorize transactions'], ['Credit card feed', '#/bankfeed?cards=1', 'credit card feed import card statement charges payments refunds amex visa mastercard'], ['Calendar', '#/calendar', 'calendar due dates deadlines bills invoices payroll tax 941 1099 sales tax reminders to-do todo cash forecast schedule ics outlook google'], ['Doc Center', '#/docs', 'documents receipts bills attachments inbox scan missing receipts clean up package zip cpa audit'], ['Paste entries', '#/paste', 'paste copy excel bulk entries batch multiple journal checks deposits ledger grid repeat monthly'], ['Close the books', '#/close', 'close month year end checklist prepare review sign off autopilot flux reconcile client questions'], ['Import bank file', '#/bankfeed?import=1', 'upload csv ofx qbo statement transactions'], ['Send to QuickBooks Desktop', '#/qbsend', 'quickbooks export invoices payments connector batch sync'], ['Payroll from paystubs', '#/payroll', 'payroll paystub pay stub paycheck journal entry gross up wages withholding'], ['Payroll settings', '#/payroll?tab=settings', 'payroll accounts employer taxes futa suta'], ['QuickBooks Desktop', '#/qbd', 'quickbooks desktop connector import everything export read snapshot months send tie out'], ['QuickBooks tie-out report', '#/qbd/tieout', 'quickbooks tie out balances compare import'],
       ['Post due recurring transactions', '#/recurring', 'schedule repeat'],
       ['Reconcile an account', '#/reconcile', 'bank statement'],
       ['Download backup', () => UI.downloadBackup(), 'save export json'],
@@ -23321,7 +23391,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       ['App and storage', route('#/settings?tab=storage')]] },
     O: { label: 'Import', items: () => [
       ['QuickBooks company files (migrate)', route('#/migrate')],
-      ['Bank feed', route('#/bankfeed')], ['Bank transactions file', route('#/bankfeed?import=1')],
+      ['Bank feed', route('#/bankfeed')], ['Credit card feed', route('#/bankfeed?cards=1')], ['Bank transactions file', route('#/bankfeed?import=1')],
       ['Bank statement (PDF)', route('#/pdfimport')],
       ['Accounts, customers, vendors (CSV)', route('#/settings?tab=data')]] },
     X: { label: 'Export', items: () => [
@@ -25059,7 +25129,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     Vendors: () => [['Vendors', '#/vendors'], ['Bills', '#/transactions?type=bill'], SEP, ['Enter bill', '#/txn/new?type=bill'], ['Pay bills', '#/txn/new?type=billPayment', 'Alt+F9'], ['Write check', '#/txn/new?type=check'],
       ['Record expense', '#/txn/new?type=expense', 'F5'], ['Purchase order', '#/txn/new?type=purchaseOrder'], SEP, ['1099 setup', '#/1099'], ['A/P aging', '#/report/apaging']],
     Employees: () => [['Paystubs to journal', '#/payroll'], ['Payroll settings', '#/payroll?tab=settings']],
-    Banking: () => [['Bank feed', '#/bankfeed'], ['Import statement', '#/pdfimport'], SEP, ['Make deposit', '#/txn/new?type=deposit'], ['Transfer', '#/txn/new?type=transfer'], ['Write check', '#/txn/new?type=check'], SEP,
+    Banking: () => [['Bank feed', '#/bankfeed'], ['Credit card feed', '#/bankfeed?cards=1'], ['Import statement', '#/pdfimport'], SEP, ['Make deposit', '#/txn/new?type=deposit'], ['Transfer', '#/txn/new?type=transfer'], ['Write check', '#/txn/new?type=check'], SEP,
       ['Reconcile', '#/reconcile'], ['Bank rules', '#/rules'], ['Registers', '#/vreg/sales'], ['Transactions', '#/transactions']],
     Accountant: () => [['Close the books', '#/close'], ['Reclassify', '#/reclassify'], ['Journal entry', '#/txn/new?type=journal'], ['Paste entries', '#/paste'], SEP,
       ['QuickBooks Desktop', '#/qbd'], ['Send by date', '#/qbsend?tab=date'], ['Months & send', '#/qbsend?tab=months'], ['Update QuickBooks', '#/qbd/update'], ['Tie-out report', '#/qbd/tieout']],
@@ -25587,7 +25657,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     return [
       ['Your company', [['#/settings', 'Company settings and backup'], ['@features', 'Features (F11)'], ['@configure', 'Configure (F12)'], ['#/snapshot', 'Company Snapshot'], ['@switch', 'Switch company']]],
       ['Lists', [['#/accounts', 'Chart of accounts'], ['#/items', 'Products and services'], ['#/customers', 'Customers'], ['#/vendors', 'Vendors'], f('classes') && ['#/classes', 'Classes'], ['#/recurring', 'Recurring transactions'], ['#/rules', 'Bank rules'], ['#/pricelevels', 'Price levels'], ['#/taxlines', 'Tax lines']].filter(Boolean)],
-      ['Tools', [['#/find', 'Find (Ctrl+F)'], ['#/migrate', 'Import from QuickBooks'], ['#/bankfeed', 'Bank feed'], ['#/qbd', 'QuickBooks Desktop'], ['#/reconcile', 'Reconcile'], ['#/reclassify', 'Reclassify transactions'], ['#/builder', 'Custom report builder'], f('budgets') && ['#/budgets', 'Budgets']].filter(Boolean)],
+      ['Tools', [['#/find', 'Find (Ctrl+F)'], ['#/migrate', 'Import from QuickBooks'], ['#/bankfeed', 'Bank feed'], ['#/bankfeed?cards=1', 'Credit card feed'], ['#/qbd', 'QuickBooks Desktop'], ['#/reconcile', 'Reconcile'], ['#/reclassify', 'Reclassify transactions'], ['#/builder', 'Custom report builder'], f('budgets') && ['#/budgets', 'Budgets']].filter(Boolean)],
       ['Profile', [['@compact', OB.prefs.get('navCompact') ? 'Full side menu (labels)' : 'Compact side menu (icons only)'], ['@bookmarks', 'Edit bookmarks'], ['@keys', 'Keyboard shortcuts (Ctrl+Alt+/)']]]
     ];
   };

@@ -72,7 +72,7 @@
     return [
       ['Your company', [['#/settings', 'Company settings and backup'], ['@features', 'Features (F11)'], ['@configure', 'Configure (F12)'], ['#/snapshot', 'Company Snapshot'], ['@switch', 'Switch company']]],
       ['Lists', [['#/accounts', 'Chart of accounts'], ['#/items', 'Products and services'], ['#/customers', 'Customers'], ['#/vendors', 'Vendors'], f('classes') && ['#/classes', 'Classes'], ['#/recurring', 'Recurring transactions'], ['#/rules', 'Bank rules'], ['#/pricelevels', 'Price levels'], ['#/taxlines', 'Tax lines']].filter(Boolean)],
-      ['Tools', [['#/find', 'Find (Ctrl+F)'], ['#/migrate', 'Import from QuickBooks'], ['#/bankfeed', 'Bank feed'], ['#/qbd', 'QuickBooks Desktop'], ['#/reconcile', 'Reconcile'], ['#/reclassify', 'Reclassify transactions'], ['#/builder', 'Custom report builder'], f('budgets') && ['#/budgets', 'Budgets']].filter(Boolean)],
+      ['Tools', [['#/find', 'Find (Ctrl+F)'], ['#/migrate', 'Import from QuickBooks'], ['#/bankfeed', 'Bank feed'], ['#/bankfeed?cards=1', 'Credit card feed'], ['#/qbd', 'QuickBooks Desktop'], ['#/reconcile', 'Reconcile'], ['#/reclassify', 'Reclassify transactions'], ['#/builder', 'Custom report builder'], f('budgets') && ['#/budgets', 'Budgets']].filter(Boolean)],
       ['Profile', [['@compact', OB.prefs.get('navCompact') ? 'Full side menu (labels)' : 'Compact side menu (icons only)'], ['@bookmarks', 'Edit bookmarks'], ['@keys', 'Keyboard shortcuts (Ctrl+Alt+/)']]]
     ];
   };
