@@ -588,4 +588,142 @@
       checks: tot.checks.concat([{ code: 'EB-CLASS-TIE', ok: tieOk, text: 'The class columns add up to the company’s net income and EBITDA.' }]), warnings: warnings, ok: tot.ok && tieOk };
   };
 
+  /* ====================== Forecast and pro forma scenarios ======================
+   * company.ebitda.scenarios[] — illustrative schedules, never journal entries, never inside a pro forma income statement (EB-C18).
+   * Forecast: { kind 'forecast', name, asOf (TTM base ends this month), drivers { revenuePct, cogsPct, opexPct, otherPct } (% change vs TTM),
+   *   below { interestExpense, interestIncome, incomeTax, depreciation, amortization } (cents; forecast add-backs) or omittedReason (EB-C17),
+   *   assumptions [text] (EB-C19), preparedBy }
+   * Pro forma: { kind 'proforma', name, from, to (historical base period), items [{ label, amount (cents), assumption }], assumptions [text], preparedBy }
+   */
+  E.SCENARIO_LABEL = {
+    forecast: 'Forecast — a non-GAAP, forward-looking estimate based on the assumptions listed. Not examined, reviewed or compiled by a CPA. Actual results will differ.',
+    proforma: 'Pro forma — illustrative only, based on the assumptions listed. Not pro forma financial information under Regulation S-X Article 11. Not examined, reviewed or compiled by a CPA.'
+  };
+  function scnList(book) { return ((book.company.ebitda || {}).scenarios || []); }
+  E.scenarios = function (book) { return scnList(book).filter(function (x) { return !x.deleted; }).map(U.clone); };
+  var BELOW = ['interestExpense', 'interestIncome', 'incomeTax', 'depreciation', 'amortization'];
+
+  E.cleanScenario = function (book, input, prior) {
+    var err = function (m, f) { return OB.LedgerError(m, f); };
+    var s = prior ? U.clone(prior) : { id: U.uid('ebs'), version: 0, createdAt: new Date().toISOString() };
+    if (input.kind !== 'forecast' && input.kind !== 'proforma') throw err('Choose forecast or pro forma.', 'kind');
+    var name = String(input.name || '').trim(); if (!name) throw err('Name the scenario.', 'name'); if (name.length > 120) throw err('Keep the name to 120 characters or fewer.', 'name');
+    var by = String(input.preparedBy || '').trim(); if (!by) throw err('Enter the name of the person preparing this scenario.', 'preparedBy');
+    var asm = (input.assumptions || []).map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+    if (!asm.length) throw err('List at least one assumption. Every forecast and pro forma figure must disclose its assumptions.', 'assumptions');
+    s.kind = input.kind; s.name = name; s.preparedBy = by.slice(0, 100); s.assumptions = asm.map(function (x) { return x.slice(0, 1000); }).slice(0, 50);
+    if (s.kind === 'forecast') {
+      if (!U.isDate(input.asOf || '')) throw err('Choose the month the trailing-twelve-month base ends.', 'asOf');
+      s.asOf = U.monthEnd(input.asOf);
+      var d = input.drivers || {}; s.drivers = {};
+      ['revenuePct', 'cogsPct', 'opexPct', 'otherPct'].forEach(function (k) {
+        var v = d[k] === undefined || d[k] === '' ? 0 : +d[k];
+        if (!isFinite(v) || v < -100 || v > 1000) throw err('Percent changes must be between −100 and 1000.', 'drivers.' + k);
+        s.drivers[k] = Math.round(v * 100) / 100;
+      });
+      var below = input.below || null;
+      if (below) {
+        s.below = {};
+        BELOW.forEach(function (k) { var v = below[k]; v = v === undefined || v === '' ? 0 : typeof v === 'number' ? v : U.toCents(v); if (!Number.isInteger(v) || v < 0) throw err('Forecast interest, taxes, depreciation and amortization are amounts of zero or more.', 'below.' + k); s.below[k] = v; });
+        delete s.omittedReason;
+      } else {
+        var why = String(input.omittedReason || '').trim();
+        if (!why) throw err('Enter forecast interest, taxes, depreciation and amortization to reconcile to forecast net income, or explain why that is not possible without unreasonable effort.', 'below');
+        s.omittedReason = why.slice(0, 1000); delete s.below;
+      }
+      delete s.items; delete s.from; delete s.to;
+    } else {
+      if (!U.isDate(input.from || '') || !U.isDate(input.to || '') || input.from > input.to) throw err('Choose the historical period the pro forma starts from.', 'from');
+      s.from = input.from; s.to = input.to;
+      var items = (input.items || []).map(function (it) {
+        var label = String(it.label || '').trim(), as = String(it.assumption || '').trim();
+        var v = typeof it.amount === 'number' ? it.amount : U.toCents(it.amount);
+        if (!label) throw err('Each pro forma item needs a description.', 'items');
+        if (!Number.isInteger(v) || !v) throw err('Each pro forma item needs an amount (not zero).', 'items');
+        if (!as) throw err('Each pro forma item needs its assumption (for example, how the acquired business’s EBITDA was measured).', 'items');
+        return { label: label.slice(0, 200), amount: v, assumption: as.slice(0, 1000) };
+      });
+      if (!items.length) throw err('Add at least one pro forma item.', 'items');
+      s.items = items; delete s.drivers; delete s.below; delete s.omittedReason; delete s.asOf;
+    }
+    return s;
+  };
+  Book.prototype.saveEbitdaScenario = function (input) {
+    var self = this, prior = null, next;
+    try {
+      if (input.id) { prior = scnList(this).find(function (x) { return x.id === input.id && !x.deleted; }); if (!prior) throw OB.LedgerError('That scenario no longer exists.'); }
+      next = E.cleanScenario(this, input, prior);
+    } catch (e) { return Promise.reject(e); }
+    next.version = (prior ? prior.version : 0) + 1; next.updatedAt = new Date().toISOString();
+    var c = U.clone(this.company), e = c.ebitda = c.ebitda || {}, list = e.scenarios = (e.scenarios || []).slice(), k = list.findIndex(function (x) { return x.id === next.id; });
+    if (k >= 0) list[k] = next; else list.push(next);
+    var audit = this._auditEntry(prior ? 'ebitda-scenario-edit' : 'ebitda-scenario-create', null, (prior ? 'Edited' : 'Created') + ' EBITDA ' + (next.kind === 'forecast' ? 'forecast' : 'pro forma') + ' “' + next.name + '”', prior ? { ebitdaScenario: U.clone(prior) } : null);
+    return this._commit([{ store: 'company', value: c }, { store: 'audit', value: audit }], function () { self.company = c; self.audit.push(audit); }).then(function () { return U.clone(next); });
+  };
+  Book.prototype.deleteEbitdaScenario = function (id) {
+    var self = this, prior = scnList(this).find(function (x) { return x.id === id && !x.deleted; });
+    if (!prior) return Promise.reject(OB.LedgerError('That scenario no longer exists.'));
+    var next = U.clone(prior); next.deleted = new Date().toISOString(); next.version++;
+    var c = U.clone(this.company); c.ebitda.scenarios = c.ebitda.scenarios.map(function (x) { return x.id === id ? next : x; });
+    var audit = this._auditEntry('ebitda-scenario-delete', null, 'Deleted EBITDA scenario “' + prior.name + '”', { ebitdaScenario: U.clone(prior) });
+    return this._commit([{ store: 'company', value: c }, { store: 'audit', value: audit }], function () { self.company = c; self.audit.push(audit); });
+  };
+  ['saveEbitdaScenario', 'deleteEbitdaScenario'].forEach(function (name) {
+    var fn = Book.prototype[name];
+    Book.prototype[name] = function () { var self = this, args = arguments, p = this._queue.then(function () { return fn.apply(self, args); }); this._queue = p.catch(function () {}); return p; };
+  });
+
+  /** Compute a saved (or draft) scenario. */
+  E.scenario = function (book, s, opts) {
+    if (typeof s === 'string') s = scnList(book).find(function (x) { return x.id === s && !x.deleted; });
+    if (!s) throw OB.LedgerError('That scenario no longer exists.');
+    var basis = R.basis(book, opts || {}), warnings = [], checks = [];
+    if (s.kind === 'proforma') {
+      var hist = E.compute(book, { from: s.from, to: s.to, basis: basis });
+      var total = hist.ebitda[0] + U.sum(s.items, function (x) { return x.amount; });
+      checks.push({ code: 'EB-C19', ok: s.assumptions.length > 0 && s.items.every(function (x) { return !!x.assumption; }), text: 'Every pro forma item and the scenario disclose their assumptions.' });
+      checks.push({ code: 'EB-PF-TIE', ok: total === hist.ebitda[0] + U.sum(s.items, function (x) { return x.amount; }), text: 'Historical EBITDA plus pro forma items equals pro forma EBITDA.' });
+      return { title: 'Pro Forma EBITDA — ' + s.name, kind: 'proforma', label: E.SCENARIO_LABEL.proforma, scenario: U.clone(s), historical: hist,
+        rows: [{ label: 'EBITDA (historical, ' + U.fmtDate(s.from) + ' – ' + U.fmtDate(s.to) + ')', amount: hist.ebitda[0] }].concat(s.items.map(function (x, k) { return { label: x.label, amount: x.amount, note: k + 1, assumption: x.assumption }; })),
+        proFormaEbitda: total, assumptions: s.assumptions.slice(), warnings: hist.warnings, checks: hist.checks.concat(checks), ok: hist.ok && checks.every(function (c) { return c.ok; }) };
+    }
+    // forecast: base = trailing twelve months ending s.asOf
+    var t = E.ttm(book, { asOf: s.asOf, basis: basis }), ent = R.entries(book, basis), g = { income: 0, cogs: 0, expense: 0, other: 0 };
+    E.insideAccounts(book).forEach(function (a) {
+      var v = -R.rawSum(ent[a.id], t.from, t.to); if (!v) return;
+      if (a.type === 'income') g.income += v; else if (a.type === 'cogs') g.cogs -= v; else if (a.type === 'expense') g.expense -= v; else g.other += v;
+    }); // costs are shown as positive amounts (sign −1 in the EBITDA sum)
+    var pct = function (v, p) { return Math.round(v * (1 + p / 100)); };
+    var d = s.drivers || {};
+    var rows = [
+      { key: 'revenue', label: 'Revenue', sign: 1, base: g.income, forecast: pct(g.income, d.revenuePct || 0), driver: d.revenuePct || 0 },
+      { key: 'cogs', label: 'Less: Cost of goods sold', sign: -1, base: g.cogs, forecast: pct(g.cogs, d.cogsPct || 0), driver: d.cogsPct || 0 },
+      { key: 'opex', label: 'Less: Operating expenses', sign: -1, base: g.expense, forecast: pct(g.expense, d.opexPct || 0), driver: d.opexPct || 0 },
+      { key: 'other', label: 'Other income and expense inside EBITDA (net)', sign: 1, base: g.other, forecast: pct(g.other, d.otherPct || 0), driver: d.otherPct || 0 }
+    ];
+    var baseE = U.sum(rows, function (r) { return r.sign * r.base; }), fE = U.sum(rows, function (r) { return r.sign * r.forecast; });
+    checks.push({ code: 'EB-FC-BASE', ok: baseE === t.current.ebitda[0], text: 'The forecast base equals trailing-twelve-month EBITDA.' });
+    var recon = null;
+    if (s.below) {
+      var bl = s.below, ii = t.current.interestIncome === 'ignore' ? 0 : bl.interestIncome;
+      var ni = fE - bl.interestExpense + ii - bl.incomeTax - bl.depreciation - bl.amortization;
+      recon = { netIncome: ni, lines: [
+        { label: 'Add: Interest expense', amount: bl.interestExpense }, { label: 'Less: Interest income', amount: -ii }, { label: 'Add: Income tax expense', amount: bl.incomeTax },
+        { label: 'Add: Depreciation', amount: bl.depreciation }, { label: 'Add: Amortization', amount: bl.amortization }], ebitda: fE };
+      checks.push({ code: 'EB-C17', ok: ni + U.sum(recon.lines, function (l) { return l.amount; }) === fE, text: 'Forecast net income reconciles to forecast EBITDA.' });
+    } else {
+      checks.push({ code: 'EB-C17', ok: !!s.omittedReason, text: 'The forecast reconciliation is omitted and the reason is disclosed.' });
+      warnings.push({ code: 'EB-C17', level: 'info', text: 'Reconciliation to forecast net income omitted: ' + s.omittedReason });
+    }
+    checks.push({ code: 'EB-C19', ok: s.assumptions.length > 0, text: 'The forecast discloses its assumptions.' });
+    if (t.partial) warnings.push({ code: 'EB-TTM', level: 'warn', text: 'The forecast base is a partial TTM, so it understates a full year.' });
+    var asm = s.assumptions.slice();
+    ['revenuePct', 'cogsPct', 'opexPct', 'otherPct'].forEach(function (k, i) { if (d[k]) asm.push(rows[i].label.replace(/^Less: /, '') + ' change of ' + d[k] + '% against the twelve months ended ' + U.fmtDate(t.to) + '.'); });
+    var period = { from: U.addDays(t.to, 1), to: U.monthEnd(U.addMonths(U.addDays(t.to, 1), 11)) };
+    return { title: 'EBITDA Forecast — ' + s.name, kind: 'forecast', label: E.SCENARIO_LABEL.forecast, scenario: U.clone(s), base: { from: t.from, to: t.to, ebitda: baseE, partial: t.partial },
+      period: period, rows: rows, forecastEbitda: fE, forecastMargin: E.margin(fE, rows[0].forecast), reconciliation: recon, omittedReason: s.omittedReason || '',
+      assumptions: asm, warnings: t.warnings.filter(function (w) { return w.code !== 'EB-C22' && w.code !== 'EB-TTM'; }).concat(warnings), checks: t.checks.concat(checks),
+      ok: t.ok && checks.every(function (c) { return c.ok; }) };
+  };
+
 })(typeof window !== 'undefined' ? window : globalThis);

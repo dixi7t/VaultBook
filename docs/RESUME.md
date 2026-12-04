@@ -458,3 +458,10 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 305/305; build --check OK; e2e NOT RUN.
 - **Status:** PASS (engine); UI NOT STARTED.
 - **Next action:** phase 4 forecast and pro forma.
+
+### 2026-12-04 — EB — EBITDA module phase 4: forecast and pro forma
+- **Change:** saved forecast and pro forma scenarios with required assumptions, forecast reconciliation or disclosed reason, standalone pro forma schedule and CPA-status labels.
+- **Files:** `app/js/ebitda.js`, `app/tests/ebitda.tests.js`, `app/index.html`, `docs/EBITDA.md`.
+- **Verification:** Node 309/309; build --check OK; e2e NOT RUN.
+- **Status:** PASS (engine); UI NOT STARTED.
+- **Next action:** phase 5 screens (see PROJECT_STATE "EBITDA phase 4 checkpoint").

@@ -399,6 +399,12 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - The user attached a Citi Costco Anywhere Visa Business statement and asked for support in VaultBook and Statement Studio. The general reader found 116 of 118 lines, glued words, pulled the rewards panel and footer into descriptions and could not reconcile.
 - A Citi-only reader (readCitiCard) runs before the general reader and returns null for any other statement. On the client statement: 118 of 118 lines, both totals match. Fixture is made up (tests/fixtures/statements/citi-card-sample.pdf).
 
+## EBITDA phase 4 checkpoint (2026-12-04) — forecast and pro forma (no UI yet)
+- Files: `app/js/ebitda.js` (`saveEbitdaScenario`, `deleteEbitdaScenario`, `E.cleanScenario`, `E.scenario`, `E.SCENARIO_LABEL`), `app/tests/ebitda.tests.js` (EB-30..EB-33), rebuilt bundle.
+- Rules: at least one written assumption (EB-C19); forecast must reconcile to forecast net income or disclose why not (EB-C17); pro forma is a standalone schedule labelled "not pro forma financial information under Regulation S-X Article 11" (EB-C18); every pro forma item needs an assumption; labels say not examined, reviewed or compiled by a CPA.
+- Tests: Node 309 passed, 0 failed; build --check OK; browser tests.html EB tests pass (5 pre-existing failures as on main).
+- Next action: phase 5 screens — `app/js/ui-ebitda.js`: route `#/ebitda` dashboard, mapping screen, adjustment register with submit/approve/reject and `UI.attachCard`, report pages for the 13 reports via `UI.REPORTS` group "EBITDA (non-GAAP)", drill-down to transactions; load after ui-reports.js.
+
 ## EBITDA phase 3 checkpoint (2026-12-04) — comparisons (no UI yet)
 - Files: `app/js/ebitda.js` (`E.shift`, `E.change`, `E.insideAccounts`, `E.yoy`, `E.ttm`, `E.bridge`, `E.budgetVsActual`, `E.byClass`), `app/tests/ebitda.tests.js` (EB-25..EB-29), rebuilt bundle.
 - Rules: % change is n/m when the prior is zero or the sign flips; TTM = 12 full months ending with the as-of month, "partial" when the books start later; bridge steps = revenue, COGS, largest operating-expense accounts (default 8) + other, other income/expense kept inside EBITDA; budgeted EBITDA = budgeted net income + budgeted mapped amounts (missing role budgets warned); by class puts lines with no class in Unallocated.

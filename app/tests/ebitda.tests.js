@@ -479,6 +479,71 @@
     });
   });
 
+  /* ---------- Phase 4: forecast and pro forma ----------
+   * TTM to 2026-03-31 (withPrior) = Q1 2026 only: revenue 10,000; opex 2,150 (rent 2,000 + taxes & licenses 150); EBITDA 7,850.
+   * Forecast: revenue +10% → 11,000.00; opex +5% → 2,257.50; EBITDA 8,742.50; below: interest 300, tax 1,000, depreciation 600 → NI 6,842.50.
+   */
+  var FC = { kind: 'forecast', name: 'FY next — base case', asOf: '2026-03-10', drivers: { revenuePct: 10, opexPct: 5 },
+    below: { interestExpense: '300', incomeTax: '1000', depreciation: '600' }, assumptions: ['Two new service contracts start in April.', 'Rent rises 5% on renewal.'], preparedBy: 'Pat Preparer' };
+
+  test('EB-30 forecast: TTM base, drivers, reconciliation to forecast net income, label and assumptions', function () {
+    return withPrior().then(function (f) {
+      return f.b.saveEbitdaScenario(FC).then(function (sc) {
+        var r = E.scenario(f.b, sc.id);
+        eq(r.base.from, '2025-04-01'); eq(r.base.to, '2026-03-31'); eq(r.base.ebitda, 785000);
+        eq(r.rows[0].forecast, 1100000); eq(r.rows[2].base, 215000); eq(r.rows[2].forecast, 225750);
+        eq(r.forecastEbitda, 874250); eq(r.forecastMargin, 79.48); eq(r.reconciliation.netIncome, 684250);
+        eq(r.period.from, '2026-04-01'); eq(r.period.to, '2027-03-31');
+        ok(/Not examined, reviewed or compiled by a CPA/.test(r.label)); eq(r.assumptions.length, 4, '2 written + 2 driver assumptions');
+        ok(r.checks.every(function (c) { return c.ok; }), JSON.stringify(r.checks.filter(function (c) { return !c.ok; })));
+      });
+    });
+  });
+
+  test('EB-31 forecast rules: assumptions required; reconciliation or a disclosed reason (EB-C17); driver limits', function () {
+    return withPrior().then(function (f) {
+      var b = f.b, x = function (o) { return Object.assign({}, FC, o); };
+      return rejects(b.saveEbitdaScenario(x({ assumptions: [' '] })), /at least one assumption/)
+        .then(function () { return rejects(b.saveEbitdaScenario(x({ below: null })), /unreasonable effort/); })
+        .then(function () { return rejects(b.saveEbitdaScenario(x({ drivers: { revenuePct: -150 } })), /between −100 and 1000/); })
+        .then(function () { return rejects(b.saveEbitdaScenario(x({ preparedBy: '' })), /preparing/); })
+        .then(function () { return b.saveEbitdaScenario(x({ below: null, omittedReason: 'Income tax depends on owner-level elections not yet made.' })); })
+        .then(function (sc) {
+          var r = E.scenario(b, sc.id); eq(r.reconciliation, null); ok(r.warnings.some(function (w) { return w.code === 'EB-C17'; }));
+          ok(r.checks.find(function (c) { return c.code === 'EB-C17'; }).ok);
+        });
+    });
+  });
+
+  test('EB-32 pro forma: historical EBITDA plus itemized, assumption-backed items; standalone label (EB-C18)', function () {
+    return withPrior().then(function (f) {
+      var b = f.b, pf = { kind: 'proforma', name: 'Acquisition of Beta LLC', from: Q1.from, to: Q1.to, preparedBy: 'Pat',
+        assumptions: ['As if Beta LLC had been acquired on 2026-01-01.'],
+        items: [{ label: 'Beta LLC EBITDA, Q1 2026', amount: '2000', assumption: 'From Beta LLC’s unaudited Q1 2026 income statement.' }, { label: 'Closed retail unit', amount: '-500', assumption: 'Unit closed 2026-03-31; its Q1 EBITDA removed.' }] };
+      return rejects(b.saveEbitdaScenario(Object.assign({}, pf, { items: [{ label: 'X', amount: '100' }] })), /needs its assumption/)
+        .then(function () { return rejects(b.saveEbitdaScenario(Object.assign({}, pf, { items: [] })), /at least one pro forma item/); })
+        .then(function () { return b.saveEbitdaScenario(pf); })
+        .then(function (sc) {
+          var r = E.scenario(b, sc.id);
+          eq(r.rows[0].amount, 785000); eq(r.proFormaEbitda, 935000); eq(r.rows.length, 3);
+          ok(/Not pro forma financial information under Regulation S-X Article 11/.test(r.label));
+          ok(r.checks.find(function (c) { return c.code === 'EB-C19'; }).ok && r.checks.find(function (c) { return c.code === 'EB-PF-TIE'; }).ok);
+        });
+    });
+  });
+
+  test('EB-33 scenarios are audited, editable, deletable and do not touch transactions', function () {
+    return withPrior().then(function (f) {
+      var b = f.b, before = JSON.stringify(b.transactions), n0 = b.audit.length, id;
+      return b.saveEbitdaScenario(FC).then(function (sc) { id = sc.id; E.scenario(b, id); return b.saveEbitdaScenario(Object.assign({}, FC, { id: id, name: 'Renamed' })); })
+        .then(function (sc) { eq(sc.version, 2); eq(b.audit[b.audit.length - 1].before.ebitdaScenario.name, 'FY next — base case'); return b.deleteEbitdaScenario(id); })
+        .then(function () {
+          eq(E.scenarios(b).length, 0); eq(b.audit.length, n0 + 3); eq(b.verifyAudit().problems.length, 0);
+          eq(JSON.stringify(b.transactions), before);
+        });
+    });
+  });
+
   test('EB-12 invalid period refused', function () {
     return fixture().then(function (f) {
       var threw = false; try { E.compute(f.b, { from: '2026-03-31', to: '2026-01-01' }); } catch (e) { threw = /valid period/.test(e.message); }
