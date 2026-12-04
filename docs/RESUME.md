@@ -430,3 +430,10 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Change:** list tables (`list:*` keys) stretch to the page; one unresized text column absorbs the spare room. Reports unchanged.
 - **Files:** `app/js/ui-tables.js`, `app/js/schema.js`, `app/CHANGELOG.txt`.
 - **Verification:** Node 276/276; build --check OK; Playwright sweep of 54 routes + resize/narrow-window checks pass.
+
+### 2026-12-04 — BF — Bank feed Explorer-style selection, bulk payee, rule from search (1.66.0)
+- **Change:** merged local 1.65.2 source; click/Ctrl/Shift selection, double-click opens, Ctrl+A all matching, Esc closes then clears; in-place selection repaint; Payee in bulk bar; Select all N matching; Make rule from search.
+- **Files:** `app/js/ui-bankfeed.js`, `app/js/ui-keys.js`, `app/css/vault.css`, `app/js/schema.js`, `app/CHANGELOG.txt`, `app/tests/dev/{selection_ui,bankfeed_ui,qbo26_ui,feedengine_ui}.py`.
+- **Verification:** Node 276/276; e2e 192/192; selection_ui 33/33; bankfeed_ui 43/43; qbo26_ui 47/47; feedengine_ui 11/11; bankplus_ui 19/19; hints_ui 12/12.
+- **Status:** NEEDS VERIFICATION (user review on the real company file).
+- **Next action:** cache `bankSuggestion` history per account (see PROJECT_STATE 1.66.0).

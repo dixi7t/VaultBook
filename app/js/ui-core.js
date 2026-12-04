@@ -455,6 +455,8 @@
     document.getElementById('company-basis').textContent = (UI.book.company.basis === 'cash' ? 'Cash' : 'Accrual') + ' basis' + (UI.book.security ? ' · 🔒 protected' : '');
     document.getElementById('btn-lock').hidden = !UI.book.security;
     UI.applyFeatures();
+    // Re-rendering the same page (a tick, a sort, a selection) keeps the reader's place; a new page starts at the top.
+    const sameRoute = location.hash === UI._lastHash, keepTop = main.scrollTop;
     try {
       const res = fn(main, r);
       if (!known) UI.toast('There is no page at that address, so the Gateway is shown instead.');
@@ -466,8 +468,8 @@
     UI._lastHash = location.hash;
     const h1 = main.querySelector('h1');
     document.getElementById('topbar-title').textContent = h1 ? h1.textContent.trim() : '';
-    main.focus({ preventScroll: true });
-    main.scrollTop = 0;
+    if (!main.contains(document.activeElement)) main.focus({ preventScroll: true });   // keep a row the page put back in focus
+    main.scrollTop = sameRoute ? keepTop : 0;
     UI.markScrollRegions(main);
     if (UI.enhanceTables) UI.enhanceTables(main);
   };

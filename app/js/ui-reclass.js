@@ -109,7 +109,14 @@
       $('#rc-go').disabled = !pr.lines;
     };
     const tick = (k, on) => { if (on) sel.add(k); else sel.delete(k); const bx = el.querySelector(`[data-k="${CSS.escape(k)}"]`); if (bx) bx.checked = on; };
-    el.querySelectorAll('[data-k]').forEach((x) => x.addEventListener('change', () => { tick(x.dataset.k, x.checked); refresh(); }));
+    let shift = false, anchorK = '';
+    el.addEventListener('click', (e) => { shift = e.shiftKey; }, true);   // the change event that follows a click has no shift flag
+    el.querySelectorAll('[data-k]').forEach((x) => x.addEventListener('change', () => {
+      const ks = boxes().filter((y) => !y.disabled).map((y) => y.dataset.k), a = ks.indexOf(anchorK), t = ks.indexOf(x.dataset.k);
+      if (shift && a >= 0 && t >= 0) ks.slice(Math.min(a, t), Math.max(a, t) + 1).forEach((k) => tick(k, x.checked));   // Shift+click ticks the range from the last ticked line
+      else { tick(x.dataset.k, x.checked); anchorK = x.dataset.k; }
+      refresh();
+    }));
     const all = (on) => { boxes().filter((x) => !x.disabled).forEach((x) => tick(x.dataset.k, on)); refresh(); };
     if ($('#rc-all')) $('#rc-all').addEventListener('change', (e) => all(e.target.checked));
     $('#rc-selall').addEventListener('click', () => all(true));

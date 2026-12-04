@@ -402,6 +402,10 @@ table.data.cl-groups td.nowrap { white-space: nowrap; }
 .bf-colpop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-m); box-shadow: var(--shadow-2); padding: .6rem .75rem; display: grid; gap: .35rem; min-width: 12rem; }
 .bf-batch { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .45rem .6rem; margin: 0 0 .5rem; background: var(--accent-soft); border: 1px solid var(--line); border-radius: var(--radius-m); position: sticky; top: 0; z-index: 6; }
 .bf-batch[hidden] { display: none; }
+.bf-batch.bf-nosel { background: transparent; border-style: dashed; }
+.bf-batch.bf-nosel > :not(.bf-batch-hint) { visibility: hidden; }
+.bf-batch-hint { position: absolute; left: .6rem; top: 50%; transform: translateY(-50%); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(100% - 1.2rem); }
+.bf-batch:not(.bf-nosel) .bf-batch-hint { display: none; }
 .bf-batch-cat { min-width: 16rem; }
 .bf-ready { display: flex; align-items: center; gap: .75rem; }
 .bf-table { width: 100%; border-collapse: collapse; font-size: var(--fs-callout); }
