@@ -189,7 +189,10 @@
       body.push(row(['TRNS', '', type, d, accName(head.accountId), who, clsName(head.classId || t.classId), money(head.amount), num, memo, clr(head)]));
       splits.forEach(function (s) {
         if (s === head) return; usedAcc[s.accountId] = 1;
-        body.push(row(['SPL', '', type, d, accName(s.accountId), nameOf(s.contactId) || who, clsName(s.classId || t.classId), money(s.amount), num, clean(s.memo).slice(0, 4000), t.type === 'transfer' ? clr(s) : 'N']));
+        // On a CHECK or card charge QuickBooks reads the line's name as the Customer:Job billed for it, so a vendor
+        // there fails the whole entry ("Invalid Customer Name on the distribution line"); only a customer goes there.
+        var sc = book.contactById[s.contactId || t.contactId || head.contactId], billTo = !/^(CHECK|CREDIT CARD|CCARD REFUND)$/.test(type) || (sc && sc.kind === 'customer');
+        body.push(row(['SPL', '', type, d, accName(s.accountId), billTo ? (nameOf(s.contactId) || who) : '', clsName(s.classId || t.classId), money(s.amount), num, clean(s.memo).slice(0, 4000), t.type === 'transfer' ? clr(s) : 'N']));
       });
       body.push('ENDTRNS');
     });
@@ -200,7 +203,8 @@
       var accs = Object.keys(withParents).map(function (k) { return withParents[k]; }).filter(Boolean)
         .sort(function (x, y) { return accName(x.id).split(':').length - accName(y.id).split(':').length || accName(x.id).localeCompare(accName(y.id)); });
       out.push(row(['!ACCNT', 'NAME', 'ACCNTTYPE', 'DESC', 'ACCNUM']));
-      accs.forEach(function (a) { out.push(row(['ACCNT', accName(a.id), ACC[a.type] || 'OCASSET', clean(a.description), names[a.id] ? '' : clean(a.number)])); });
+      // no account numbers: QuickBooks matches accounts by name, and a number its file already uses for another account rejects the account and every entry on it
+      accs.forEach(function (a) { out.push(row(['ACCNT', accName(a.id), ACC[a.type] || 'OCASSET', clean(a.description), ''])); });
       var groups = { vendor: [], customer: [], other: [] };
       Object.keys(usedName).forEach(function (k) { var c = usedName[k]; (groups[c.kind] || groups.other).push(c); });
       [['vendor', '!VEND', 'VEND'], ['customer', '!CUST', 'CUST'], ['other', '!OTHERNAME', 'OTHERNAME']].forEach(function (g) {

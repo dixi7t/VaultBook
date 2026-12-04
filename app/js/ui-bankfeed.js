@@ -25,7 +25,7 @@
     return f.ready;
   };
   let bf = null; // page state, kept while the app is open (lines themselves are in the database)
-  const fresh = (b) => ({ companyId: b.company.id, accountId: '', tab: 'review', q: '', dir: 'all', onlySug: false, show: 'all', help: 'off', sort: { key: 'date', desc: true }, sel: new Set(), open: '', openTab: 'cat', drafts: {}, imp: null, focus: '', page: 0 });
+  const fresh = (b) => ({ companyId: b.company.id, accountId: '', tab: 'review', q: '', dir: 'all', onlySug: false, show: 'all', help: 'off', sort: { key: 'date', desc: true }, sel: new Set(), anchor: '', base: new Set(), open: '', openTab: 'cat', drafts: {}, imp: null, focus: '', page: 0 });
 
   UI.routes.bankfeed = (el, r) => {
     const b = UI.book;
@@ -376,10 +376,11 @@
       if (pane) return paneClick(e, b, a, pane);
       if (!tr) return;
       const id = tr.dataset.id;
-      if (e.target.matches('[data-sel]')) { if (e.target.checked) bf.sel.add(id); else bf.sel.delete(id); return rerender(id); }
+      if (e.target.matches('[data-sel]')) { pickRows(id, e.target.checked, e.shiftKey); return rerender(id); }
       const act = e.target.closest('[data-act]');
       if (act) return rowAct(b, a, id, act.dataset.act, act);
       if (e.target.closest('a, input, button')) return;
+      if (e.shiftKey) { pickRows(id, true, true); return rerender(id); }   // Shift+click on a row selects the range, as in Excel
       toggle(id);
     });
     tb.addEventListener('change', (e) => { const pane = e.target.closest('.bf-pane'); if (pane) paneChange(e, b, pane); });
@@ -389,6 +390,20 @@
     wrap.addEventListener('keydown', (e) => keys(e, b, a));
     const f = bf.focus && wrap.querySelector(`tr.bf-row[data-id="${CSS.escape(bf.focus)}"]`); if (f && !wrap.contains(document.activeElement)) f.focus({ preventScroll: false });
   }
+  // Selection anchor: a plain click, tick or arrow move sets it; Shift extends the selection from it over the rows on screen.
+  function pickRows(id, on, shift) {
+    const ids = [...document.querySelectorAll('.bf-table tr.bf-row')].map((r) => r.dataset.id);
+    if (shift && ids.includes(bf.anchor)) return rangeSel(ids, id, on);
+    if (on) bf.sel.add(id); else bf.sel.delete(id);
+    bf.anchor = id; bf.base = new Set(bf.sel);
+  }
+  function rangeSel(ids, toId, on) {
+    if (!ids.includes(bf.anchor)) { bf.anchor = toId; bf.base = new Set(bf.sel); }
+    const a = ids.indexOf(bf.anchor), t = ids.indexOf(toId), band = ids.slice(Math.min(a, t), Math.max(a, t) + 1);
+    bf.sel = new Set(bf.base);
+    band.forEach((x) => (on ? bf.sel.add(x) : bf.sel.delete(x)));
+  }
+  function scrollRow(id) { const n = document.querySelector(`.bf-table tr.bf-row[data-id="${CSS.escape(id)}"]`); if (n) n.scrollIntoView({ block: 'nearest' }); }
   function toggle(id) {
     const l = UI.book.bankLineById[id];
     if (!l || l.status !== 'review') {   // Posted / Excluded: no review panel; open what the line became, if anything
@@ -492,11 +507,20 @@
     const rows = [...document.querySelectorAll('.bf-table tr.bf-row')], cur = e.target.closest('tr.bf-row') || rows.find((r) => r.dataset.id === bf.focus), i = rows.indexOf(cur);
     const go = (k) => { const n = rows[Math.max(0, Math.min(rows.length - 1, k))]; if (n) { bf.focus = n.dataset.id; n.focus(); } };
     const id = cur && cur.dataset.id, k = e.key.toLowerCase(), handled = () => { e.preventDefault(); e.stopPropagation(); };
-    if (e.key === 'ArrowDown') { handled(); return go(i + 1); }
-    if (e.key === 'ArrowUp') { handled(); return go(i - 1); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      handled();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      if (!e.shiftKey) { bf.anchor = ''; return go(i + step); }          // plain arrows move; the next Shift+arrow starts a new range here
+      if (!id || !rows.length) return;
+      const ids = rows.map((r) => r.dataset.id);
+      if (!ids.includes(bf.anchor)) { bf.anchor = id; bf.base = new Set(bf.sel); }
+      const t = e.ctrlKey || e.metaKey ? (step > 0 ? ids.length - 1 : 0) : Math.max(0, Math.min(ids.length - 1, i + step));   // Ctrl+Shift+arrow jumps to the first/last row
+      rangeSel(ids, ids[t], true); bf.focus = ids[t];
+      UI.render(); scrollRow(ids[t]); return;
+    }
     if (!id || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Enter') { handled(); return toggle(id); }
-    if (e.key === ' ') { handled(); if (bf.sel.has(id)) bf.sel.delete(id); else bf.sel.add(id); bf.focus = id; return UI.render(); }
+    if (e.key === ' ') { handled(); pickRows(id, !bf.sel.has(id), e.shiftKey); bf.focus = id; return UI.render(); }
     if (e.key === 'Escape' && bf.open) { handled(); bf.open = ''; return UI.render(); }
     if (bf.tab === 'review' && k === 'a') { handled(); return primary(b, id).then(() => { delete bf.drafts[id]; nextFocus(id); UI.toast('Posted.'); UI.render(); }, (err) => { UI.error(err); toggle(id); }); }
     if (bf.tab === 'review' && k === 'x') { handled(); return excludeAsk(bf.sel.size ? [...bf.sel] : [id]); }
