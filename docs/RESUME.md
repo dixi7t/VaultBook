@@ -24,13 +24,13 @@ Do **not** reread the entire product specification, every source file, or the fu
 
 ## Compact Checkpoint — Update Every Session
 
-- **Product:** VaultBook 1.11.0 (data format 4) — app in `app/`, docs in `docs/`
+- **Product:** VaultBook 1.68.0 (data format 8) — app in `app/`, docs in `docs/`
 - **Current phase:** Phase 9 financial workbook (XW-001…006 PASS); Phase 8 reporting PASS
-- **Current task ID:** XW-007 / FR-003 / FR-004 real Microsoft Excel and printer verification
-- **Task status:** PASS in automation; NEEDS VERIFICATION in real Excel
+- **Current task ID:** RPT-CV (CV-01…07) P&L combined view — CV-07 real-browser check by the user
+- **Task status:** PASS in automation (plcombo_ui 36/36); CV-07 NEEDS VERIFICATION
 - **Last verified repository commit/branch:** `master`, see `git log`
-- **Last verified test result:** 2026-11-04 — Node 54/54; workbook_check 48/48 (LibreOffice UNO recalculation); workbook_ui 18/18; designer_ui 40/40; e2e 191/191; vaultbook_ui 40/40; migrate_ui 38/38
-- **Files changed in latest session:** new `workbook.js`, `tests/dev/{workbook_ui,workbook_check,lo_recalc}.py`; `xlsx.js`, `ui-reports.js`, `ui-palette.js`, docs (PROJECT_STATE session 5)
+- **Last verified test result:** 2026-12-07 — Node 309/309; e2e 192/192; plcombo_ui 36/36; report UI suites pass (find_ui has a pre-existing intermittent failure)
+- **Files changed in latest session:** `ui-statements.js`, `report-model.js`, `reports.css`, `schema.js`, tests (`plcombo_ui.py`, `engine.tests.js`), docs
 - **Current blocker:** no Microsoft Excel in the sandbox; npm/CDN blocked
 - **Exact next action:** see PROJECT_STATE "Exact next action".
 - **Files likely needed next:** `app/js/workbook.js`, `app/js/xlsx.js`, `app/tests/dev/workbook_check.py`.
@@ -472,3 +472,11 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 309/309; ebitda_ui.js 47/47; build --check OK; e2e and axe NOT RUN (sandbox).
 - **Status:** NEEDS VERIFICATION (user review on a real file; e2e and axe on a full machine).
 - **Next action:** see PROJECT_STATE "1.67.0 checkpoint".
+
+### 2026-12-07 — RPT-CV — Profit and Loss combined view (1.68.0)
+- **Change:** P&L controls in two bars; Top 4 + "+ N more accounts"; account panel; find; monthly frozen Total, trend, unusual-month tint; sticky Net Income; $M units. Screen only; exports and print list every account.
+- **Files:** `app/js/ui-statements.js`, `app/js/report-model.js`, `app/css/reports.css`, `app/js/schema.js`, `app/tests/dev/plcombo_ui.py`, `app/tests/engine.tests.js`, docs.
+- **Verification:** see PROJECT_STATE 2026-12-07 checkpoint (Node 309/309, e2e 192/192, plcombo_ui 36/36, axe 0 on the P&L).
+- **Status:** PASS (automation); CV-07 NEEDS VERIFICATION.
+- **Risks/blockers:** find_ui intermittent failure predates this change.
+- **Next action:** user checks a P&L with real books (CV-07).

@@ -11,7 +11,7 @@
   var M = OB.reportModel = {};
 
   /* ---------- number text (screen, PDF) and Excel number formats ---------- */
-  /** nf: { neg: 'minus'|'paren'|'trail', dec: '2'|'0', d1000: '1', nosym: '1', empty: 'dash'|'blank' }.
+  /** nf: { neg: 'minus'|'paren'|'trail', dec: '2'|'0', d1000: '1' (thousands, K) | 'm' (millions, M), nosym: '1', empty: 'dash'|'blank' }.
    *  o: { pct, ratio, empty (true = a zero shows as empty), symbol, pctSpace } */
   M.fmtNumber = function (v, nf, o) {
     nf = nf || {}; o = o || {};
@@ -20,12 +20,13 @@
     if (o.ratio) return isFinite(v) ? (Math.round(v * 100) / 100).toFixed(2) : '';
     if (v === 0 && o.empty) return nf.empty === 'dash' ? '–' : '';
     var c = Math.round(v);
-    if (nf.d1000 === '1') c = Math.round(c / 1000);
+    var scale = nf.d1000 === '1' ? 1000 : nf.d1000 === 'm' ? 1000000 : 1;
+    if (scale > 1) c = Math.round(c / scale);
     var neg = c < 0, a = Math.abs(c), s;
     var group = function (n) { return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
     if (nf.dec === '0') s = group(Math.round(a / 100));
     else s = group(Math.floor(a / 100)) + '.' + String(a % 100).padStart(2, '0');
-    if (nf.d1000 === '1') s += 'K';
+    if (nf.d1000 === '1') s += 'K'; else if (nf.d1000 === 'm') s += 'M';
     if (o.symbol && nf.nosym !== '1') s = '$' + s;
     if (neg) s = nf.neg === 'paren' ? '(' + s + ')' : nf.neg === 'trail' ? s + '-' : '-' + s;
     return s;
@@ -33,7 +34,7 @@
   /** The Excel number format that displays a dollar value exactly like M.fmtNumber shows its cents. */
   M.excelMoneyFormat = function (nf, symbol, zeroEmpty) {
     nf = nf || {};
-    var pos = (symbol && nf.nosym !== '1' ? '"$"' : '') + (nf.dec === '0' ? '#,##0' : '#,##0.00') + (nf.d1000 === '1' ? ',"K"' : '');
+    var pos = (symbol && nf.nosym !== '1' ? '"$"' : '') + (nf.dec === '0' ? '#,##0' : '#,##0.00') + (nf.d1000 === '1' ? ',"K"' : nf.d1000 === 'm' ? ',,"M"' : '');
     var neg = nf.neg === 'paren' ? '(' + pos + ')' : nf.neg === 'trail' ? pos + '-' : '-' + pos;
     return pos + ';' + (nf.red === '1' ? '[Red]' : '') + neg + (zeroEmpty ? (nf.empty === 'dash' ? ';"–"' : ';""') : '');
   };

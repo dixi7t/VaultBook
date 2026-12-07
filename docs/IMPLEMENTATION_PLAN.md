@@ -708,6 +708,17 @@ Still open from the gap plan: GAP-SEND (bills, bill payments, checks, expenses, 
 | CT-01 | Citi reader in the statement engine: one-date payment, post date, card signs, spaced words, wrapped names, no rewards/footer text, cardholder sections, Account summary totals | Done | tests/dev/citicard_ui.py 9 |
 | CT-02 | Same reader in Statement Studio V8.16 | Done | 118 of 118 lines on the client statement, both totals match |
 
+## Phase 6z.62 — 1.68.0 Profit and Loss combined view (RPT-CV)
+| ID | Task | Status | Evidence |
+|---|---|---|---|
+| CV-01 | Controls in two bars (title bar: view, units, find; options row: dates, columns, compare, basis, Top 4 / All); layout + unusual-month tint in the View menu; key-figure boxes removed on request | PASS | tests/dev/plcombo_ui.py (two bars at 1440 and 1280 px) |
+| CV-02 | Top 4 + "+ N more accounts" per group; shown + more = group total; print and exports keep every account | PASS | plcombo_ui.py |
+| CV-03 | Account panel beside the report (largest first, ledger links, Esc closes, focus returns) | PASS | plcombo_ui.py |
+| CV-04 | Find an account (opens matching groups, live count for screen readers) | PASS | plcombo_ui.py |
+| CV-05 | Monthly: frozen Total, trend column, unusual-month tint (active months only); Net Income kept in view | PASS | plcombo_ui.py |
+| CV-06 | $M units in screen/PDF formatter, Customize and Excel number format | PASS | engine.tests.js (fmtNumber / excelMoneyFormat) |
+| CV-07 | Real-browser check by the user on Windows/macOS Chrome with their own books | NEEDS VERIFICATION | |
+
 ## Phase 7 — Release verification
 
 | Task ID | Requirement IDs | Task | Acceptance criteria | Status | Evidence / notes |

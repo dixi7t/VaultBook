@@ -1,6 +1,30 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.68.0  (2026-12-07)  Profit and Loss: combined view for long account lists
+-------------------------------------------------------------------------------
+  * The Profit and Loss controls now fit in two bars. Title bar: View
+    (Compare years / Monthly / T-format), amounts in $ / $K / $M, and
+    Find an account. Options row: dates, columns, compare, basis and
+    Accounts (Top 4 / All). The Layout choice (Classic, Clean lines, Full
+    grid) and "Highlight unusual months" are in the View menu on this
+    report. Other reports keep their screens.
+  * Top 4: each group of accounts shows its four largest accounts and one
+    "+ N more accounts" line with the rest of the group's amount. Click it,
+    or the panel icon beside any group, to list every account in the group
+    beside the report, largest first, each linked to its ledger. "All"
+    shows every account. Printing, Excel, PDF and CSV always list every
+    account.
+  * Find an account: shows matching accounts and opens their groups.
+  * Monthly: the Total column stays in place while the months scroll, a
+    trend line per row, and months 10% above (blue) or below (orange) the
+    average of the row's active months are tinted.
+  * The Net Income line stays in view at the bottom while you scroll.
+  * Amounts in millions ($M) next to thousands ($K), also in Customize >
+    Number format and in the Excel number format.
+  * Every amount still comes from the same statement engine; no change to
+    stored data, data format or calculations.
+
 1.67.0  (2026-12-04)  EBITDA reporting (non-GAAP)
 -------------------------------------------------------------------------------
   * New: Reports > EBITDA (non-GAAP), and the EBITDA screen (dashboard,

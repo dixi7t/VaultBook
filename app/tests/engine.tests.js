@@ -557,6 +557,11 @@
     eq(P.measure('1,234.56', 10, true), P.measure('1,234.56', 10), 'figures keep the same width in bold (tabular)');
     eq(M.excelMoneyFormat({ neg: 'paren', red: '1', d1000: '1' }, true), '"$"#,##0.00,"K";[Red]("$"#,##0.00,"K")');
     eq(M.fmtNumber(-123456789, { neg: 'paren', d1000: '1' }, { symbol: true }), '($1,234.57K)');
+    // RPT-CV: millions ($M) — 123,456,789 cents = $1,234,567.89 → $1.23M; Excel shows the same with two thousands separators
+    eq(M.fmtNumber(123456789, { d1000: 'm' }, { symbol: true }), '$1.23M');
+    eq(M.fmtNumber(-649540000000, { neg: 'paren', d1000: 'm' }, { symbol: true }), '($6,495.40M)');
+    eq(M.fmtNumber(123456789, { d1000: 'm', dec: '0' }, {}), '1M');
+    eq(M.excelMoneyFormat({ d1000: 'm' }, true), '"$"#,##0.00,,"M";-"$"#,##0.00,,"M"');
   });
 
   /* ---------- 1.10: statement designer (report templates) ---------- */
