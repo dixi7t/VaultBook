@@ -41,7 +41,7 @@
 | SCR-016a | PDF statement import (OCR) | `#/pdfimport` `ui-statement.js:23` | Consistent workflow and review | No | — (sample PDF exists in tests/) | — | NEEDS VERIFICATION | No automated test found |
 | SCR-016b | Bank rules list / editor | `#/rules` `ui-banking.js:142,153` | Consistent list/editor | No | N, A | N | NEEDS VERIFICATION | |
 | SCR-017 | Bank reconciliation (+undo) | `#/reconcile` `ui-banking.js:170` | Keyboard-friendly reconciliation | No | N, E, A | N (difference 0, lock, undo) | NEEDS VERIFICATION | |
-| SCR-018 | Profit & Loss (+ by month/class/customer, comparison, % of income) | `#/report/pnl` `ui-statements.js` | Compact report, drill-down | Esc leaves full screen | N, E, A | N (ties to engine) | NEEDS VERIFICATION | Drill-down to GL (E) |
+| SCR-018 | Profit & Loss (+ by month/class/customer, comparison, % of income; 1.68 combined view: Top 4 + account panel, find, monthly frozen Total/trend/tint, T-format, $/$K/$M) | `#/report/pnl` `ui-statements.js` | Compact report, drill-down, controls in two bars | Esc leaves full screen | N, E, A | N (ties to engine) | NEEDS VERIFICATION | Drill-down to GL (E) |
 | SCR-019 | Balance Sheet (+ comparison) | `#/report/bs` | Compact report, drill-down | No | N, E, A | N (balances) | NEEDS VERIFICATION | |
 | SCR-020 | Trial Balance | `#/report/tb` `ui-reports.js:136` | Account navigation | No | N, E | N (debits = credits) | NEEDS VERIFICATION | |
 | SCR-021 | General Ledger, Journal report, Transaction List by Date | `#/report/gl|journal|txlist` | Ledger navigation | Column resize by arrow keys (E) | N, E, A | N | NEEDS VERIFICATION | BUG-001 flaky scroll |

@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-04 (app 1.67.0 EBITDA module on branch claude/project-thread-aryoup, data format 8)
+- Last update: 2026-12-07 (app 1.68.0 P&L combined view on branch claude/pl-combined-view, data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -26,6 +26,15 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Baseline results (as received): Node 39/39 pass; e2e crashed at check 65 (stale test steps vs 1.7.0 UI); axe 8 issue types.
 - Database/schema: IndexedDB company DB v3, registry v1, data format v3, app 1.7.0.
 - Backup/restore: covered by Node tests (round trip, checksum, tamper, encrypted, v2→v3 migration) — pass.
+
+## Session checkpoint (2026-12-07) — 1.68.0 Profit and Loss combined view (RPT-CV, DEC-056)
+- Branch: `claude/pl-combined-view` from `main` @ 5f9218f.
+- Files: `app/js/ui-statements.js` (combined view: two-bar controls, Top 4 + "+ N more", account panel, find, monthly frozen Total / trend / tint, sticky Net Income, P&L layout in View menu), `app/js/report-model.js` ($M units), `app/css/reports.css`, `app/js/schema.js` (APP_VERSION 1.68.0), `app/index.html` + bundles (build-site), `app/CHANGELOG.txt`, `app/tests/engine.tests.js` ($M asserts), new `app/tests/dev/plcombo_ui.py`, docs (DECISIONS DEC-056, IMPLEMENTATION_PLAN Phase 6z.62, SCREEN_INVENTORY SCR-018).
+- No change to `statements.js`, `reports.js`, `ledger.js`, `db.js`, stored data, data format or backups.
+- Tests (2026-12-07, Chromium 1243 headless): Node 309/309; build-site --check up to date; e2e 192/192; plcombo_ui 36/36 (new); vaultbook_ui 45/45; designer_ui 40/40; qbo26_ui 47/47; tally_ui 32/32; txdetail_ui 24/24; menubar_ui 17/17; dates_ui 6/6; reportiif_ui 13/13; find_ui 21/21 in some runs and 20/21 in others ("amount > 100,000 narrows to one invoice", once "Ctrl+F opens Find"); the same intermittent failure happens on the unchanged code (2 of 4 runs), so it predates this change. axe-core 4.10.2 on the P&L (default, monthly, compare years; light and dark; panel open): 0 violations. Full `a11y_audit.py` hung with no output after 14 min and was stopped (NOT RUN).
+- Risks: "+ N more" percentage cells are blank; the P&L Layout buttons moved into the View menu (other reports unchanged).
+- Blockers: none. Not checked on real Windows/macOS Chrome with real books (CV-07).
+- Next action: user opens a Profit and Loss with real books and checks CV-07; then look into the find_ui flake (timing of the amount filter).
 
 ## Session 8 checkpoint (2026-11-05) — 1.14.0 deposits, checks, 1099 forms, write-offs, finance charges
 - Files: `js/business.js`, `js/ui-business.js` (new); `js/ledger.js`, `js/invoice-layout.js` (checkPages, stmt1099Pages), `js/ui-forms.js`, `js/ui-planning.js`, `js/ui-gateway.js`, `js/ui-palette.js`, `index.html`, tests (`tests/dev/business_ui.py`).

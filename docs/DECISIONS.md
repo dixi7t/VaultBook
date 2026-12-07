@@ -516,6 +516,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: docs/EBITDA.md; app/js/ebitda.js.
 - Verification needed: backup/restore round trip (Node EB-11 PASS); encrypted company round trip in the browser (phase 5).
 
+### DEC-056 — P&L combined view is screen-only and reuses the statement engine
+- Date: 2026-12-07
+- Status: Accepted (user asked for the combined A+B+C+D design, US version, and then for no key-figure boxes and controls in one or two bars)
+- Context: long P&L account lists needed space-saving: top accounts per group, an account panel, a monthly matrix with frozen Total and trend, T-format and units. The design mock-up used Indian units (lakh/crore) and its own sample maths.
+- Decision: build it into the existing `ui-statements.js` P&L screen only, in US dollars ($, $K, $M). All amounts come from `R.statement` (DEC-013/015). Folding, search, trend and tint are presentation only: folded rows stay in the table (hidden on screen, shown in print) and Excel/PDF/CSV still use the shared report model with every account. Settings live in the existing `stmtView` preference (topN, heat). The P&L moves its Layout buttons into the View menu to fit two bars; Balance Sheet and Budget vs. Actuals keep their screens.
+- Alternatives considered: a separate new report screen (rejected: duplicates drill-down, export and keyboard work and splits users between two P&Ls); key-figure cards (built, then removed at the user's request).
+- Risks: someone who expects every account on screen must switch to "All" (one click; the choice is remembered). The "+ N more" amount is a screen sum of the hidden accounts' figures; percentage columns are left blank on that line.
+- Impact on requirements/tasks: SCR-018; IMPLEMENTATION_PLAN CV-01…07.
+- Verification needed: user check with real books on Windows/macOS Chrome (CV-07).
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded
