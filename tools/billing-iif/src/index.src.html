@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VaultBook · Billing to QuickBooks Invoices (IIF)</title>
+<title>Billing to QuickBooks Desktop Invoices</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
-  <div><h1>Billing → QuickBooks Desktop Invoices</h1><div class="sub">VaultBook tool · runs offline in this browser · nothing is uploaded</div></div>
+  <div><h1>Billing → QuickBooks Desktop Invoices</h1><div class="sub">Runs offline in this browser · nothing is uploaded</div></div>
   <div class="spacer"></div>
   <button class="btn small" id="resetBtn" type="button" title="Clear loaded billing files (keeps your QuickBooks lists, remembered matches and settings)">Start over</button>
 </header>
@@ -21,6 +21,7 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="../../../app/js/vendor/sheetjs.min.js"></script>
 <script src="core.js"></script>
+<script>window.CONNECTOR_CMD = "@@CONNECTOR_CMD@@";</script>
 <script src="ui.js"></script>
 </body>
 </html>

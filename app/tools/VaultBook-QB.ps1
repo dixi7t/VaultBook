@@ -25,10 +25,6 @@
                                 line accounts, amounts, memos, dates, numbers, payees, and voids. Each edit carries
                                 QuickBooks' EditSequence: an entry changed in QuickBooks since the export is refused.
                                 Nothing is ever deleted; a transaction voided in VaultBook is voided in QuickBooks.
-  1.64: the link also answers the Billing to QuickBooks tool (tools/billing-iif): action 'lists' returns only the lists
-        (customers, items, classes, accounts, terms) quickly; invoices may carry a class and an A/R account, may have no
-        number (QuickBooks numbers them), and a missing job PARENT:JOB is created under its parent. Missing classes are
-        asked about once (No: the invoices are recorded without a class).
   The script never searches for files: it always asks you to choose them (Open File window, or type a path).
   Results and snapshots are saved next to the file you chose (snapshots: next to the last file, or where you say).
 
@@ -256,18 +252,15 @@ function RunLink() {
       $hostH = "$($rq.headers['Host'])"
       if ($hostH -ne "127.0.0.1:$Port" -and $hostH -ne "localhost:$Port") { LinkReply $st 403 '{"ok":false,"error":"wrong host"}'; continue }
       if ($rq.method -eq 'OPTIONS') { LinkReply $st 204 ''; continue }
-      if ($rq.method -eq 'GET' -and $rq.path -eq '/hello') { LinkReply $st 200 ('{"ok":true,"app":"VaultBook QuickBooks","version":"1.64","port":' + $Port + '}'); continue }
+      if ($rq.method -eq 'GET' -and $rq.path -eq '/hello') { LinkReply $st 200 ('{"ok":true,"app":"VaultBook QuickBooks","version":"1.61","port":' + $Port + '}'); continue }
       if ($rq.method -ne 'POST' -or $rq.path -ne '/run') { LinkReply $st 404 '{"ok":false,"error":"not found"}'; continue }
       $j = $null; try { $j = $rq.body | ConvertFrom-Json } catch { }
       if (-not $j -or "$($j.code)" -ne $code) { Say '  A request came with the wrong link code: refused.' Yellow; LinkReply $st 403 '{"ok":false,"error":"wrong link code"}'; continue }
       $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
-      if ("$($j.action)" -eq 'export' -or "$($j.action)" -eq 'lists') {
-        # 1.64: 'lists' (the Billing to QuickBooks tool) needs customers, items, classes, accounts and terms only:
-        # transactions are limited to today, so it answers in seconds even for a large company file
-        $isLists = "$($j.action)" -eq 'lists'; $fromArg = $(if ($isLists) { (Get-Date).ToString('yyyy-MM-dd') } else { 'all' })
-        Say ''; Say "  VaultBook asked for $(if ($isLists) { 'the QuickBooks lists' } else { 'a fresh QuickBooks export' }) ($((Get-Date).ToString('HH:mm')))." Cyan
+      if ("$($j.action)" -eq 'export') {
+        Say ''; Say "  VaultBook asked for a fresh QuickBooks export ($((Get-Date).ToString('HH:mm')))." Cyan
         $sub = Join-Path $dir "export-$stamp"; New-Item -ItemType Directory -Force -Path $sub | Out-Null
-        & $ps -NoProfile -ExecutionPolicy Bypass -File $me -Mode Export -SnapshotTo $sub -From $fromArg -Linked -AppName $AppName
+        & $ps -NoProfile -ExecutionPolicy Bypass -File $me -Mode Export -SnapshotTo $sub -From all -Linked -AppName $AppName
         $f = Get-ChildItem -LiteralPath $sub -Filter 'VaultBook-QB-full-*.json' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if ($f) { LinkReply $st 200 ([IO.File]::ReadAllText($f.FullName)) } else { LinkReply $st 500 '{"ok":false,"error":"the export did not finish: is QuickBooks open with the company file?"}' }
       }
@@ -765,9 +758,7 @@ try {
     if ($rs) { foreach ($node in $rs.ChildNodes) { if ($node.FullName) { $items[$node.FullName.ToLowerInvariant()] = $node } } }
   
     # ---- what is missing? ----
-    $classes = @{}; $rs = (Send '<ClassQueryRq><ActiveStatus>All</ActiveStatus></ClassQueryRq>').ClassQueryRs
-    foreach ($c in @($rs.ClassRet)) { if ($c) { $classes[$c.FullName.ToLowerInvariant()] = $c } }
-    $needCust = @{}; $needItem = @{}; $needClass = New-Object System.Collections.ArrayList
+    $needCust = @{}; $needItem = @{}
     function ItemFor($line) {
       # exact item name, else the longest item name the description starts with
       if ($line.item -and $items.ContainsKey($line.item.ToLowerInvariant())) { return $line.item }
@@ -778,7 +769,6 @@ try {
     }
     foreach ($i in $invoices) {
       if (-not $customers.ContainsKey($i.customer.ToLowerInvariant())) { $needCust[$i.customer] = $i }
-      foreach ($cn in @(@($i.class) + @(@($i.lines) | ForEach-Object { $_.class }))) { if ($cn -and -not $classes.ContainsKey("$cn".ToLowerInvariant()) -and -not $needClass.Contains("$cn")) { [void]$needClass.Add("$cn") } }
       foreach ($l in @($i.lines)) {
         if (-not (ItemFor $l)) { $n = if ($l.item) { $l.item } else { "$($l.description)".Trim() }; if ($n -and -not $needItem.ContainsKey($n)) { $needItem[$n] = $l } }
       }
@@ -842,33 +832,8 @@ try {
         if ($CheckOnly) { Say "  (check only) would create customer '$name'" Yellow; $customers[$name.ToLowerInvariant()] = @{ FullName = $name }; continue }
         $src = $needCust[$name]; $addr = ''
         if ($src.billTo) { $k = 1; foreach ($ln in @($src.billTo)) { if ($k -le 5 -and $ln) { $addr += "<Addr$k>$(X ("$ln".Substring(0, [math]::Min(41, "$ln".Length))))</Addr$k>"; $k++ } } }
-        # 1.64: a job is written PARENT:JOB; QuickBooks wants each level added on its own under its parent
-        $parts = $name.Split(':'); $path = ''
-        for ($pi = 0; $pi -lt $parts.Count; $pi++) {
-          $parent = $path; $path = $(if ($path) { $path + ':' + $parts[$pi] } else { $parts[$pi] })
-          if ($customers.ContainsKey($path.ToLowerInvariant())) { continue }
-          $par = $(if ($parent) { "<ParentRef><FullName>$(X $parent)</FullName></ParentRef>" } else { '' })
-          $ba = $(if ($pi -eq $parts.Count - 1 -and $addr) { "<BillAddress>$addr</BillAddress>" } else { '' })
-          $rs = (Send "<CustomerAddRq><CustomerAdd><Name>$(X $parts[$pi])</Name>$par$ba</CustomerAdd></CustomerAddRq>").CustomerAddRs
-          if (Ok $rs) { $customers[$path.ToLowerInvariant()] = $rs.CustomerRet; Say "  created customer '$path'" Green } else { Say "  could not create customer '$path': $($rs.statusMessage)" Red; break }
-        }
-      }
-    }
-    if ($needClass.Count) {
-      Section 'CLASSES NOT IN QUICKBOOKS'
-      foreach ($cn in $needClass) { Say "  $cn" White }
-      if (Ask "Create these $($needClass.Count) class(es) in QuickBooks? (No: those invoices are recorded without a class)") {
-        foreach ($cn in $needClass) {
-          if ($CheckOnly) { Say "  (check only) would create class '$cn'" Yellow; $classes[$cn.ToLowerInvariant()] = @{ FullName = $cn }; continue }
-          $parts = $cn.Split(':'); $path = ''
-          for ($pi = 0; $pi -lt $parts.Count; $pi++) {
-            $parent = $path; $path = $(if ($path) { $path + ':' + $parts[$pi] } else { $parts[$pi] })
-            if ($classes.ContainsKey($path.ToLowerInvariant())) { continue }
-            $par = $(if ($parent) { "<ParentRef><FullName>$(X $parent)</FullName></ParentRef>" } else { '' })
-            $rsC = (Send "<ClassAddRq><ClassAdd><Name>$(X $parts[$pi])</Name>$par</ClassAdd></ClassAddRq>").ClassAddRs
-            if (Ok $rsC) { $classes[$path.ToLowerInvariant()] = $rsC.ClassRet; Say "  created class '$path'" Green } else { Say "  could not create class '$path': $($rsC.statusMessage)" Red; break }
-          }
-        }
+        $rs = (Send "<CustomerAddRq><CustomerAdd><Name>$(X $name)</Name>$(if ($addr) { "<BillAddress>$addr</BillAddress>" })</CustomerAdd></CustomerAddRq>").CustomerAddRs
+        if (Ok $rs) { $customers[$name.ToLowerInvariant()] = $rs.CustomerRet; Say "  created customer '$name'" Green } else { Say "  could not create customer '$name': $($rs.statusMessage)" Red }
       }
     }
     foreach ($name in @($needItem.Keys)) {
@@ -894,29 +859,22 @@ try {
       $label = "Invoice $($i.number) $($i.customer) $($i.total)"; $msgs = @(); $status = 'Ready'; $txn = ''
       if (-not $customers.ContainsKey($i.customer.ToLowerInvariant())) { $status = 'Problem'; $msgs += "customer '$($i.customer)' not in QuickBooks" }
       if ("$($i.number)".Length -gt 11) { $status = 'Problem'; $msgs += "invoice number '$($i.number)' is longer than 11 characters (QuickBooks limit)" }
-      if ("$($i.number)") {
-        $rs = (Send "<InvoiceQueryRq><RefNumber>$(X $i.number)</RefNumber></InvoiceQueryRq>").InvoiceQueryRs
-        $dup = @($rs.InvoiceRet) | Where-Object { $_ -and $_.CustomerRef.FullName -eq $i.customer } | Select-Object -First 1
-        if ($dup) { $status = 'Already in QuickBooks'; $txn = $dup.TxnID; $msgs += "found as TxnID $txn, total $($dup.Subtotal)" }
-      }
-      # 1.64: optional class and A/R account on the invoice (the Billing to QuickBooks tool sends them)
-      $head = ''
-      if ($i.class) { if ($classes.ContainsKey("$($i.class)".ToLowerInvariant())) { $head += "<ClassRef><FullName>$(X $i.class)</FullName></ClassRef>" } else { $msgs += "class '$($i.class)' not in QuickBooks: recorded without a class" } }
-      if ($i.arAccount) { if ($accounts.ContainsKey("$($i.arAccount)")) { $head += "<ARAccountRef><FullName>$(X $i.arAccount)</FullName></ARAccountRef>" } else { $msgs += "A/R account '$($i.arAccount)' not found: QuickBooks' own A/R account is used" } }
+      $rs = (Send "<InvoiceQueryRq><RefNumber>$(X $i.number)</RefNumber></InvoiceQueryRq>").InvoiceQueryRs
+      $dup = @($rs.InvoiceRet) | Where-Object { $_ -and $_.CustomerRef.FullName -eq $i.customer } | Select-Object -First 1
+      if ($dup) { $status = 'Already in QuickBooks'; $txn = $dup.TxnID; $msgs += "found as TxnID $txn, total $($dup.Subtotal)" }
       $lines = ''; $sum = [int64]0
       foreach ($l in @($i.lines)) {
         $it = ItemFor $l
         if (-not $it) { if ($status -eq 'Ready') { $status = 'Problem' }; $msgs += "no item for line '$($l.description)'"; continue }
         if ($it -ne $l.item) { $msgs += "line '$($l.description)' -> item '$it'" }
         $sum += Cents $l.amount
-        $lc = $(if ($l.class -and $classes.ContainsKey("$($l.class)".ToLowerInvariant())) { "<ClassRef><FullName>$(X $l.class)</FullName></ClassRef>" } else { '' })
-        $qty = if ($l.qty) { "<Quantity>$($l.qty)</Quantity><Rate>$($l.rate)</Rate>$lc" } else { "$lc<Amount>$($l.amount)</Amount>" }
+        $qty = if ($l.qty) { "<Quantity>$($l.qty)</Quantity><Rate>$($l.rate)</Rate>" } else { "<Amount>$($l.amount)</Amount>" }
         $lines += "<InvoiceLineAdd><ItemRef><FullName>$(X $it)</FullName></ItemRef><Desc>$(X $l.description)</Desc>$qty</InvoiceLineAdd>"
       }
       $want = (Cents $i.total) - $(if ($i.tax) { Cents $i.tax } else { 0 })
       if ($sum -ne $want) { if ($status -eq 'Ready') { $status = 'Problem' }; $msgs += "lines add to $(Money $sum), invoice total (before tax) is $(Money $want)" }
       if ($i.tax) { $msgs += "sales tax $($i.tax) is not sent: set the tax code/item in QuickBooks" }
-      $plan += [pscustomobject]@{ i = $i; label = $label; status = $status; txn = $txn; msgs = $msgs; lines = $lines; head = $head }
+      $plan += [pscustomobject]@{ i = $i; label = $label; status = $status; txn = $txn; msgs = $msgs; lines = $lines }
     }
     # ---- check payments ----
     $depCache = @{}; $depUsed = @{}
@@ -1099,8 +1057,7 @@ try {
         $terms = if ($i.terms) { "<TermsRef><FullName>$(X $i.terms)</FullName></TermsRef>" } else { '' }
         $due = if ($i.dueDate) { "<DueDate>$($i.dueDate)</DueDate>" } else { '' }
         $memo = "<Memo>$(X (Mark $i.memo $i.key))</Memo>"
-        $refx = $(if ("$($i.number)") { "<RefNumber>$(X $i.number)</RefNumber>" } else { '' })
-        $body = "<InvoiceAddRq><InvoiceAdd><CustomerRef><FullName>$(X $i.customer)</FullName></CustomerRef>$($x.head)<TxnDate>$($i.date)</TxnDate>$refx$(if ($addr) { "<BillAddress>$addr</BillAddress>" })<IsPending>false</IsPending>$terms$due$memo$($x.lines)</InvoiceAdd></InvoiceAddRq>"
+        $body = "<InvoiceAddRq><InvoiceAdd><CustomerRef><FullName>$(X $i.customer)</FullName></CustomerRef><TxnDate>$($i.date)</TxnDate><RefNumber>$(X $i.number)</RefNumber>$(if ($addr) { "<BillAddress>$addr</BillAddress>" })<IsPending>false</IsPending>$terms$due$memo$($x.lines)</InvoiceAdd></InvoiceAddRq>"
         $rs = $null; try { $rs = (Send $body).InvoiceAddRs } catch { $stopped = $_.Exception.Message }
         if ($stopped) { Write-Host '  ' -NoNewline; Write-Host ' STOPPED  ' -ForegroundColor White -BackgroundColor DarkRed -NoNewline; Write-Host "  $($x.label)" -ForegroundColor Red; Note $i.key 'invoice' $x.label 'Problem' '' 'QuickBooks stopped while this was being recorded: check in QuickBooks whether it was saved'; continue }
         Start-Sleep -Milliseconds 400   # let QuickBooks finish its own work between entries

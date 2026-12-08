@@ -111,8 +111,10 @@ const ql = B.listsFromQB(full);
 eq([ql.customers, ql.hiddenCustomers, ql.items.map(i => i.name + '>' + i.accnt + '>' + i.desc), ql.classes, ql.accounts, ql.terms, ql.company],
   [['A:B'], 1, ['Personal>Inc:Personal>Fees For CY', 'Both>Inc:Both>x'], ['Personal'], [{ name: 'Accounts Receivable', type: 'AR' }], ['Net 30'], 'Firm'], 'lists from the connector');
 const bt = B.toBatch(res.invoices, { now: 'T' });
+eq(B.listsFromQB({ format: 'billing-qb-lists', company: 'F', customers: ['A'], hiddenCustomers: 2, items: { name: 'P', type: 'Service', accnt: 'Inc', desc: 'D' }, classes: 'C', accounts: [{ name: 'AR2', type: 'AccountsReceivable' }], terms: [] }),
+  { customers: ['A'], hiddenCustomers: 2, items: [{ name: 'P', type: 'Service', accnt: 'Inc', desc: 'D' }], classes: ['C'], accounts: [{ name: 'AR2', type: 'AR' }], terms: [], company: 'F' }, 'connector lists format (single values as arrays)');
 eq([bt.format, bt.invoices.length, bt.invoices[0].customer, bt.invoices[0].number, bt.invoices[0].total, bt.invoices[0].class, bt.invoices[0].arAccount, bt.invoices[0].lines[0].item, bt.invoices[0].lines[0].amount, bt.invoices[0].lines[0].incomeAccount],
-  ['vaultbook-qb-batch', 2, 'SMITH EL', '0099', '250.00', 'Personal', 'Accounts Receivable', 'Personal', '250.00', 'Income:Personal'], 'connector batch');
+  ['billing-qb-batch', 2, 'SMITH EL', '0099', '250.00', 'Personal', 'Accounts Receivable', 'Personal', '250.00', 'Income:Personal'], 'connector batch');
 ok(/^BL-[0-9a-z]+$/.test(bt.invoices[0].key) && bt.invoices[0].key !== bt.invoices[1].key, 'batch keys');
 
 console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);

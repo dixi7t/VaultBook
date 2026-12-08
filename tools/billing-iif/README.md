@@ -24,9 +24,9 @@ Edit `src/`, never `BillingToIIF.html`. SheetJS is shared with the app (`app/js/
 Importing into a real QuickBooks Desktop company file has not been done from this environment. Back up the company file before the first import.
 
 ## Live connection (recommended)
-The tool talks to VaultBook's QuickBooks Desktop connector (`app/tools/VaultBook QuickBooks.cmd`, option 1, Connect to VaultBook) over `http://127.0.0.1:47321`, using the 6-digit link code the connector shows.
-- **Connect and read lists**: the link action `lists` (connector 1.64 or later; older versions fall back to `export`) returns customers and jobs, items with their income accounts and descriptions, classes, accounts and terms straight from the open company file. The A/R account is set from the chart of accounts.
-- **Send to QuickBooks**: the link action `apply` with a `vaultbook-qb-batch` file. The connector checks every invoice, asks in its window before creating missing customers, jobs, items or classes (answer N to skip), skips invoices already in QuickBooks, asks once more, then records each invoice with qbXML `InvoiceAdd`. The tool shows a result for each invoice.
-- The same batch can be downloaded as a `.json` file and recorded with connector option 3.
+The page has its own connector, `connector/QuickBooksConnector.ps1`, built into `QuickBooks-Connector.cmd`. That single file is also embedded in the page (**Download connector**). It is a separate program from VaultBook's connector. It listens on `http://127.0.0.1:47322` and requires the 6-digit link code it shows.
+- **Connect and read lists** (`/run` with action `lists`) reads customers and jobs, items with their income account and description, classes, accounts and terms from the open company file through the QuickBooks SDK (qbXML 13.0). The A/R account is then set from the chart of accounts.
+- **Send to QuickBooks** (`/run` with action `apply`) records the invoices. In its window the connector asks before creating each missing customer or job (parents first), class, item, or the income account for a new item; N skips it. It skips invoices already in QuickBooks, asks once more, then records with `InvoiceAdd`, including the class, A/R account, terms and bill-to. The page shows a result for each invoice.
+- **One-click open**: on first run the connector offers to register `billing-qb-connector:` for the current Windows user (HKCU, no admin rights). After that, the page's **Open connector** button starts it.
 
-Connector changes in 1.64 are not yet verified against real QuickBooks; the PowerShell could not be run here.
+NEEDS VERIFICATION: the connector has not been run against real QuickBooks or on Windows; PowerShell could not be run in the build environment. The page was tested against a simulated connector.

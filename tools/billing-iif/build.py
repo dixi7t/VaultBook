@@ -12,6 +12,23 @@ def inline_js(m):
     return '<script>\n' + code + '\n</script>'
 html = re.sub(r'<link rel="stylesheet" href="([^"]+)">', inline_css, html)
 html = re.sub(r'<script src="([^"]+)"></script>', inline_js, html)
+# the connector: one .cmd that writes the PowerShell below it to %LOCALAPPDATA% and runs it
+ps1 = (here / 'connector' / 'QuickBooksConnector.ps1').read_text(encoding='utf-8')
+assert all(ord(c) < 128 for c in ps1), 'connector must stay ASCII (Windows PowerShell reads .ps1 as ANSI)'
+cmd_head = (
+    '@echo off\r\n'
+    'rem QuickBooks Desktop Invoice Connector for the Billing to QuickBooks page. Double-click with QuickBooks open.\r\n'
+    'set "QBC_SELF=%~f0"\r\n'
+    'powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:QBC_SELF); $m=\'###\'+\'PS-BELOW\'+\'###\'; $i=$t.IndexOf($m); '
+    '$d=Join-Path $env:LOCALAPPDATA \'BillingQBConnector\'; New-Item -ItemType Directory -Force -Path $d | Out-Null; $f=Join-Path $d \'connector.ps1\'; '
+    '[IO.File]::WriteAllText($f, $t.Substring($i+$m.Length)); & $f"\r\n'
+    'pause\r\n'
+    'exit /b\r\n'
+    '###PS-BELOW###\r\n')
+cmd = cmd_head + ps1.replace('\r\n', '\n').replace('\n', '\r\n')
+(here / 'QuickBooks-Connector.cmd').write_text(cmd, encoding='ascii', newline='')
+import json
+html = html.replace('"@@CONNECTOR_CMD@@"', json.dumps(cmd).replace('</', '<\\/'))
 out = here / 'BillingToIIF.html'
 if '--check' in sys.argv:
     ok = out.exists() and out.read_text(encoding='utf-8') == html

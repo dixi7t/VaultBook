@@ -1,5 +1,5 @@
 /*
- * VaultBook Billing → QuickBooks Desktop IIF — core engine (no DOM).
+ * Billing → QuickBooks Desktop invoices — core engine (no DOM).
  * Column detection, client-name matching, invoice building, validation and IIF writing.
  * Loaded by the HTML tool (window.BIIF) and by the Node tests (module.exports).
  */
@@ -674,12 +674,21 @@
     return { invoices: n, problems: problems };
   };
 
-  /* ---------------- VaultBook QuickBooks connector (live link to QuickBooks Desktop) ---------------- */
+  /* ---------------- QuickBooks Desktop connector (live link) ---------------- */
   var QB_ACC = { AccountsReceivable: 'AR', Income: 'INC', OtherIncome: 'EXINC', Bank: 'BANK', AccountsPayable: 'AP', Expense: 'EXP', CostOfGoodsSold: 'COGS', OtherExpense: 'EXEXP', Equity: 'EQUITY', CreditCard: 'CCARD', OtherCurrentAsset: 'OCASSET', OtherCurrentLiability: 'OCLIAB', FixedAsset: 'FIXASSET', OtherAsset: 'OASSET', LongTermLiability: 'LTLIAB', NonPosting: 'NONPOSTING' };
   var ref = function (o) { return o && (o.FullName || o.Name) ? B.clean(o.FullName || o.Name) : ''; };
   var arr = function (v) { return v ? (Array.isArray(v) ? v : [v]) : []; };
-  /** Lists from the connector's export (format vaultbook-qb-full) in the shape the tool keeps. Inactive entries are left out. */
+  /** Lists from the connector (format billing-qb-lists, or a full export with qbXML-shaped lists) in the shape the tool keeps. Inactive entries are left out. */
   B.listsFromQB = function (full) {
+    if (full && full.format === 'billing-qb-lists') {
+      return {
+        customers: arr(full.customers).map(B.clean).filter(Boolean), hiddenCustomers: +full.hiddenCustomers || 0,
+        items: arr(full.items).map(function (i) { return { name: B.clean(i.name), type: i.type || '', accnt: B.clean(i.accnt), desc: B.clean(i.desc) }; }).filter(function (i) { return i.name; }),
+        classes: arr(full.classes).map(B.clean).filter(Boolean),
+        accounts: arr(full.accounts).map(function (a) { return { name: B.clean(a.name), type: QB_ACC[a.type] || a.type || '' }; }),
+        terms: arr(full.terms).map(B.clean).filter(Boolean), company: B.clean(full.company || '')
+      };
+    }
     if (!full || full.format !== 'vaultbook-qb-full' || !full.lists) throw new Error('The connector did not send QuickBooks lists.');
     var L = full.lists, active = function (x) { return String(x.IsActive) !== 'false'; };
     var cust = arr(L.Customer), items = arr(L.Item), acc = arr(L.Account);
@@ -697,11 +706,11 @@
     };
   };
   var hash = function (s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
-  /** The file the connector records (format vaultbook-qb-batch): it checks every name against QuickBooks, asks before creating, and skips invoices already there. */
+  /** What the connector records (format billing-qb-batch): it checks every name against QuickBooks, asks before creating, and skips invoices already there. */
   B.toBatch = function (invs, opts) {
     opts = opts || {};
     return {
-      format: 'vaultbook-qb-batch', version: 2, source: 'billing-to-quickbooks', company: B.clean(opts.company || ''), createdAt: opts.now || new Date().toISOString(),
+      format: 'billing-qb-batch', version: 1, source: 'billing-to-quickbooks', company: B.clean(opts.company || ''), createdAt: opts.now || new Date().toISOString(),
       invoices: invs.map(function (inv) {
         return {
           key: 'BL-' + hash(B.fingerprint(inv) + '|' + inv.docnum), customer: inv.customer, date: inv.date, dueDate: inv.duedate || '', terms: B.clean(inv.terms), number: B.clean(inv.docnum).slice(0, 11),

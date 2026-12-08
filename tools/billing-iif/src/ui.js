@@ -1,4 +1,4 @@
-/* VaultBook Billing → QuickBooks Desktop IIF — screens. Uses BIIF (core.js) and XLSX (SheetJS). */
+/* Billing → QuickBooks Desktop invoices — screens. Uses BIIF (core.js) and XLSX (SheetJS). */
 (function () {
   'use strict';
   var B = window.BIIF, X = window.XLSX;
@@ -23,8 +23,8 @@
     link: { code: '', state: '', msg: '', result: null, sending: false }
   };
 
-  /* ---------------- VaultBook QuickBooks connector (live link) ---------------- */
-  var LINK = 'http://127.0.0.1:47321';
+  /* ---------------- QuickBooks Desktop connector (live link) ---------------- */
+  var LINK = 'http://127.0.0.1:47322', PROTO = 'billing-qb-connector:open';
   /** One request to the connector window. Plain-text body, so the browser sends it without a preflight. */
   var link = function (path, body) {
     var o = body ? { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'text/plain' } } : { method: 'GET' };
@@ -35,7 +35,7 @@
         if (!j) throw new Error('The connector sent something this tool cannot read.');
         return j;
       });
-    }, function () { throw new Error('Cannot reach the connector. Double-click "VaultBook QuickBooks.cmd", choose 1 (Connect to VaultBook) and keep its window open.'); });
+    }, function () { throw new Error('Cannot reach the connector. Start it (Open connector, or double-click QuickBooks-Connector.cmd) and keep its window open.'); });
   };
   var applyLists = function (q, source) {
     var L = S.lists;
@@ -53,7 +53,7 @@
     S.link.state = 'busy'; S.link.msg = 'Reading customers, items, classes, accounts and terms from QuickBooks…'; render();
     link('/hello').then(function (h) {
       var v = parseFloat(h && h.version) || 0;
-      return link('/run', { code: code, action: v >= 1.64 ? 'lists' : 'export' });
+      void v; return link('/run', { code: code, action: 'lists' });
     }).then(function (full) {
       var q = B.listsFromQB(full); applyLists(q, 'QuickBooks (live)');
       S.link.state = 'ok'; S.link.msg = 'Connected' + (q.company ? ' to ' + q.company : '') + ': ' + q.customers.length.toLocaleString() + ' customers and jobs, ' + q.items.length + ' items, ' + q.classes.length + ' classes, ' + q.accounts.length + ' accounts read from QuickBooks.';
@@ -274,7 +274,9 @@
     var lk = S.link;
     var connectPanel = '<section class="panel"><h2>Connect to QuickBooks Desktop <span class="badge info">recommended</span></h2>' +
       '<p class="hint">Reads your customers, jobs, items, classes, accounts and terms straight from the open company file, so every name matches exactly what QuickBooks has, and later records the invoices for you. Nothing leaves this computer.</p>' +
-      '<ol class="hint" style="margin:0 0 10px 18px;padding:0"><li>Open QuickBooks Desktop with your company file.</li><li>Double-click <b>VaultBook QuickBooks.cmd</b> and choose <b>1 Connect to VaultBook</b>. (First time: QuickBooks asks to allow “VaultBook Connector”; choose “Yes, always”.)</li><li>Type the 6-digit <b>LINK CODE</b> it shows:</li></ol>' +
+      '<ol class="hint" style="margin:0 0 10px 18px;padding:0"><li>Open QuickBooks Desktop with your company file.</li>' +
+      '<li>Start the connector: <button class="btn small" type="button" id="openConn">Open connector</button> (after the first run), or <button class="btn small" type="button" id="dlConn">Download connector</button> and double-click <b>QuickBooks-Connector.cmd</b>. First run: Windows may warn about a downloaded file (More info › Run anyway), and QuickBooks asks to allow “Billing Invoice Connector”: choose “Yes, always”.</li>' +
+      '<li>Type the 6-digit <b>LINK CODE</b> the connector window shows:</li></ol>' +
       '<div class="row"><input type="text" id="linkCode" inputmode="numeric" maxlength="7" placeholder="123456" value="' + esc(lk.code) + '" style="width:120px;font-size:16px;letter-spacing:2px" aria-label="Link code">' +
       '<button class="btn primary" type="button" id="linkGo"' + (lk.state === 'busy' ? ' disabled' : '') + '>' + (lk.state === 'ok' ? 'Read lists again' : 'Connect and read lists') + '</button>' +
       (lk.msg ? '<span class="badge ' + (lk.state === 'ok' ? 'ok' : lk.state === 'error' ? 'bad' : 'info') + '" style="white-space:normal">' + esc(lk.msg) + '</span>' : '') + '</div></section>';
@@ -397,7 +399,7 @@
       var c = x.status === 'Recorded' ? 'ok' : x.status === 'Already in QuickBooks' ? 'info' : 'bad';
       return '<tr><td>' + esc(x.inv.docnum || '—') + '</td><td>' + esc(x.inv.customer) + '</td><td class="num">' + fmt(x.inv.total) + '</td><td><span class="badge ' + c + '">' + esc(x.status) + '</span></td><td class="muted">' + esc(x.details) + '</td></tr>';
     }).join('') + '</table></div>' : '';
-    if (lk.state !== 'ok' && !lk.result && lk.state !== 'busy') return '<div class="msg info"><b>Send straight to QuickBooks:</b> connect in <a href="#" data-go="1">step 1</a> and this tool records the invoices through the VaultBook connector. It checks each name against QuickBooks, asks before creating any missing customer, item or class (or skip it), and skips invoices already there.</div>';
+    if (lk.state !== 'ok' && !lk.result && lk.state !== 'busy') return '<div class="msg info"><b>Send straight to QuickBooks:</b> connect in <a href="#" data-go="1">step 1</a> and this tool records the invoices through the connector. It checks each name against QuickBooks, asks before creating any missing customer, item or class (or skip it), and skips invoices already there.</div>';
     return '<h3>Send straight to QuickBooks</h3><p class="hint">The connector checks every invoice against QuickBooks, asks in its window before creating a missing customer, job, item or class (answer N to skip), skips invoices already in QuickBooks, and asks once more before recording. Back up the company file first.</p>' +
       '<div class="row"><button class="btn primary" type="button" id="sendLive"' + (ok && !lk.sending ? '' : ' disabled') + '>Send ' + b.res.invoices.length + ' invoice' + (b.res.invoices.length === 1 ? '' : 's') + ' to QuickBooks</button>' +
       (lk.msg ? '<span class="badge ' + (lk.state === 'ok' ? 'ok' : lk.state === 'error' ? 'bad' : 'info') + '" style="white-space:normal">' + esc(lk.msg) + '</span>' : '') + '</div>' + res;
@@ -435,7 +437,7 @@
       (b.missing ? createdPanel(b.missing) : news.length && S.settings.newCustomers ? '<div class="msg info">New customers added to the file: ' + news.map(esc).join(', ') + '</div>' : '') +
       livePanel(b, pending) +
       '<h3>Or import a file</h3><div class="row" style="margin:6px 0 10px"><button class="btn' + (S.link.state === 'ok' ? '' : ' primary') + '" type="button" id="dlIIF"' + (ready ? '' : ' disabled') + '>Download QuickBooks .iif</button>' +
-      '<button class="btn" type="button" id="dlBatch"' + (liveReady(b, pending) ? '' : ' disabled') + ' title="For the connector, option 3 (VaultBook -> QuickBooks)">Download for the connector (.json)</button>' +
+      
       '<button class="btn" type="button" id="dlTpl">Download as Invoice Template (.xlsx)</button><button class="btn" type="button" id="dlLog">Download review log (.csv)</button>' +
       '<span class="grow"></span><button class="btn small" type="button" id="showIIF">Preview .iif text</button></div><div id="iifPrev"></div>' +
       '<div class="scroll"><table class="t"><tr><th>Invoice #</th><th>Date</th><th>Customer:Job</th><th>Item</th><th>Class</th><th>Description</th><th class="num">Amount</th><th>Checks</th></tr>' + rows + '</table></div></section>';
@@ -501,8 +503,18 @@
     if ($('#dlIIF')) $('#dlIIF').onclick = function () { exportIIF(b); };
     if ($('#linkCode')) { $('#linkCode').oninput = function () { S.link.code = this.value; }; $('#linkCode').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); connect(); } }; }
     if ($('#linkGo')) $('#linkGo').onclick = connect;
+    if ($('#dlConn')) $('#dlConn').onclick = function () { download('QuickBooks-Connector.cmd', window.CONNECTOR_CMD || '', 'application/octet-stream'); };
+    if ($('#openConn')) $('#openConn').onclick = function () {
+      S.link.state = 'busy'; S.link.msg = 'Opening the connector… If nothing opens, use Download connector once (its first run sets up this button).'; render();
+      var f = document.createElement('iframe'); f.style.display = 'none'; f.src = PROTO; document.body.appendChild(f); setTimeout(function () { f.remove(); }, 3000);
+      var tries = 0, poll = function () {
+        link('/hello').then(function () { S.link.state = ''; S.link.msg = 'Connector is open. Type the LINK CODE from its window.'; render(); var c = $('#linkCode'); if (c) c.focus(); },
+          function () { if (++tries < 20) setTimeout(poll, 1500); else { S.link.state = 'error'; S.link.msg = 'The connector did not open. Download it and double-click QuickBooks-Connector.cmd; its first run sets up the Open connector button.'; render(); } });
+      };
+      setTimeout(poll, 1500);
+    };
     if ($('#sendLive')) $('#sendLive').onclick = function () { sendLive(b); };
-    if ($('#dlBatch')) $('#dlBatch').onclick = function () { download('VaultBook-QB-billing-' + today() + '.json', JSON.stringify(B.toBatch(b.res.invoices, { company: S.lists.company }), null, 1), 'application/json'); };
+
     if ($('#dlTpl')) $('#dlTpl').onclick = function () {
       var ws = X.utils.aoa_to_sheet(B.toTemplateRows(b.res.invoices)), wb = X.utils.book_new();
       ws['!cols'] = B.TEMPLATE_COLUMNS.map(function (h) { return { wch: /Customer|Description/.test(h) ? 40 : 14 }; });
