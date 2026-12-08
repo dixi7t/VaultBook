@@ -578,7 +578,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       var line = {
         rec: r, item: item, cls: cls, desc: r.desc ? B.clean(r.desc) : st.descMode === 'none' ? '' : B.describe(descT, year, typeLabel),
         amount: r.amount, qty: r.qty, rate: r.rate,
-        accnt: (r.extra.incacct) || (itemInfo && itemInfo.accnt) || map.accnt || st.defaultIncome || '',
+        itemDesc: B.clean(String(descT).replace(/\{year\}/g, '').replace(/\{type\}/g, typeLabel)),
+        accnt: (r.extra.incacct) || map.accnt || (itemInfo && itemInfo.accnt) || st.defaultIncome || '',
         taxable: /^y/i.test(r.extra.taxable || '') ? 'Y' : 'N',
         servicedate: r.extra.servicedate || '', other2: r.extra.other2 || '', other3: r.extra.other3 || ''
       };
@@ -636,8 +637,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         if (inv.isNew) {
           inv.customer.split(':').forEach(function (lvl) { if (lvl.length > 41) E('New customer name is over 41 characters: ' + lvl); if (!lvl.trim()) E('New customer name has an empty level'); });
           if (has(lists.customers) && lists.customers[inv.customer.toUpperCase()]) W('Marked new, but this name is already in QuickBooks');
-          if (inv.customer.indexOf(':') >= 0 && has(lists.customers) && !lists.customers[inv.customer.split(':').slice(0, -1).join(':').toUpperCase()]) E('Parent customer not found: ' + inv.customer.split(':').slice(0, -1).join(':'));
-        } else if (has(lists.customers) && !lists.customers[inv.customer.toUpperCase()]) E('Customer not in your QuickBooks list: ' + inv.customer);
+          if (inv.customer.indexOf(':') >= 0 && has(lists.customers) && !lists.customers[inv.customer.split(':').slice(0, -1).join(':').toUpperCase()]) (lists.createMissing ? W : E)((lists.createMissing ? 'Parent customer will be created: ' : 'Parent customer not found: ') + inv.customer.split(':').slice(0, -1).join(':'));
+        } else if (has(lists.customers) && !lists.customers[inv.customer.toUpperCase()]) (lists.createMissing ? W : E)((lists.createMissing ? 'Customer will be created: ' : 'Customer not in your QuickBooks list: ') + inv.customer);
       }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(inv.date || '')) E('No valid invoice date');
       if (!inv.ar) E('No A/R account');
@@ -654,10 +655,11 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       inv.lines.forEach(function (l) {
         var where = inv.lines.length > 1 ? ' (line ' + (inv.lines.indexOf(l) + 1) + ')' : '';
         if (!l.item) E('No item' + where);
-        else if (has(lists.items) && !lists.items[l.item.toUpperCase()]) E('Item not in your QuickBooks list: ' + l.item + where);
+        else if (has(lists.items) && !lists.items[l.item.toUpperCase()]) (lists.createMissing ? W : E)((lists.createMissing ? 'Item will be created: ' : 'Item not in your QuickBooks list: ') + l.item + where);
+        if (l.item && l.item.split(':').some(function (x) { return x.length > 31; })) E('Item name is over 31 characters (QuickBooks limit): ' + l.item);
         if (!l.accnt) E('No income account' + where);
         if (l.amount <= 0) E('Line amount must be more than zero' + where);
-        if (l.cls && has(lists.classes) && !lists.classes[l.cls.toUpperCase()]) E('Class not in your QuickBooks list: ' + l.cls + where);
+        if (l.cls && has(lists.classes) && !lists.classes[l.cls.toUpperCase()]) (lists.createMissing ? W : E)((lists.createMissing ? 'Class will be created: ' : 'Class not in your QuickBooks list: ') + l.cls + where);
         if (!l.cls) W('No class' + where);
         if (l.desc.length > 4000) E('Description too long' + where);
       });
@@ -670,13 +672,57 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
    * Write the IIF text. Optional header fields are written only when some invoice uses them, so QuickBooks fills its own defaults.
    * opts: { newCustomers: true }
    */
+  /**
+   * What the invoices use that QuickBooks does not have yet, parents first.
+   * lists: { customers: {UPPER:1}, items: {UPPER:{accnt}}, classes: {UPPER:1}, accounts: {UPPER:type} } — an empty list counts as "not loaded":
+   * nothing is created from a list that was not loaded (it may already exist), except new customers the user marked and
+   * income accounts not used by any loaded item when the chart of accounts was not loaded.
+   * Returns { customers: [name], items: [{name, accnt, desc}], classes: [name], accounts: [{name, type}] }.
+   */
+  B.missing = function (invs, lists) {
+    lists = lists || {};
+    var has = function (o) { return o && Object.keys(o).length > 0; };
+    var order = function (a, b) { var x = (a.name || a), y = (b.name || b); return x.split(':').length - y.split(':').length || x.localeCompare(y); };
+    var add = function (bag, known, full, make) {   // full name plus any missing parent levels
+      var parts = full.split(':');
+      for (var i = 1; i <= parts.length; i++) {
+        var n = parts.slice(0, i).join(':'), k = n.toUpperCase();
+        if (known[k] || bag[k]) continue;
+        bag[k] = make(n);
+      }
+    };
+    var cust = {}, items = {}, cls = {}, acc = {};
+    var custKnown = lists.customers || {}, itemKnown = lists.items || {}, clsKnown = lists.classes || {}, accKnown = {};
+    Object.keys(lists.accounts || {}).forEach(function (k) { accKnown[k] = 1; });
+    Object.keys(itemKnown).forEach(function (k) { var a = itemKnown[k] && itemKnown[k].accnt; if (a) a.split(':').forEach(function (x, i, arr) { accKnown[arr.slice(0, i + 1).join(':').toUpperCase()] = 1; }); });
+    var accLoaded = has(lists.accounts);
+    invs.forEach(function (inv) {
+      if (inv.customer && (inv.isNew || (has(custKnown) && !custKnown[inv.customer.toUpperCase()]))) add(cust, has(custKnown) ? custKnown : {}, inv.customer, function (n) { return n; });
+      if (accLoaded && inv.ar) add(acc, accKnown, inv.ar, function (n) { return { name: n, type: 'AR' }; });
+      inv.lines.forEach(function (l) {
+        if (l.item && has(itemKnown) && !itemKnown[l.item.toUpperCase()]) add(items, itemKnown, l.item, function (n) { return { name: n, accnt: l.accnt, desc: n === l.item ? (l.itemDesc || '') : '' }; });
+        if (l.cls && has(clsKnown) && !clsKnown[l.cls.toUpperCase()]) add(cls, clsKnown, l.cls, function (n) { return n; });
+        if (l.accnt && (accLoaded || !itemKnown[(l.item || '').toUpperCase()])) add(acc, accKnown, l.accnt, function (n) { return { name: n, type: 'INC' }; });
+      });
+    });
+    var vals = function (o) { return Object.keys(o).map(function (k) { return o[k]; }).sort(order); };
+    return { customers: vals(cust), items: vals(items), classes: vals(cls), accounts: vals(acc) };
+  };
+
   B.toIIF = function (invs, opts) {
     opts = opts || {};
     var C = B.clean, out = [], row = function (a) { return a.join('\t'); };
     var any = function (f) { return invs.some(f); };
     var news = {}; invs.forEach(function (i) { if (i.isNew && i.customer) news[i.customer.toUpperCase()] = i.customer; });
     var newList = Object.keys(news).map(function (k) { return news[k]; }).sort(function (a, b) { return a.split(':').length - b.split(':').length || a.localeCompare(b); });
-    if (opts.newCustomers !== false && newList.length) {
+    var mk = opts.create || null;   // result of B.missing when "create anything missing" is on
+    if (mk) {
+      if (mk.accounts.length) { out.push(row(['!ACCNT', 'NAME', 'ACCNTTYPE'])); mk.accounts.forEach(function (a) { out.push(row(['ACCNT', C(a.name), a.type])); }); }
+      if (mk.classes.length) { out.push(row(['!CLASS', 'NAME'])); mk.classes.forEach(function (c) { out.push(row(['CLASS', C(c)])); }); }
+      if (mk.items.length) { out.push(row(['!INVITEM', 'NAME', 'INVITEMTYPE', 'DESC', 'ACCNT', 'PRICE', 'TAXABLE'])); mk.items.forEach(function (it) { out.push(row(['INVITEM', C(it.name), 'SERV', C(it.desc).slice(0, 4000), C(it.accnt), '0.00', 'N'])); }); }
+      newList = mk.customers.slice();
+    }
+    if ((opts.newCustomers !== false || mk) && newList.length) {
       out.push(row(['!CUST', 'NAME', 'BADDR1']));
       newList.forEach(function (n) { out.push(row(['CUST', C(n), C(n.split(':').pop())])); });
     }
@@ -759,7 +805,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   var save = function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { toast('Could not save to this browser: ' + e.message); } };
   var toast = function (m) { var t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('on'); }, 2600); };
 
-  var DEFAULT_SETTINGS = { invMode: 'column', fallback: 'blank', startNumber: '', yearMode: 'minus1', fixedYear: new Date().getFullYear() - 1, useYearColumn: true, descMode: 'item',
+  var DEFAULT_SETTINGS = { createMissing: false, invMode: 'column', fallback: 'blank', startNumber: '', yearMode: 'minus1', fixedYear: new Date().getFullYear() - 1, useYearColumn: true, descMode: 'item',
     arAccount: 'Accounts Receivable', defaultIncome: '', terms: '', toPrint: false, toSend: false, combine: 'row', defaultDate: '', customerMessage: '', newCustomers: true };
   var S = {
     step: 1, sheets: [], filter: 'attention',
@@ -773,6 +819,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   var custSet = function () { var o = {}; S.lists.customers.forEach(function (c) { o[c.toUpperCase()] = 1; }); return o; };
   var itemMap = function () { var o = {}; S.lists.items.forEach(function (i) { o[i.name.toUpperCase()] = i; }); return o; };
   var classSet = function () { var o = {}; S.lists.classes.forEach(function (c) { o[c.toUpperCase()] = 1; }); return o; };
+  var accSet = function () { var o = {}; (S.lists.accounts || []).forEach(function (a) { o[a.name.toUpperCase()] = a.type; }); return o; };
   var getIndex = function () { if (!S.index) S.index = B.buildIndex(S.lists.customers); return S.index; };
   var resetMatches = function () { S.index = null; S.matchCache = {}; };
 
@@ -803,6 +850,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       if (d) { g.name = d.name; g.isNew = d.isNew; g.approved = !!d.confirmed; }
       else if (g.match.match) { g.name = g.match.match.full; g.isNew = false; g.approved = g.match.status === 'exact'; }
       else if (S.aliases[g.key] && S.lists.customers.length) { g.name = S.aliases[g.key]; g.isNew = true; g.approved = true; g.remembered = true; }
+      else if (S.settings.createMissing && S.lists.customers.length && g.match.status === 'none') { g.name = B.clean(g.raw.toUpperCase()).replace(/:/g, '-'); g.isNew = true; g.approved = true; g.autoNew = true; }
       else { g.name = ''; g.isNew = false; g.approved = false; }
       g.state = g.approved ? 'ok' : g.match.status === 'none' && !g.name ? 'none' : 'likely';
     });
@@ -817,8 +865,10 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var items = {}; S.lists.items.forEach(function (i) { items[i.name.toUpperCase()] = { accnt: i.accnt, desc: i.desc }; });
     var mapping = {}; Object.keys(S.mapping).forEach(function (k) { mapping[k] = S.mapping[k]; });
     var res = B.buildInvoices(rs.records, { customerFor: customerFor(gs), mapping: mapping, items: items, settings: S.settings });
-    var v = B.validate(res.invoices, { customers: custSet(), items: S.lists.items.length ? itemMap() : {}, classes: classSet() }, S.history);
-    return { rs: rs, gs: gs, res: res, v: v };
+    var lists = { customers: custSet(), items: S.lists.items.length ? itemMap() : {}, classes: classSet(), accounts: accSet(), createMissing: !!S.settings.createMissing };
+    var v = B.validate(res.invoices, lists, S.history);
+    var missing = S.settings.createMissing ? B.missing(res.invoices, lists) : null;
+    return { rs: rs, gs: gs, res: res, v: v, missing: missing };
   };
   var typesPresent = function (recs) { var o = {}; recs.forEach(function (r) { o[r.type || ''] = (o[r.type || ''] || 0) + 1; }); return o; };
   var ensureMapping = function (types) {
@@ -891,6 +941,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           if (p.ACCNT) {
             L.ar = p.ACCNT.filter(function (a) { return a.ACCNTTYPE === 'AR'; }).map(function (a) { return B.clean(a.NAME); });
             L.income = p.ACCNT.filter(function (a) { return /^(INC|EXINC)$/.test(a.ACCNTTYPE); }).map(function (a) { return B.clean(a.NAME); });
+            L.accounts = p.ACCNT.filter(function (a) { return a.HIDDEN !== 'Y'; }).map(function (a) { return { name: B.clean(a.NAME), type: a.ACCNTTYPE }; });
             L.loaded.accounts = today(); got.push(p.ACCNT.length + ' accounts');
           }
           if (p.TERMS) { L.terms = p.TERMS.map(function (t) { return B.clean(t.NAME); }); got.push(L.terms.length + ' terms'); }
@@ -957,11 +1008,11 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       (S.sheets.length ? '<table class="t" style="margin-top:12px"><tr><th>File</th><th>Sheet</th><th class="num">Rows</th><th></th></tr>' + S.sheets.map(function (s, i) {
         return '<tr><td>' + esc(s.file) + '</td><td>' + esc(s.name) + '</td><td class="num">' + Math.max(0, s.rows.length - s.headerRow - 1) + '</td><td><button class="btn small" type="button" data-rmsheet="' + i + '">Remove</button></td></tr>';
       }).join('') + '</table>' : '') + '</div>' +
-      '<div><h2>2. QuickBooks lists</h2><p class="hint">In QuickBooks Desktop: File › Utilities › Export › Lists to IIF Files. Export the Customer, Item and Class lists (one file or several). They are kept in this browser, so you load them once and refresh when you add customers.</p>' +
+      '<div><h2>2. QuickBooks lists</h2><p class="hint">In QuickBooks Desktop: File › Utilities › Export › Lists to IIF Files. Export the Customer, Item and Class lists (one file or several), and the Chart of Accounts if you want missing accounts checked too. They are kept in this browser, so you load them once and refresh when you add customers.</p>' +
       '<div class="drop" id="dropLists" tabindex="0" role="button">Drop .IIF exports here or <b>choose files</b><div class="hint">.iif · or a customer list .csv / .xlsx</div></div>' +
       '<table class="t" style="margin-top:12px"><tr><th>List</th><th class="num">Count</th><th></th></tr>' +
       listRow('Customers &amp; jobs', L.customers.length, L.loaded.customers, L.hiddenCustomers ? ' · ' + L.hiddenCustomers + ' inactive skipped' : '') +
-      listRow('Items', L.items.length, L.loaded.items) + listRow('Classes', L.classes.length, L.loaded.classes) +
+      listRow('Items', L.items.length, L.loaded.items) + listRow('Classes', L.classes.length, L.loaded.classes) + listRow('Accounts (optional)', (L.accounts || []).length, L.loaded.accounts) +
       '</table>' + (L.customers.length || L.items.length ? '<div class="row" style="margin-top:8px"><button class="btn small" type="button" id="clearLists">Clear QuickBooks lists</button></div>' : '') +
       '</div></div></section>' +
       '<section class="panel"><h2>Remembered matches</h2><p class="hint">Every customer you confirm is remembered, so the same client name matches automatically next time. ' + Object.keys(S.aliases).length + ' remembered.</p>' +
@@ -1032,14 +1083,16 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       var preview = st.descMode === 'none' ? '(no description)' : B.describe(mp.desc || (it && it.desc) || ((k || 'Tax') + ' tax return preparation for {year}'), year, k);
       return '<tr><td><b>' + esc(typeLabel(k)) + '</b><div class="cands">' + types[k] + ' rows</div></td>' +
         '<td><input type="text" list="dl-item" data-map="' + esc(k) + ':item" value="' + esc(mp.item) + '" placeholder="Item"></td>' +
-        '<td><input type="text" list="dl-class" data-map="' + esc(k) + ':cls" value="' + esc(mp.cls) + '" placeholder="Class"></td>' +
+        '<td><input type="text" list="dl-class" data-map="' + esc(k) + ':cls" value="' + esc(mp.cls) + '" placeholder="Class">' + (mp.cls && S.lists.classes.length && !classSet()[mp.cls.toUpperCase()] ? '<div class="cands"><span class="new-tag">New class</span></div>' : '') + '</td>' +
+        '<td><input type="text" list="dl-inc" data-map="' + esc(k) + ':accnt" value="' + esc(mp.accnt || '') + '" placeholder="' + esc(it ? (it.accnt || 'Income account') : 'Income account') + '">' + (mp.item && S.lists.items.length && !it ? '<div class="cands"><span class="new-tag">New item</span>' + (mp.accnt || st.defaultIncome ? '' : ': needs an income account') + '</div>' : '') + '</td>' +
         '<td><input type="text" class="wide" data-map="' + esc(k) + ':desc" value="' + esc(mp.desc) + '" placeholder="' + esc(it && it.desc ? 'Item description: ' + it.desc : 'e.g. Tax return preparation for {year}') + '"><div class="cands">Line reads: “' + esc(preview) + '”' + (it ? ' · income account ' + esc(it.accnt || '—') : '') + '</div></td></tr>';
     }).join('');
     var radio = function (name, val, label) { return '<label><input type="radio" name="' + name + '" value="' + val + '"' + (String(st[name]) === String(val) ? ' checked' : '') + '> ' + label + '</label>'; };
     var hasDocCol = b.rs.records.some(function (r) { return r.docnum; });
-    return '<section class="panel"><h2>Return type → QuickBooks item and class</h2><p class="hint">Each billing row becomes an invoice line with this item and class. Leave Description blank to use the item\'s own description; "For CY" gets the tax year added. You can also write your own with {year} and {type}. A column in your file for item, class or description overrides these.</p>' +
-      (keys.length ? '<table class="t"><tr><th>Return type</th><th>Item</th><th>Class</th><th>Description</th></tr>' + mapRows + '</table>' : '<div class="msg info">No billing rows yet.</div>') + '</section>' +
+    return '<section class="panel"><h2>Return type → QuickBooks item and class</h2><p class="hint">Each billing row becomes an invoice line with this item and class. A name that is not in your lists is created when “Create anything missing” is on. Leave Income account blank to use the item\'s own account. Leave Description blank to use the item\'s own description; "For CY" gets the tax year added. You can also write your own with {year} and {type}. A column in your file for item, class or description overrides these.</p>' +
+      (keys.length ? '<table class="t"><tr><th>Return type</th><th>Item</th><th>Class</th><th>Income account</th><th>Description</th></tr>' + mapRows + '</table>' : '<div class="msg info">No billing rows yet.</div>') + '</section>' +
       '<section class="panel"><h2>Invoice settings</h2><p class="hint">Saved in this browser for next time.</p><div class="kv">' +
+      '<label>Missing in QuickBooks</label><div class="radio"><label><input type="checkbox" data-setb="createMissing"' + (st.createMissing ? ' checked' : '') + '> <b>Create anything missing in QuickBooks</b></label><span class="hint">Customers, jobs (and their parent), items, classes and income accounts that are not in your loaded lists are added to the top of the .iif, so one import creates them and the invoices. Unmatched client names become new customers automatically. Nothing is created from a list you did not load.</span></div>' +
       '<label>Invoice number</label><div class="radio">' + radio('invMode', 'column', 'Use the Invoice # column in my file' + (hasDocCol ? ' <span class="badge ok">found</span>' : ' <span class="badge">not in these files</span>')) + radio('invMode', 'start', 'Number them myself from a starting number') + radio('invMode', 'blank', 'Leave blank (QuickBooks invoices will have no number)') + '</div>' +
       (st.invMode === 'column' ? '<label>When a row has no Invoice #</label><div class="radio">' + radio('fallback', 'blank', 'Leave blank') + radio('fallback', 'start', 'Number it from the starting number') + '</div>' : '') +
       (st.invMode === 'start' || (st.invMode === 'column' && st.fallback === 'start') ? '<label for="sStart">Starting number</label><div class="row"><input type="text" id="sStart" data-set="startNumber" value="' + esc(st.startNumber) + '" placeholder="e.g. 5001 or INV-0101" style="width:180px"><span class="hint">Your next unused QuickBooks invoice number. Counts up and is remembered after each export.</span></div>' : '') +
@@ -1057,6 +1110,12 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       '</div></section>';
   };
 
+  var createdPanel = function (mk) {
+    var parts = [['Accounts', mk.accounts.map(function (a) { return a.name + (a.type === 'AR' ? ' (A/R)' : ' (income)'); })], ['Classes', mk.classes], ['Items', mk.items.map(function (i) { return i.name + (i.accnt ? ' → ' + i.accnt : ''); })], ['Customers & jobs', mk.customers]]
+      .filter(function (p) { return p[1].length; });
+    if (!parts.length) return '<div class="msg info">Create anything missing is on. Everything these invoices use is already in your QuickBooks lists.</div>';
+    return '<div class="msg info"><b>Will be created in QuickBooks by this file:</b><ul>' + parts.map(function (p) { return '<li><b>' + p[0] + ' (' + p[1].length + '):</b> ' + p[1].map(esc).join(', ') + '</li>'; }).join('') + '</ul></div>';
+  };
   var stepExport = function (b) {
     var inv = b.res.invoices, v = b.v, pending = b.gs.filter(function (g) { return !g.approved; }).length;
     if (!inv.length) return '<section class="panel"><h2>Review &amp; export</h2><div class="msg info">No invoices yet. Load billing files and QuickBooks lists first.</div></section>';
@@ -1079,7 +1138,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       (pending ? '<div class="msg warn">' + pending + ' client name' + (pending === 1 ? ' is' : 's are') + ' not approved yet. Their rows are left out until you confirm them in <a href="#" data-go="3">Match customers</a>.</div>' : '') +
       (v.errors.length ? '<div class="msg bad"><b>Fix these before exporting:</b><ul>' + v.errors.slice(0, 12).map(function (e) { return '<li>' + esc((e.inv.customer || '(no customer)') + ' ' + (e.inv.docnum ? '#' + e.inv.docnum : '') + ': ' + e.msg) + '</li>'; }).join('') + (v.errors.length > 12 ? '<li>…and ' + (v.errors.length - 12) + ' more (see the table)</li>' : '') + '</ul></div>' : '') +
       (ready ? '<div class="msg ok">All checks passed. <b>Back up your QuickBooks company file first</b>, then import with File › Utilities › Import › IIF Files.' + (v.warnings.length ? ' Look over the ' + v.warnings.length + ' warning' + (v.warnings.length === 1 ? '' : 's') + ' below.' : '') + '</div>' : '') +
-      (news.length && S.settings.newCustomers ? '<div class="msg info">New customers added to the file: ' + news.map(esc).join(', ') + '</div>' : '') +
+      (b.missing ? createdPanel(b.missing) : news.length && S.settings.newCustomers ? '<div class="msg info">New customers added to the file: ' + news.map(esc).join(', ') + '</div>' : '') +
       '<div class="row" style="margin:10px 0"><button class="btn primary" type="button" id="dlIIF"' + (ready ? '' : ' disabled') + '>Download QuickBooks .iif</button>' +
       '<button class="btn" type="button" id="dlTpl">Download as Invoice Template (.xlsx)</button><button class="btn" type="button" id="dlLog">Download review log (.csv)</button>' +
       '<span class="grow"></span><button class="btn small" type="button" id="showIIF">Preview .iif text</button></div><div id="iifPrev"></div>' +
@@ -1159,7 +1218,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       b.rs.skipped.forEach(function (s) { out.push([s.file, s.sheet, s.row, s.name || '', '', '', '', '', '', '', '', '', 'Left out: ' + s.reason]); });
       download('billing-review-' + today() + '.csv', out.map(function (r) { return r.map(q).join(','); }).join('\r\n'), 'text/csv');
     };
-    if ($('#showIIF')) $('#showIIF').onclick = function () { var p = $('#iifPrev'); p.innerHTML = p.innerHTML ? '' : '<pre class="iif">' + esc(B.toIIF(b.res.invoices, { newCustomers: S.settings.newCustomers }).text.replace(/\t/g, ' → ')) + '</pre>'; };
+    if ($('#showIIF')) $('#showIIF').onclick = function () { var p = $('#iifPrev'); p.innerHTML = p.innerHTML ? '' : '<pre class="iif">' + esc(B.toIIF(b.res.invoices, { newCustomers: S.settings.newCustomers, create: b.missing }).text.replace(/\t/g, ' → ')) + '</pre>'; };
   };
   var cssEsc = function (s) { return window.CSS && CSS.escape ? CSS.escape(s) : s.replace(/["\\]/g, '\\$&'); };
   var focusNextCust = function () { var n = $('[data-cust]'); if (n) n.focus(); };
@@ -1167,7 +1226,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 
   var exportIIF = function (b) {
     var invs = b.res.invoices;
-    var out = B.toIIF(invs, { newCustomers: S.settings.newCustomers });
+    var out = B.toIIF(invs, { newCustomers: S.settings.newCustomers, create: b.missing });
     var chk = B.checkIIF(out.text);
     if (chk.problems.length || chk.invoices !== invs.length) { toast('Self-check failed: ' + (chk.problems[0] || 'invoice count differs') + '. Nothing was downloaded.'); return; }
     download('QuickBooks_Invoices_' + today() + '.iif', new Blob([B.toAnsi(out.text)], { type: 'application/octet-stream' }));

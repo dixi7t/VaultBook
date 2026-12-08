@@ -87,4 +87,19 @@ const p = B.parseIIF('!CUST\tNAME\tHIDDEN\r\nCUST\tA:B\tN\r\n!INVITEM\tNAME\tDES
 eq([p.CUST[0].NAME, p.INVITEM[0].DESC], ['A:B', 'Fees, CY'], 'IIF list parse');
 eq(B.toTemplateRows(res.invoices)[1].slice(0, 9), ['0099', '3/1/2026', 'SMITH EL', 'Personal', 'Personal', 'Personal returns For CY 2025', 1, 250, 250], 'template row');
 
+// create anything missing
+const mi = B.buildInvoices([{ id: 'm', rawName: 'Z', amount: 5000, date: '2026-01-05', type: 'Trust', docnum: '', item: '', cls: '', desc: '', qty: null, rate: null, year: null, extra: {} }],
+  { customerFor: () => ({ name: 'NEW GROUP:NEW TRUST', isNew: true }), mapping: { Trust: { item: 'Tax:Trust Prep', cls: 'Fiduciary:Trust', accnt: 'Fees:Trust Fees', desc: 'Trust return For CY' } }, items: {}, settings: { arAccount: 'Accounts Receivable', yearMode: 'minus1' } }).invoices;
+const L2 = { customers: { 'OLD': 1 }, items: { PERSONAL: { accnt: 'Fees:Personal' } }, classes: { PERSONAL: 1 }, accounts: {}, createMissing: true };
+const mk = B.missing(mi, L2);
+eq(mk.customers, ['NEW GROUP', 'NEW GROUP:NEW TRUST'], 'missing customers with parent');
+eq(mk.items.map(i => i.name + '>' + i.accnt), ['Tax>Fees:Trust Fees', 'Tax:Trust Prep>Fees:Trust Fees'], 'missing items with parent');
+eq(mk.items[1].desc, 'Trust return For CY', 'new item gets description');
+eq(mk.classes, ['Fiduciary', 'Fiduciary:Trust'], 'missing classes with parent');
+eq(mk.accounts.map(a => a.name + '/' + a.type), ['Fees:Trust Fees/INC'], 'income account not used by any item is created; known parent Fees skipped');
+const v2 = B.validate(mi, L2, {}); eq(v2.errors.map(e => e.msg), [], 'create mode: missing names are not errors'); ok(v2.warnings.length >= 3, 'create mode: warnings list what will be created');
+ok(B.validate(mi, Object.assign({}, L2, { createMissing: false }), {}).errors.length >= 2, 'without create mode they are errors');
+const t2 = B.toIIF(mi, { create: mk }).text.split('\r\n');
+eq(t2.slice(0, 13), ['!ACCNT\tNAME\tACCNTTYPE', 'ACCNT\tFees:Trust Fees\tINC', '!CLASS\tNAME', 'CLASS\tFiduciary', 'CLASS\tFiduciary:Trust', '!INVITEM\tNAME\tINVITEMTYPE\tDESC\tACCNT\tPRICE\tTAXABLE', 'INVITEM\tTax\tSERV\t\tFees:Trust Fees\t0.00\tN', 'INVITEM\tTax:Trust Prep\tSERV\tTrust return For CY\tFees:Trust Fees\t0.00\tN', '!CUST\tNAME\tBADDR1', 'CUST\tNEW GROUP\tNEW GROUP', 'CUST\tNEW GROUP:NEW TRUST\tNEW TRUST', '!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tNAME\tCLASS\tAMOUNT\tDOCNUM\tMEMO\tCLEAR\tTOPRINT\tNAMEISTAXABLE\tPAID', t2[12]], 'list blocks before invoices, parents first');
+
 console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);

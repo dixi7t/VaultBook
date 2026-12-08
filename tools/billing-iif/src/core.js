@@ -481,7 +481,8 @@
       var line = {
         rec: r, item: item, cls: cls, desc: r.desc ? B.clean(r.desc) : st.descMode === 'none' ? '' : B.describe(descT, year, typeLabel),
         amount: r.amount, qty: r.qty, rate: r.rate,
-        accnt: (r.extra.incacct) || (itemInfo && itemInfo.accnt) || map.accnt || st.defaultIncome || '',
+        itemDesc: B.clean(String(descT).replace(/\{year\}/g, '').replace(/\{type\}/g, typeLabel)),
+        accnt: (r.extra.incacct) || map.accnt || (itemInfo && itemInfo.accnt) || st.defaultIncome || '',
         taxable: /^y/i.test(r.extra.taxable || '') ? 'Y' : 'N',
         servicedate: r.extra.servicedate || '', other2: r.extra.other2 || '', other3: r.extra.other3 || ''
       };
@@ -539,8 +540,8 @@
         if (inv.isNew) {
           inv.customer.split(':').forEach(function (lvl) { if (lvl.length > 41) E('New customer name is over 41 characters: ' + lvl); if (!lvl.trim()) E('New customer name has an empty level'); });
           if (has(lists.customers) && lists.customers[inv.customer.toUpperCase()]) W('Marked new, but this name is already in QuickBooks');
-          if (inv.customer.indexOf(':') >= 0 && has(lists.customers) && !lists.customers[inv.customer.split(':').slice(0, -1).join(':').toUpperCase()]) E('Parent customer not found: ' + inv.customer.split(':').slice(0, -1).join(':'));
-        } else if (has(lists.customers) && !lists.customers[inv.customer.toUpperCase()]) E('Customer not in your QuickBooks list: ' + inv.customer);
+          if (inv.customer.indexOf(':') >= 0 && has(lists.customers) && !lists.customers[inv.customer.split(':').slice(0, -1).join(':').toUpperCase()]) (lists.createMissing ? W : E)((lists.createMissing ? 'Parent customer will be created: ' : 'Parent customer not found: ') + inv.customer.split(':').slice(0, -1).join(':'));
+        } else if (has(lists.customers) && !lists.customers[inv.customer.toUpperCase()]) (lists.createMissing ? W : E)((lists.createMissing ? 'Customer will be created: ' : 'Customer not in your QuickBooks list: ') + inv.customer);
       }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(inv.date || '')) E('No valid invoice date');
       if (!inv.ar) E('No A/R account');
@@ -557,10 +558,11 @@
       inv.lines.forEach(function (l) {
         var where = inv.lines.length > 1 ? ' (line ' + (inv.lines.indexOf(l) + 1) + ')' : '';
         if (!l.item) E('No item' + where);
-        else if (has(lists.items) && !lists.items[l.item.toUpperCase()]) E('Item not in your QuickBooks list: ' + l.item + where);
+        else if (has(lists.items) && !lists.items[l.item.toUpperCase()]) (lists.createMissing ? W : E)((lists.createMissing ? 'Item will be created: ' : 'Item not in your QuickBooks list: ') + l.item + where);
+        if (l.item && l.item.split(':').some(function (x) { return x.length > 31; })) E('Item name is over 31 characters (QuickBooks limit): ' + l.item);
         if (!l.accnt) E('No income account' + where);
         if (l.amount <= 0) E('Line amount must be more than zero' + where);
-        if (l.cls && has(lists.classes) && !lists.classes[l.cls.toUpperCase()]) E('Class not in your QuickBooks list: ' + l.cls + where);
+        if (l.cls && has(lists.classes) && !lists.classes[l.cls.toUpperCase()]) (lists.createMissing ? W : E)((lists.createMissing ? 'Class will be created: ' : 'Class not in your QuickBooks list: ') + l.cls + where);
         if (!l.cls) W('No class' + where);
         if (l.desc.length > 4000) E('Description too long' + where);
       });
@@ -573,13 +575,57 @@
    * Write the IIF text. Optional header fields are written only when some invoice uses them, so QuickBooks fills its own defaults.
    * opts: { newCustomers: true }
    */
+  /**
+   * What the invoices use that QuickBooks does not have yet, parents first.
+   * lists: { customers: {UPPER:1}, items: {UPPER:{accnt}}, classes: {UPPER:1}, accounts: {UPPER:type} } — an empty list counts as "not loaded":
+   * nothing is created from a list that was not loaded (it may already exist), except new customers the user marked and
+   * income accounts not used by any loaded item when the chart of accounts was not loaded.
+   * Returns { customers: [name], items: [{name, accnt, desc}], classes: [name], accounts: [{name, type}] }.
+   */
+  B.missing = function (invs, lists) {
+    lists = lists || {};
+    var has = function (o) { return o && Object.keys(o).length > 0; };
+    var order = function (a, b) { var x = (a.name || a), y = (b.name || b); return x.split(':').length - y.split(':').length || x.localeCompare(y); };
+    var add = function (bag, known, full, make) {   // full name plus any missing parent levels
+      var parts = full.split(':');
+      for (var i = 1; i <= parts.length; i++) {
+        var n = parts.slice(0, i).join(':'), k = n.toUpperCase();
+        if (known[k] || bag[k]) continue;
+        bag[k] = make(n);
+      }
+    };
+    var cust = {}, items = {}, cls = {}, acc = {};
+    var custKnown = lists.customers || {}, itemKnown = lists.items || {}, clsKnown = lists.classes || {}, accKnown = {};
+    Object.keys(lists.accounts || {}).forEach(function (k) { accKnown[k] = 1; });
+    Object.keys(itemKnown).forEach(function (k) { var a = itemKnown[k] && itemKnown[k].accnt; if (a) a.split(':').forEach(function (x, i, arr) { accKnown[arr.slice(0, i + 1).join(':').toUpperCase()] = 1; }); });
+    var accLoaded = has(lists.accounts);
+    invs.forEach(function (inv) {
+      if (inv.customer && (inv.isNew || (has(custKnown) && !custKnown[inv.customer.toUpperCase()]))) add(cust, has(custKnown) ? custKnown : {}, inv.customer, function (n) { return n; });
+      if (accLoaded && inv.ar) add(acc, accKnown, inv.ar, function (n) { return { name: n, type: 'AR' }; });
+      inv.lines.forEach(function (l) {
+        if (l.item && has(itemKnown) && !itemKnown[l.item.toUpperCase()]) add(items, itemKnown, l.item, function (n) { return { name: n, accnt: l.accnt, desc: n === l.item ? (l.itemDesc || '') : '' }; });
+        if (l.cls && has(clsKnown) && !clsKnown[l.cls.toUpperCase()]) add(cls, clsKnown, l.cls, function (n) { return n; });
+        if (l.accnt && (accLoaded || !itemKnown[(l.item || '').toUpperCase()])) add(acc, accKnown, l.accnt, function (n) { return { name: n, type: 'INC' }; });
+      });
+    });
+    var vals = function (o) { return Object.keys(o).map(function (k) { return o[k]; }).sort(order); };
+    return { customers: vals(cust), items: vals(items), classes: vals(cls), accounts: vals(acc) };
+  };
+
   B.toIIF = function (invs, opts) {
     opts = opts || {};
     var C = B.clean, out = [], row = function (a) { return a.join('\t'); };
     var any = function (f) { return invs.some(f); };
     var news = {}; invs.forEach(function (i) { if (i.isNew && i.customer) news[i.customer.toUpperCase()] = i.customer; });
     var newList = Object.keys(news).map(function (k) { return news[k]; }).sort(function (a, b) { return a.split(':').length - b.split(':').length || a.localeCompare(b); });
-    if (opts.newCustomers !== false && newList.length) {
+    var mk = opts.create || null;   // result of B.missing when "create anything missing" is on
+    if (mk) {
+      if (mk.accounts.length) { out.push(row(['!ACCNT', 'NAME', 'ACCNTTYPE'])); mk.accounts.forEach(function (a) { out.push(row(['ACCNT', C(a.name), a.type])); }); }
+      if (mk.classes.length) { out.push(row(['!CLASS', 'NAME'])); mk.classes.forEach(function (c) { out.push(row(['CLASS', C(c)])); }); }
+      if (mk.items.length) { out.push(row(['!INVITEM', 'NAME', 'INVITEMTYPE', 'DESC', 'ACCNT', 'PRICE', 'TAXABLE'])); mk.items.forEach(function (it) { out.push(row(['INVITEM', C(it.name), 'SERV', C(it.desc).slice(0, 4000), C(it.accnt), '0.00', 'N'])); }); }
+      newList = mk.customers.slice();
+    }
+    if ((opts.newCustomers !== false || mk) && newList.length) {
       out.push(row(['!CUST', 'NAME', 'BADDR1']));
       newList.forEach(function (n) { out.push(row(['CUST', C(n), C(n.split(':').pop())])); });
     }

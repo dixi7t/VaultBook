@@ -12,7 +12,7 @@
   var save = function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { toast('Could not save to this browser: ' + e.message); } };
   var toast = function (m) { var t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('on'); }, 2600); };
 
-  var DEFAULT_SETTINGS = { invMode: 'column', fallback: 'blank', startNumber: '', yearMode: 'minus1', fixedYear: new Date().getFullYear() - 1, useYearColumn: true, descMode: 'item',
+  var DEFAULT_SETTINGS = { createMissing: false, invMode: 'column', fallback: 'blank', startNumber: '', yearMode: 'minus1', fixedYear: new Date().getFullYear() - 1, useYearColumn: true, descMode: 'item',
     arAccount: 'Accounts Receivable', defaultIncome: '', terms: '', toPrint: false, toSend: false, combine: 'row', defaultDate: '', customerMessage: '', newCustomers: true };
   var S = {
     step: 1, sheets: [], filter: 'attention',
@@ -26,6 +26,7 @@
   var custSet = function () { var o = {}; S.lists.customers.forEach(function (c) { o[c.toUpperCase()] = 1; }); return o; };
   var itemMap = function () { var o = {}; S.lists.items.forEach(function (i) { o[i.name.toUpperCase()] = i; }); return o; };
   var classSet = function () { var o = {}; S.lists.classes.forEach(function (c) { o[c.toUpperCase()] = 1; }); return o; };
+  var accSet = function () { var o = {}; (S.lists.accounts || []).forEach(function (a) { o[a.name.toUpperCase()] = a.type; }); return o; };
   var getIndex = function () { if (!S.index) S.index = B.buildIndex(S.lists.customers); return S.index; };
   var resetMatches = function () { S.index = null; S.matchCache = {}; };
 
@@ -56,6 +57,7 @@
       if (d) { g.name = d.name; g.isNew = d.isNew; g.approved = !!d.confirmed; }
       else if (g.match.match) { g.name = g.match.match.full; g.isNew = false; g.approved = g.match.status === 'exact'; }
       else if (S.aliases[g.key] && S.lists.customers.length) { g.name = S.aliases[g.key]; g.isNew = true; g.approved = true; g.remembered = true; }
+      else if (S.settings.createMissing && S.lists.customers.length && g.match.status === 'none') { g.name = B.clean(g.raw.toUpperCase()).replace(/:/g, '-'); g.isNew = true; g.approved = true; g.autoNew = true; }
       else { g.name = ''; g.isNew = false; g.approved = false; }
       g.state = g.approved ? 'ok' : g.match.status === 'none' && !g.name ? 'none' : 'likely';
     });
@@ -70,8 +72,10 @@
     var items = {}; S.lists.items.forEach(function (i) { items[i.name.toUpperCase()] = { accnt: i.accnt, desc: i.desc }; });
     var mapping = {}; Object.keys(S.mapping).forEach(function (k) { mapping[k] = S.mapping[k]; });
     var res = B.buildInvoices(rs.records, { customerFor: customerFor(gs), mapping: mapping, items: items, settings: S.settings });
-    var v = B.validate(res.invoices, { customers: custSet(), items: S.lists.items.length ? itemMap() : {}, classes: classSet() }, S.history);
-    return { rs: rs, gs: gs, res: res, v: v };
+    var lists = { customers: custSet(), items: S.lists.items.length ? itemMap() : {}, classes: classSet(), accounts: accSet(), createMissing: !!S.settings.createMissing };
+    var v = B.validate(res.invoices, lists, S.history);
+    var missing = S.settings.createMissing ? B.missing(res.invoices, lists) : null;
+    return { rs: rs, gs: gs, res: res, v: v, missing: missing };
   };
   var typesPresent = function (recs) { var o = {}; recs.forEach(function (r) { o[r.type || ''] = (o[r.type || ''] || 0) + 1; }); return o; };
   var ensureMapping = function (types) {
@@ -144,6 +148,7 @@
           if (p.ACCNT) {
             L.ar = p.ACCNT.filter(function (a) { return a.ACCNTTYPE === 'AR'; }).map(function (a) { return B.clean(a.NAME); });
             L.income = p.ACCNT.filter(function (a) { return /^(INC|EXINC)$/.test(a.ACCNTTYPE); }).map(function (a) { return B.clean(a.NAME); });
+            L.accounts = p.ACCNT.filter(function (a) { return a.HIDDEN !== 'Y'; }).map(function (a) { return { name: B.clean(a.NAME), type: a.ACCNTTYPE }; });
             L.loaded.accounts = today(); got.push(p.ACCNT.length + ' accounts');
           }
           if (p.TERMS) { L.terms = p.TERMS.map(function (t) { return B.clean(t.NAME); }); got.push(L.terms.length + ' terms'); }
@@ -210,11 +215,11 @@
       (S.sheets.length ? '<table class="t" style="margin-top:12px"><tr><th>File</th><th>Sheet</th><th class="num">Rows</th><th></th></tr>' + S.sheets.map(function (s, i) {
         return '<tr><td>' + esc(s.file) + '</td><td>' + esc(s.name) + '</td><td class="num">' + Math.max(0, s.rows.length - s.headerRow - 1) + '</td><td><button class="btn small" type="button" data-rmsheet="' + i + '">Remove</button></td></tr>';
       }).join('') + '</table>' : '') + '</div>' +
-      '<div><h2>2. QuickBooks lists</h2><p class="hint">In QuickBooks Desktop: File › Utilities › Export › Lists to IIF Files. Export the Customer, Item and Class lists (one file or several). They are kept in this browser, so you load them once and refresh when you add customers.</p>' +
+      '<div><h2>2. QuickBooks lists</h2><p class="hint">In QuickBooks Desktop: File › Utilities › Export › Lists to IIF Files. Export the Customer, Item and Class lists (one file or several), and the Chart of Accounts if you want missing accounts checked too. They are kept in this browser, so you load them once and refresh when you add customers.</p>' +
       '<div class="drop" id="dropLists" tabindex="0" role="button">Drop .IIF exports here or <b>choose files</b><div class="hint">.iif · or a customer list .csv / .xlsx</div></div>' +
       '<table class="t" style="margin-top:12px"><tr><th>List</th><th class="num">Count</th><th></th></tr>' +
       listRow('Customers &amp; jobs', L.customers.length, L.loaded.customers, L.hiddenCustomers ? ' · ' + L.hiddenCustomers + ' inactive skipped' : '') +
-      listRow('Items', L.items.length, L.loaded.items) + listRow('Classes', L.classes.length, L.loaded.classes) +
+      listRow('Items', L.items.length, L.loaded.items) + listRow('Classes', L.classes.length, L.loaded.classes) + listRow('Accounts (optional)', (L.accounts || []).length, L.loaded.accounts) +
       '</table>' + (L.customers.length || L.items.length ? '<div class="row" style="margin-top:8px"><button class="btn small" type="button" id="clearLists">Clear QuickBooks lists</button></div>' : '') +
       '</div></div></section>' +
       '<section class="panel"><h2>Remembered matches</h2><p class="hint">Every customer you confirm is remembered, so the same client name matches automatically next time. ' + Object.keys(S.aliases).length + ' remembered.</p>' +
@@ -285,14 +290,16 @@
       var preview = st.descMode === 'none' ? '(no description)' : B.describe(mp.desc || (it && it.desc) || ((k || 'Tax') + ' tax return preparation for {year}'), year, k);
       return '<tr><td><b>' + esc(typeLabel(k)) + '</b><div class="cands">' + types[k] + ' rows</div></td>' +
         '<td><input type="text" list="dl-item" data-map="' + esc(k) + ':item" value="' + esc(mp.item) + '" placeholder="Item"></td>' +
-        '<td><input type="text" list="dl-class" data-map="' + esc(k) + ':cls" value="' + esc(mp.cls) + '" placeholder="Class"></td>' +
+        '<td><input type="text" list="dl-class" data-map="' + esc(k) + ':cls" value="' + esc(mp.cls) + '" placeholder="Class">' + (mp.cls && S.lists.classes.length && !classSet()[mp.cls.toUpperCase()] ? '<div class="cands"><span class="new-tag">New class</span></div>' : '') + '</td>' +
+        '<td><input type="text" list="dl-inc" data-map="' + esc(k) + ':accnt" value="' + esc(mp.accnt || '') + '" placeholder="' + esc(it ? (it.accnt || 'Income account') : 'Income account') + '">' + (mp.item && S.lists.items.length && !it ? '<div class="cands"><span class="new-tag">New item</span>' + (mp.accnt || st.defaultIncome ? '' : ': needs an income account') + '</div>' : '') + '</td>' +
         '<td><input type="text" class="wide" data-map="' + esc(k) + ':desc" value="' + esc(mp.desc) + '" placeholder="' + esc(it && it.desc ? 'Item description: ' + it.desc : 'e.g. Tax return preparation for {year}') + '"><div class="cands">Line reads: “' + esc(preview) + '”' + (it ? ' · income account ' + esc(it.accnt || '—') : '') + '</div></td></tr>';
     }).join('');
     var radio = function (name, val, label) { return '<label><input type="radio" name="' + name + '" value="' + val + '"' + (String(st[name]) === String(val) ? ' checked' : '') + '> ' + label + '</label>'; };
     var hasDocCol = b.rs.records.some(function (r) { return r.docnum; });
-    return '<section class="panel"><h2>Return type → QuickBooks item and class</h2><p class="hint">Each billing row becomes an invoice line with this item and class. Leave Description blank to use the item\'s own description; "For CY" gets the tax year added. You can also write your own with {year} and {type}. A column in your file for item, class or description overrides these.</p>' +
-      (keys.length ? '<table class="t"><tr><th>Return type</th><th>Item</th><th>Class</th><th>Description</th></tr>' + mapRows + '</table>' : '<div class="msg info">No billing rows yet.</div>') + '</section>' +
+    return '<section class="panel"><h2>Return type → QuickBooks item and class</h2><p class="hint">Each billing row becomes an invoice line with this item and class. A name that is not in your lists is created when “Create anything missing” is on. Leave Income account blank to use the item\'s own account. Leave Description blank to use the item\'s own description; "For CY" gets the tax year added. You can also write your own with {year} and {type}. A column in your file for item, class or description overrides these.</p>' +
+      (keys.length ? '<table class="t"><tr><th>Return type</th><th>Item</th><th>Class</th><th>Income account</th><th>Description</th></tr>' + mapRows + '</table>' : '<div class="msg info">No billing rows yet.</div>') + '</section>' +
       '<section class="panel"><h2>Invoice settings</h2><p class="hint">Saved in this browser for next time.</p><div class="kv">' +
+      '<label>Missing in QuickBooks</label><div class="radio"><label><input type="checkbox" data-setb="createMissing"' + (st.createMissing ? ' checked' : '') + '> <b>Create anything missing in QuickBooks</b></label><span class="hint">Customers, jobs (and their parent), items, classes and income accounts that are not in your loaded lists are added to the top of the .iif, so one import creates them and the invoices. Unmatched client names become new customers automatically. Nothing is created from a list you did not load.</span></div>' +
       '<label>Invoice number</label><div class="radio">' + radio('invMode', 'column', 'Use the Invoice # column in my file' + (hasDocCol ? ' <span class="badge ok">found</span>' : ' <span class="badge">not in these files</span>')) + radio('invMode', 'start', 'Number them myself from a starting number') + radio('invMode', 'blank', 'Leave blank (QuickBooks invoices will have no number)') + '</div>' +
       (st.invMode === 'column' ? '<label>When a row has no Invoice #</label><div class="radio">' + radio('fallback', 'blank', 'Leave blank') + radio('fallback', 'start', 'Number it from the starting number') + '</div>' : '') +
       (st.invMode === 'start' || (st.invMode === 'column' && st.fallback === 'start') ? '<label for="sStart">Starting number</label><div class="row"><input type="text" id="sStart" data-set="startNumber" value="' + esc(st.startNumber) + '" placeholder="e.g. 5001 or INV-0101" style="width:180px"><span class="hint">Your next unused QuickBooks invoice number. Counts up and is remembered after each export.</span></div>' : '') +
@@ -310,6 +317,12 @@
       '</div></section>';
   };
 
+  var createdPanel = function (mk) {
+    var parts = [['Accounts', mk.accounts.map(function (a) { return a.name + (a.type === 'AR' ? ' (A/R)' : ' (income)'); })], ['Classes', mk.classes], ['Items', mk.items.map(function (i) { return i.name + (i.accnt ? ' → ' + i.accnt : ''); })], ['Customers & jobs', mk.customers]]
+      .filter(function (p) { return p[1].length; });
+    if (!parts.length) return '<div class="msg info">Create anything missing is on. Everything these invoices use is already in your QuickBooks lists.</div>';
+    return '<div class="msg info"><b>Will be created in QuickBooks by this file:</b><ul>' + parts.map(function (p) { return '<li><b>' + p[0] + ' (' + p[1].length + '):</b> ' + p[1].map(esc).join(', ') + '</li>'; }).join('') + '</ul></div>';
+  };
   var stepExport = function (b) {
     var inv = b.res.invoices, v = b.v, pending = b.gs.filter(function (g) { return !g.approved; }).length;
     if (!inv.length) return '<section class="panel"><h2>Review &amp; export</h2><div class="msg info">No invoices yet. Load billing files and QuickBooks lists first.</div></section>';
@@ -332,7 +345,7 @@
       (pending ? '<div class="msg warn">' + pending + ' client name' + (pending === 1 ? ' is' : 's are') + ' not approved yet. Their rows are left out until you confirm them in <a href="#" data-go="3">Match customers</a>.</div>' : '') +
       (v.errors.length ? '<div class="msg bad"><b>Fix these before exporting:</b><ul>' + v.errors.slice(0, 12).map(function (e) { return '<li>' + esc((e.inv.customer || '(no customer)') + ' ' + (e.inv.docnum ? '#' + e.inv.docnum : '') + ': ' + e.msg) + '</li>'; }).join('') + (v.errors.length > 12 ? '<li>…and ' + (v.errors.length - 12) + ' more (see the table)</li>' : '') + '</ul></div>' : '') +
       (ready ? '<div class="msg ok">All checks passed. <b>Back up your QuickBooks company file first</b>, then import with File › Utilities › Import › IIF Files.' + (v.warnings.length ? ' Look over the ' + v.warnings.length + ' warning' + (v.warnings.length === 1 ? '' : 's') + ' below.' : '') + '</div>' : '') +
-      (news.length && S.settings.newCustomers ? '<div class="msg info">New customers added to the file: ' + news.map(esc).join(', ') + '</div>' : '') +
+      (b.missing ? createdPanel(b.missing) : news.length && S.settings.newCustomers ? '<div class="msg info">New customers added to the file: ' + news.map(esc).join(', ') + '</div>' : '') +
       '<div class="row" style="margin:10px 0"><button class="btn primary" type="button" id="dlIIF"' + (ready ? '' : ' disabled') + '>Download QuickBooks .iif</button>' +
       '<button class="btn" type="button" id="dlTpl">Download as Invoice Template (.xlsx)</button><button class="btn" type="button" id="dlLog">Download review log (.csv)</button>' +
       '<span class="grow"></span><button class="btn small" type="button" id="showIIF">Preview .iif text</button></div><div id="iifPrev"></div>' +
@@ -412,7 +425,7 @@
       b.rs.skipped.forEach(function (s) { out.push([s.file, s.sheet, s.row, s.name || '', '', '', '', '', '', '', '', '', 'Left out: ' + s.reason]); });
       download('billing-review-' + today() + '.csv', out.map(function (r) { return r.map(q).join(','); }).join('\r\n'), 'text/csv');
     };
-    if ($('#showIIF')) $('#showIIF').onclick = function () { var p = $('#iifPrev'); p.innerHTML = p.innerHTML ? '' : '<pre class="iif">' + esc(B.toIIF(b.res.invoices, { newCustomers: S.settings.newCustomers }).text.replace(/\t/g, ' → ')) + '</pre>'; };
+    if ($('#showIIF')) $('#showIIF').onclick = function () { var p = $('#iifPrev'); p.innerHTML = p.innerHTML ? '' : '<pre class="iif">' + esc(B.toIIF(b.res.invoices, { newCustomers: S.settings.newCustomers, create: b.missing }).text.replace(/\t/g, ' → ')) + '</pre>'; };
   };
   var cssEsc = function (s) { return window.CSS && CSS.escape ? CSS.escape(s) : s.replace(/["\\]/g, '\\$&'); };
   var focusNextCust = function () { var n = $('[data-cust]'); if (n) n.focus(); };
@@ -420,7 +433,7 @@
 
   var exportIIF = function (b) {
     var invs = b.res.invoices;
-    var out = B.toIIF(invs, { newCustomers: S.settings.newCustomers });
+    var out = B.toIIF(invs, { newCustomers: S.settings.newCustomers, create: b.missing });
     var chk = B.checkIIF(out.text);
     if (chk.problems.length || chk.invoices !== invs.length) { toast('Self-check failed: ' + (chk.problems[0] || 'invoice count differs') + '. Nothing was downloaded.'); return; }
     download('QuickBooks_Invoices_' + today() + '.iif', new Blob([B.toAnsi(out.text)], { type: 'application/octet-stream' }));
