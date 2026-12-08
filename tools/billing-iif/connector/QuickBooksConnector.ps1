@@ -160,36 +160,79 @@ function Send-Invoices($batch) {
     foreach ($cn in @(@($i.class) + @(@($i.lines) | ForEach-Object { $_.class }))) { if ($cn -and -not $classes.ContainsKey("$cn".ToLowerInvariant()) -and -not $needClass.Contains("$cn")) { [void]$needClass.Add("$cn") } }
     foreach ($l in @($i.lines)) { if ($l.item -and -not $items.ContainsKey("$($l.item)".ToLowerInvariant()) -and -not $needItem.Contains("$($l.item)")) { $needItem["$($l.item)"] = $l } }
   }
-  if ($needCust.Count) {
-    Head "CUSTOMERS NOT IN QUICKBOOKS: $($needCust.Count)"
-    foreach ($n in $needCust) {
-      if (Ask "Create customer '$n'? (No: its invoices are skipped)") {
-        $null = Add-Path $cust $n { param($name, $par, $last) (Send "<CustomerAddRq><CustomerAdd><Name>$(X (Cut $name 41))</Name>$par</CustomerAdd></CustomerAddRq>").CustomerAddRs }
-      }
+  # income accounts (ledgers) the new items need
+  $needAcct = New-Object System.Collections.ArrayList; $noAcct = New-Object System.Collections.ArrayList
+  foreach ($n in @($needItem.Keys)) {
+    $acct = "$($needItem[$n].incomeAccount)"
+    if (-not $acct) { [void]$noAcct.Add($n); continue }
+    if (-not $accts.ContainsKey($acct.ToLowerInvariant()) -and -not $needAcct.Contains($acct)) { [void]$needAcct.Add($acct) }
+  }
+  foreach ($n in $noAcct) { $needItem.Remove($n) }
+
+  # one list of everything to create, then one answer
+  $total = $needAcct.Count + $needCust.Count + $needClass.Count + $needItem.Count
+  if ($noAcct.Count) {
+    Head "ITEMS THAT CANNOT BE CREATED: $($noAcct.Count)"
+    foreach ($n in $noAcct) { Say "  $n  (no income account set in step 4 of the billing page: its invoices are skipped)" Red }
+  }
+  $mode = 'none'
+  if ($total) {
+    Head "MISSING IN QUICKBOOKS: $total TO CREATE"
+    if ($needAcct.Count)  { Say ''; Say "  Income accounts (ledgers): $($needAcct.Count)" Cyan;  foreach ($n in $needAcct)  { Say "    + $n" White } }
+    if ($needCust.Count)  { Say ''; Say "  Customers and jobs: $($needCust.Count)" Cyan;          foreach ($n in $needCust)  { Say "    + $n" White } }
+    if ($needClass.Count) { Say ''; Say "  Classes: $($needClass.Count)" Cyan;                    foreach ($n in $needClass) { Say "    + $n" White } }
+    if ($needItem.Count)  { Say ''; Say "  Service items: $($needItem.Count)" Cyan;               foreach ($n in @($needItem.Keys)) { Say "    + $n  -> posts to '$($needItem[$n].incomeAccount)'" White } }
+    Say ''
+    Say '  If you skip: invoices whose customer or item is missing are skipped; a missing class is left off the invoice.' DarkGray
+    Write-Host ''
+    Write-Host ' ? ' -ForegroundColor Black -BackgroundColor Yellow -NoNewline; Write-Host " Create all $total now? " -ForegroundColor Yellow -NoNewline
+    Write-Host '[Y]es, all / [N]o, skip / [C]hoose one by one ' -ForegroundColor White -NoNewline
+    while ($true) {
+      $k = $null
+      try { $k = [Console]::ReadKey($true).KeyChar } catch { $k = (Read-Host)[0] }
+      if ("$k" -match '^[Yy]$') { Write-Host 'Yes, all' -ForegroundColor Green; $mode = 'all'; break }
+      if ("$k" -match '^[Nn]$') { Write-Host 'No, skip' -ForegroundColor Red; $mode = 'none'; break }
+      if ("$k" -match '^[Cc]$') { Write-Host 'Choose' -ForegroundColor Cyan; $mode = 'choose'; break }
     }
   }
-  if ($needClass.Count) {
-    Head "CLASSES NOT IN QUICKBOOKS: $($needClass.Count)"
-    foreach ($n in $needClass) {
-      if (Ask "Create class '$n'? (No: those invoices are recorded without it)") {
-        $null = Add-Path $classes $n { param($name, $par, $last) (Send "<ClassAddRq><ClassAdd><Name>$(X (Cut $name 31))</Name>$par</ClassAdd></ClassAddRq>").ClassAddRs }
+  $script:AllYes = $false
+  $want = { param($q) if ($mode -eq 'all') { $true } elseif ($mode -eq 'choose') { Ask $q } else { $false } }
+
+  if ($mode -ne 'none') {
+    if ($needAcct.Count) {
+      Head 'CREATING INCOME ACCOUNTS'
+      foreach ($n in $needAcct) {
+        if (& $want "Create income account '$n'? (No: items posting to it are not created)") {
+          $null = Add-Path $accts $n { param($name, $par, $last) (Send "<AccountAddRq><AccountAdd><Name>$(X (Cut $name 31))</Name>$par<AccountType>Income</AccountType></AccountAdd></AccountAddRq>").AccountAddRs }
+        }
       }
     }
-  }
-  if ($needItem.Count) {
-    Head "ITEMS NOT IN QUICKBOOKS: $($needItem.Count)"
-    foreach ($n in @($needItem.Keys)) {
-      $l = $needItem[$n]; $acct = "$($l.incomeAccount)"
-      if (-not $acct) { Say "  Item '$n' has no income account in the billing page: set one in step 4 there. Its invoices are skipped." Red; continue }
-      if (-not $accts.ContainsKey($acct.ToLowerInvariant())) {
-        if (-not (Ask "Item '$n' posts to income account '$acct', which is not in QuickBooks. Create the account? (No: the item and its invoices are skipped)")) { continue }
-        $okA = Add-Path $accts $acct { param($name, $par, $last) (Send "<AccountAddRq><AccountAdd><Name>$(X (Cut $name 31))</Name>$par<AccountType>Income</AccountType></AccountAdd></AccountAddRq>").AccountAddRs }
-        if (-not $okA) { continue }
+    if ($needCust.Count) {
+      Head 'CREATING CUSTOMERS'
+      foreach ($n in $needCust) {
+        if (& $want "Create customer '$n'? (No: its invoices are skipped)") {
+          $null = Add-Path $cust $n { param($name, $par, $last) (Send "<CustomerAddRq><CustomerAdd><Name>$(X (Cut $name 41))</Name>$par</CustomerAdd></CustomerAddRq>").CustomerAddRs }
+        }
       }
-      $acctName = $accts[$acct.ToLowerInvariant()]
-      if (Ask "Create service item '$n' posting to '$acctName'? (No: its invoices are skipped)") {
-        $desc = "$($l.description)"
-        $null = Add-Path $items $n { param($name, $par, $last) (Send "<ItemServiceAddRq><ItemServiceAdd><Name>$(X (Cut $name 31))</Name>$par<SalesOrPurchase><Desc>$(X (Cut $(if ($last) { $desc } else { $name }) 4000))</Desc><AccountRef><FullName>$(X $acctName)</FullName></AccountRef></SalesOrPurchase></ItemServiceAdd></ItemServiceAddRq>").ItemServiceAddRs }
+    }
+    if ($needClass.Count) {
+      Head 'CREATING CLASSES'
+      foreach ($n in $needClass) {
+        if (& $want "Create class '$n'? (No: those invoices are recorded without it)") {
+          $null = Add-Path $classes $n { param($name, $par, $last) (Send "<ClassAddRq><ClassAdd><Name>$(X (Cut $name 31))</Name>$par</ClassAdd></ClassAddRq>").ClassAddRs }
+        }
+      }
+    }
+    if ($needItem.Count) {
+      Head 'CREATING SERVICE ITEMS'
+      foreach ($n in @($needItem.Keys)) {
+        $l = $needItem[$n]; $acct = "$($l.incomeAccount)"
+        if (-not $accts.ContainsKey($acct.ToLowerInvariant())) { Say "  Item '$n' not created: income account '$acct' is not in QuickBooks. Its invoices are skipped." Yellow; continue }
+        $acctName = $accts[$acct.ToLowerInvariant()]
+        if (& $want "Create service item '$n' posting to '$acctName'? (No: its invoices are skipped)") {
+          $desc = "$($l.description)"
+          $null = Add-Path $items $n { param($name, $par, $last) (Send "<ItemServiceAddRq><ItemServiceAdd><Name>$(X (Cut $name 31))</Name>$par<SalesOrPurchase><Desc>$(X (Cut $(if ($last) { $desc } else { $name }) 4000))</Desc><AccountRef><FullName>$(X $acctName)</FullName></AccountRef></SalesOrPurchase></ItemServiceAdd></ItemServiceAddRq>").ItemServiceAddRs }
+        }
       }
     }
   }
