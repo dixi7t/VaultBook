@@ -1,0 +1,422 @@
+/* VaultBook Billing → QuickBooks Desktop IIF — screens. Uses BIIF (core.js) and XLSX (SheetJS). */
+(function () {
+  'use strict';
+  var B = window.BIIF, X = window.XLSX;
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var esc = function (s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var fmt = function (c) { return (c < 0 ? '-' : '') + '$' + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+  var today = function () { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); };
+  var KEY = { lists: 'vbBiif.lists', aliases: 'vbBiif.aliases', settings: 'vbBiif.settings', mapping: 'vbBiif.mapping', history: 'vbBiif.history' };
+  var load = function (k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v === null || v === undefined ? d : v; } catch (e) { return d; } };
+  var save = function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { toast('Could not save to this browser: ' + e.message); } };
+  var toast = function (m) { var t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('on'); }, 2600); };
+
+  var DEFAULT_SETTINGS = { invMode: 'column', fallback: 'blank', startNumber: '', yearMode: 'minus1', fixedYear: new Date().getFullYear() - 1, useYearColumn: true,
+    arAccount: 'Accounts Receivable', defaultIncome: '', terms: '', toPrint: false, toSend: false, combine: 'row', defaultDate: '', customerMessage: '', newCustomers: true };
+  var S = {
+    step: 1, sheets: [], filter: 'attention',
+    lists: load(KEY.lists, { customers: [], items: [], classes: [], ar: [], income: [], terms: [], hiddenCustomers: 0, loaded: {} }),
+    aliases: load(KEY.aliases, {}), settings: Object.assign({}, DEFAULT_SETTINGS, load(KEY.settings, {})),
+    mapping: load(KEY.mapping, {}), history: load(KEY.history, { fps: {}, docs: {} }),
+    decisions: {}, matchCache: {}, index: null, lastBuild: null
+  };
+
+  /* ---------------- derived data ---------------- */
+  var custSet = function () { var o = {}; S.lists.customers.forEach(function (c) { o[c.toUpperCase()] = 1; }); return o; };
+  var itemMap = function () { var o = {}; S.lists.items.forEach(function (i) { o[i.name.toUpperCase()] = i; }); return o; };
+  var classSet = function () { var o = {}; S.lists.classes.forEach(function (c) { o[c.toUpperCase()] = 1; }); return o; };
+  var getIndex = function () { if (!S.index) S.index = B.buildIndex(S.lists.customers); return S.index; };
+  var resetMatches = function () { S.index = null; S.matchCache = {}; };
+
+  var records = function () {
+    var all = [], skipped = [];
+    S.sheets.forEach(function (sh) {
+      if (!sh.include) return;
+      var r = B.extractRecords(sh); all = all.concat(r.records); skipped = skipped.concat(r.skipped.map(function (s) { s.file = sh.file; return s; }));
+    });
+    return { records: all, skipped: skipped };
+  };
+  var matchFor = function (raw) {
+    var k = B.aliasKey(raw);
+    if (!S.matchCache[k]) S.matchCache[k] = S.lists.customers.length ? B.matchName(raw, getIndex(), S.aliases) : { status: 'none', match: null, score: 0, why: 'Load your QuickBooks customer list (step 1)', candidates: [] };
+    return S.matchCache[k];
+  };
+  /** Unique client names with their rows, match and decision. */
+  var groups = function (recs) {
+    var by = {}, list = [];
+    recs.forEach(function (r) {
+      var k = B.aliasKey(r.rawName); if (!k) return;
+      if (!by[k]) { by[k] = { key: k, raw: r.rawName, recs: [], total: 0 }; list.push(by[k]); }
+      by[k].recs.push(r); by[k].total += r.amount;
+    });
+    list.forEach(function (g) {
+      g.match = matchFor(g.raw);
+      var d = S.decisions[g.key];
+      if (d) { g.name = d.name; g.isNew = d.isNew; g.approved = !!d.confirmed; }
+      else if (g.match.match) { g.name = g.match.match.full; g.isNew = false; g.approved = g.match.status === 'exact'; }
+      else if (S.aliases[g.key] && S.lists.customers.length) { g.name = S.aliases[g.key]; g.isNew = true; g.approved = true; g.remembered = true; }
+      else { g.name = ''; g.isNew = false; g.approved = false; }
+      g.state = g.approved ? 'ok' : g.match.status === 'none' && !g.name ? 'none' : 'likely';
+    });
+    return list;
+  };
+  var customerFor = function (gs) {
+    var by = {}; gs.forEach(function (g) { by[g.key] = g; });
+    return function (r) { var g = by[B.aliasKey(r.rawName)]; return g && g.approved ? { name: g.name, isNew: g.isNew } : { name: '', isNew: false }; };
+  };
+  var buildAll = function () {
+    var rs = records(), gs = groups(rs.records);
+    var items = {}; S.lists.items.forEach(function (i) { items[i.name.toUpperCase()] = { accnt: i.accnt, desc: i.desc }; });
+    var mapping = {}; Object.keys(S.mapping).forEach(function (k) { mapping[k] = S.mapping[k]; });
+    var res = B.buildInvoices(rs.records, { customerFor: customerFor(gs), mapping: mapping, items: items, settings: S.settings });
+    var v = B.validate(res.invoices, { customers: custSet(), items: S.lists.items.length ? itemMap() : {}, classes: classSet() }, S.history);
+    return { rs: rs, gs: gs, res: res, v: v };
+  };
+  var typesPresent = function (recs) { var o = {}; recs.forEach(function (r) { o[r.type || ''] = (o[r.type || ''] || 0) + 1; }); return o; };
+  var ensureMapping = function (types) {
+    var changed = false;
+    Object.keys(types).forEach(function (t) {
+      if (S.mapping[t]) return;
+      var d = t ? B.defaultMapping(t, S.lists.items.map(function (i) { return i.name; }), S.lists.classes) : { item: '', cls: '' };
+      S.mapping[t] = { item: d.item, cls: d.cls, desc: '' }; changed = true;
+    });
+    if (changed) save(KEY.mapping, S.mapping);
+  };
+
+  /* ---------------- file loading ---------------- */
+  var readFile = function (f) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(new Uint8Array(r.result)); }; r.onerror = function () { no(r.error); }; r.readAsArrayBuffer(f); }); };
+  var sheetRows = function (ws) {
+    if (!ws || !ws['!ref']) return [];
+    var rg = X.utils.decode_range(ws['!ref']), rows = [];
+    for (var r = rg.s.r; r <= rg.e.r; r++) {
+      var row = [];
+      for (var c = rg.s.c; c <= rg.e.c; c++) {
+        var cell = ws[X.utils.encode_cell({ r: r, c: c })], v = '';
+        if (cell) {
+          if (cell.t === 'n' && cell.z && X.SSF.is_date(cell.z)) { var p = X.SSF.parse_date_code(cell.v); v = p ? p.y + '-' + ('0' + p.m).slice(-2) + '-' + ('0' + p.d).slice(-2) : cell.v; }
+          else if (cell.t === 'd') v = cell.v;
+          else if (cell.t === 'e') v = '';
+          else v = cell.v === undefined ? '' : cell.v;
+        }
+        row.push(v);
+      }
+      rows.push(row);
+    }
+    return rows;
+  };
+  var addBilling = function (files) {
+    var jobs = Array.prototype.map.call(files, function (f) {
+      return readFile(f).then(function (bytes) {
+        var wb = X.read(bytes, { type: 'array', cellNF: true, cellDates: false });
+        var added = 0;
+        wb.SheetNames.forEach(function (n) {
+          if (/^(instructions|field reference|lists)$/i.test(n)) return;   // the template's helper tabs
+          var rows = sheetRows(wb.Sheets[n]);
+          if (!rows.some(function (r) { return r.some(function (c) { return c !== ''; }); })) return;
+          var hr = B.findHeaderRow(rows);
+          S.sheets = S.sheets.filter(function (s) { return !(s.file === f.name && s.name === n); });
+          S.sheets.push({ file: f.name, name: n, rows: rows, headerRow: hr, roles: B.detectColumns(rows[hr] || [], rows.slice(hr + 1)), sheetType: B.returnType(n) || B.returnType(f.name.replace(/\.[^.]+$/, '')), include: true });
+          added++;
+        });
+        return f.name + ': ' + added + ' sheet' + (added === 1 ? '' : 's');
+      }).catch(function (e) { return f.name + ': could not read (' + e.message + ')'; });
+    });
+    Promise.all(jobs).then(function (msgs) { toast(msgs.join(' · ')); render(); });
+  };
+  var addLists = function (files) {
+    var jobs = Array.prototype.map.call(files, function (f) {
+      return readFile(f).then(function (bytes) {
+        var L = S.lists, got = [];
+        if (/\.iif$|\.txt$/i.test(f.name)) {
+          var p = B.parseIIF(B.fromAnsi(bytes));
+          if (p.CUST) {
+            var vis = p.CUST.filter(function (c) { return c.HIDDEN !== 'Y'; });
+            L.customers = vis.map(function (c) { return B.clean(c.NAME); }).filter(Boolean); L.hiddenCustomers = p.CUST.length - vis.length;
+            var t = {}; p.CUST.forEach(function (c) { if (c.TERMS) t[B.clean(c.TERMS)] = 1; }); L.terms = Object.keys(t).sort();
+            L.loaded.customers = today(); got.push(L.customers.length + ' customers'); resetMatches();
+          }
+          if (p.INVITEM) {
+            L.items = p.INVITEM.filter(function (i) { return i.HIDDEN !== 'Y'; }).map(function (i) { return { name: B.clean(i.NAME), type: i.INVITEMTYPE, accnt: B.clean(i.ACCNT), desc: B.clean(i.DESC) }; });
+            L.loaded.items = today(); got.push(L.items.length + ' items');
+          }
+          if (p.CLASS) { L.classes = p.CLASS.filter(function (c) { return c.HIDDEN !== 'Y'; }).map(function (c) { return B.clean(c.NAME); }); L.loaded.classes = today(); got.push(L.classes.length + ' classes'); }
+          if (p.ACCNT) {
+            L.ar = p.ACCNT.filter(function (a) { return a.ACCNTTYPE === 'AR'; }).map(function (a) { return B.clean(a.NAME); });
+            L.income = p.ACCNT.filter(function (a) { return /^(INC|EXINC)$/.test(a.ACCNTTYPE); }).map(function (a) { return B.clean(a.NAME); });
+            L.loaded.accounts = today(); got.push(p.ACCNT.length + ' accounts');
+          }
+          if (p.TERMS) { L.terms = p.TERMS.map(function (t) { return B.clean(t.NAME); }); got.push(L.terms.length + ' terms'); }
+        } else {
+          var wb = X.read(bytes, { type: 'array' }), names = [];
+          wb.SheetNames.forEach(function (n) { names = names.concat(B.customersFromRows(sheetRows(wb.Sheets[n]))); });
+          if (names.length) { L.customers = names; L.loaded.customers = today(); got.push(names.length + ' customers'); resetMatches(); }
+        }
+        return f.name + ': ' + (got.join(', ') || 'no customer, item or class list found');
+      });
+    });
+    Promise.all(jobs).then(function (msgs) { save(KEY.lists, S.lists); S.mapping = {}; save(KEY.mapping, S.mapping); toast(msgs.join(' · ')); render(); })
+      .catch(function (e) { toast('Could not read: ' + e.message); });
+  };
+  var download = function (name, data, type) {
+    var blob = data instanceof Blob ? data : new Blob([data], { type: type || 'application/octet-stream' });
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  };
+  var dropZone = function (el, input, cb) {
+    el.addEventListener('click', function () { input.value = ''; input.click(); });
+    el.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.value = ''; input.click(); } });
+    el.addEventListener('dragover', function (e) { e.preventDefault(); el.classList.add('over'); });
+    el.addEventListener('dragleave', function () { el.classList.remove('over'); });
+    el.addEventListener('drop', function (e) { e.preventDefault(); el.classList.remove('over'); cb(e.dataTransfer.files); });
+    input.onchange = function () { cb(input.files); };
+  };
+
+  /* ---------------- rendering ---------------- */
+  var STEPS = ['Load files', 'Check columns', 'Match customers', 'Items & settings', 'Review & export'];
+  var fillDatalists = function () {
+    var opt = function (arr) { return arr.map(function (v) { return '<option value="' + esc(v) + '">'; }).join(''); };
+    $('#dl-cust').innerHTML = opt(S.lists.customers);
+    $('#dl-item').innerHTML = opt(S.lists.items.map(function (i) { return i.name; }));
+    $('#dl-class').innerHTML = opt(S.lists.classes);
+    $('#dl-ar').innerHTML = opt(S.lists.ar.length ? S.lists.ar : ['Accounts Receivable']);
+    $('#dl-terms').innerHTML = opt(S.lists.terms.concat(['Due on receipt', 'Net 15', 'Net 30', 'Net 60']).filter(function (v, i, a) { return a.indexOf(v) === i; }));
+    var inc = S.lists.income.length ? S.lists.income : S.lists.items.map(function (i) { return i.accnt; }).filter(function (v, i, a) { return v && a.indexOf(v) === i; });
+    $('#dl-inc').innerHTML = opt(inc);
+  };
+  var render = function () {
+    var b = buildAll(); S.lastBuild = b;
+    ensureMapping(typesPresent(b.rs.records));
+    var attention = b.gs.filter(function (g) { return !g.approved; }).length;
+    $('#steps').innerHTML = STEPS.map(function (s, i) {
+      var badge = i === 2 && attention ? '<span class="badge warn">' + attention + '</span>' : i === 4 && b.res.invoices.length ? '<span class="badge ' + (b.v.errors.length ? 'bad' : 'ok') + '">' + b.res.invoices.length + '</span>' : '';
+      return '<button type="button" data-step="' + (i + 1) + '"' + (S.step === i + 1 ? ' aria-current="step"' : '') + '><span class="n">' + (i + 1) + '</span>' + s + badge + '</button>';
+    }).join('');
+    var m = $('#main');
+    m.innerHTML = [stepFiles, stepColumns, stepMatch, stepSettings, stepExport][S.step - 1](b);
+    var nav = '<div class="footer-nav">' + (S.step > 1 ? '<button class="btn" type="button" data-go="' + (S.step - 1) + '">← Back</button>' : '<span></span>') +
+      (S.step < 5 ? '<button class="btn primary" type="button" data-go="' + (S.step + 1) + '">Next: ' + STEPS[S.step] + ' →</button>' : '') + '</div>';
+    m.insertAdjacentHTML('beforeend', nav);
+    wire(b);
+  };
+
+  var stepFiles = function () {
+    var L = S.lists;
+    var listRow = function (label, n, when, extra) { return '<tr><td>' + label + '</td><td class="num">' + (n ? n.toLocaleString() : '<span class="badge warn">not loaded</span>') + '</td><td class="muted">' + (when ? 'loaded ' + esc(when) : '') + (extra || '') + '</td></tr>'; };
+    return '<section class="panel"><div class="grid2">' +
+      '<div><h2>1. Billing data</h2><p class="hint">Your Excel or CSV files of fees to bill (any layout, any number of sheets), or the filled QuickBooks Invoice Template.</p>' +
+      '<div class="drop" id="dropBilling" tabindex="0" role="button">Drop files here or <b>choose files</b><div class="hint">.xlsx · .xls · .csv</div></div>' +
+      (S.sheets.length ? '<table class="t" style="margin-top:12px"><tr><th>File</th><th>Sheet</th><th class="num">Rows</th><th></th></tr>' + S.sheets.map(function (s, i) {
+        return '<tr><td>' + esc(s.file) + '</td><td>' + esc(s.name) + '</td><td class="num">' + Math.max(0, s.rows.length - s.headerRow - 1) + '</td><td><button class="btn small" type="button" data-rmsheet="' + i + '">Remove</button></td></tr>';
+      }).join('') + '</table>' : '') + '</div>' +
+      '<div><h2>2. QuickBooks lists</h2><p class="hint">In QuickBooks Desktop: File › Utilities › Export › Lists to IIF Files. Export the Customer, Item and Class lists (one file or several). They are kept in this browser, so you load them once and refresh when you add customers.</p>' +
+      '<div class="drop" id="dropLists" tabindex="0" role="button">Drop .IIF exports here or <b>choose files</b><div class="hint">.iif · or a customer list .csv / .xlsx</div></div>' +
+      '<table class="t" style="margin-top:12px"><tr><th>List</th><th class="num">Count</th><th></th></tr>' +
+      listRow('Customers &amp; jobs', L.customers.length, L.loaded.customers, L.hiddenCustomers ? ' · ' + L.hiddenCustomers + ' inactive skipped' : '') +
+      listRow('Items', L.items.length, L.loaded.items) + listRow('Classes', L.classes.length, L.loaded.classes) +
+      '</table>' + (L.customers.length || L.items.length ? '<div class="row" style="margin-top:8px"><button class="btn small" type="button" id="clearLists">Clear QuickBooks lists</button></div>' : '') +
+      '</div></div></section>' +
+      '<section class="panel"><h2>Remembered matches</h2><p class="hint">Every customer you confirm is remembered, so the same client name matches automatically next time. ' + Object.keys(S.aliases).length + ' remembered.</p>' +
+      '<div class="row"><button class="btn small" type="button" id="aliasExport">Export remembered matches</button><button class="btn small" type="button" id="aliasImport">Import…</button><button class="btn small" type="button" id="aliasClear">Forget all</button></div></section>';
+  };
+
+  var stepColumns = function (b) {
+    if (!S.sheets.length) return '<section class="panel"><h2>Check columns</h2><div class="msg info">Load a billing file in step 1 first.</div></section>';
+    var roleOpts = function (sel) { return '<option value="">— ignore —</option>' + B.ROLES.filter(function (r) { return r.key !== 'check'; }).map(function (r) { return '<option value="' + r.key + '"' + (sel === r.key ? ' selected' : '') + '>' + esc(r.label) + '</option>'; }).join(''); };
+    var typeOpts = function (sel) { return '<option value="">— none / from a column —</option>' + B.RETURN_TYPES.map(function (t) { return '<option value="' + esc(t.key) + '"' + (sel === t.key ? ' selected' : '') + '>' + esc(t.label) + '</option>'; }).join(''); };
+    var skipped = b.rs.skipped;
+    return '<section class="panel"><h2>Check columns</h2><p class="hint">The tool guessed what each column holds. Fix any column with the dropdown above it. A sheet needs a client name and an amount; the return type can come from a column or from the sheet.</p>' +
+      S.sheets.map(function (s, i) {
+        var hdr = s.rows[s.headerRow] || [], ncol = Math.max(hdr.length, s.roles.length), data = s.rows.slice(s.headerRow + 1, s.headerRow + 7);
+        var need = (s.roles.indexOf('name') < 0 && !(s.roles.indexOf('first') >= 0 && s.roles.indexOf('last') >= 0)) ? 'no client name column' : s.roles.indexOf('amount') < 0 && !(s.roles.indexOf('qty') >= 0 && s.roles.indexOf('rate') >= 0) ? 'no amount column' : '';
+        var n = b.rs.records.filter(function (r) { return r.sheet === s.name && r.file === s.file; }).length;
+        var cols = []; for (var c = 0; c < ncol; c++) cols.push(c);
+        return '<div class="sheet' + (s.include ? '' : ' off') + '"><div class="head">' +
+          '<label><input type="checkbox" data-inc="' + i + '"' + (s.include ? ' checked' : '') + '> <span class="name">' + esc(s.name) + '</span></label><span class="muted">' + esc(s.file) + '</span>' +
+          '<label class="muted">Header row <input type="number" min="1" style="width:64px" data-hr="' + i + '" value="' + (s.headerRow + 1) + '"></label>' +
+          '<label class="muted">Return type for this sheet <select data-stype="' + i + '">' + typeOpts(s.sheetType) + '</select></label>' +
+          '<span class="grow"></span>' + (need ? '<span class="badge bad">' + need + '</span>' : '<span class="badge ok">' + n + ' rows to bill</span>') + '</div>' +
+          '<div class="body"><table class="t"><tr>' + cols.map(function (c) { return '<th><select aria-label="Column ' + (c + 1) + ' holds" data-role="' + i + ':' + c + '">' + roleOpts(s.roles[c] || '') + '</select><div class="muted" style="font-weight:400;margin-top:3px">' + esc(B.cleanHeader(hdr[c]) || '(no header)') + '</div></th>'; }).join('') + '</tr>' +
+          data.map(function (r) { return '<tr>' + cols.map(function (c) { var v = r[c]; return '<td>' + esc(v instanceof Date ? v.toLocaleDateString() : v) + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div></div>';
+      }).join('') +
+      (skipped.length ? '<h3>Rows left out (' + skipped.length + ')</h3><div class="scroll" style="max-height:220px"><table class="t"><tr><th>Sheet</th><th>Row</th><th>Client</th><th>Why</th></tr>' + skipped.map(function (s) { return '<tr><td>' + esc(s.sheet) + '</td><td>' + s.row + '</td><td>' + esc(s.name || '') + '</td><td>' + esc(s.reason) + '</td></tr>'; }).join('') + '</table></div>' : '') +
+      '</section>';
+  };
+
+  var stepMatch = function (b) {
+    if (!b.gs.length) return '<section class="panel"><h2>Match customers</h2><div class="msg info">No billing rows yet. Load a billing file in step 1 and check its columns in step 2.</div></section>';
+    var gs = b.gs, cnt = { attention: 0, likely: 0, none: 0, ok: 0 };
+    gs.forEach(function (g) { cnt[g.state]++; if (!g.approved) cnt.attention++; });
+    var f = S.filter, shown = gs.filter(function (g) { return f === 'all' || (f === 'attention' ? !g.approved : g.state === f); });
+    var order = { none: 0, likely: 1, ok: 2 }; shown.sort(function (a, b2) { return order[a.state] - order[b2.state] || a.raw.localeCompare(b2.raw); });
+    var cs = custSet();
+    var bulk = gs.filter(function (g) { return !g.approved && g.name && !g.isNew && g.match.score >= 85 && !S.decisions[g.key]; }).length;
+    return '<section class="panel"><h2>Match customers</h2><p class="hint">Each client name from your files, matched to your QuickBooks customers and jobs. Exact matches are approved automatically. Confirm the likely ones, and choose a customer (or create one) for the rest. Type in the box to search all ' + S.lists.customers.length.toLocaleString() + ' customers and jobs.</p>' +
+      (S.lists.customers.length ? '' : '<div class="msg warn">Your QuickBooks customer list is not loaded, so nothing can be matched. Load it in step 1.</div>') +
+      '<div class="stat"><div><b>' + gs.length + '</b>client names</div><div><b style="color:var(--ok)">' + cnt.ok + '</b>approved</div><div><b style="color:#b07d00">' + cnt.likely + '</b>to confirm</div><div><b style="color:var(--bad)">' + cnt.none + '</b>no match</div></div>' +
+      '<div class="row"><div class="filters" role="group" aria-label="Show">' + [['attention', 'Needs attention (' + cnt.attention + ')'], ['likely', 'Likely (' + cnt.likely + ')'], ['none', 'No match (' + cnt.none + ')'], ['ok', 'Approved (' + cnt.ok + ')'], ['all', 'All (' + gs.length + ')']].map(function (x) { return '<button type="button" data-filter="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div><span class="grow"></span>' +
+      (bulk ? '<button class="btn small" type="button" id="bulkOk">Confirm all ' + bulk + ' likely matches scoring 85+</button>' : '') + '</div>' +
+      (shown.length ? '<div class="scroll"><table class="t"><tr><th style="width:24%">Name in your file</th><th class="num">Rows</th><th class="num">Amount</th><th style="width:40%">QuickBooks customer:job</th><th>Score</th><th></th></tr>' + shown.map(function (g) {
+        var inList = g.name && cs[g.name.toUpperCase()];
+        var badge = g.approved ? (g.isNew ? '<span class="badge info">new customer</span>' : '<span class="badge ok">approved</span>') : g.match.status === 'none' && !g.name ? '<span class="badge bad">no match</span>' : '<span class="badge warn">' + g.match.score + '%</span>';
+        var others = g.match.candidates.filter(function (c) { return c.full !== g.name; }).slice(0, 3);
+        return '<tr class="st-' + g.state + '"><td><b>' + esc(g.raw) + '</b><div class="cands">' + esc(g.recs.map(function (r) { return r.sheet; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(', ')) + '</div></td>' +
+          '<td class="num">' + g.recs.length + '</td><td class="num">' + fmt(g.total) + '</td>' +
+          '<td><input type="text" class="wide" list="dl-cust" data-cust="' + esc(g.key) + '" value="' + esc(g.name) + '" placeholder="Search customers or type a new name" aria-label="QuickBooks customer for ' + esc(g.raw) + '">' +
+          (g.name && !inList && S.lists.customers.length ? '<div class="cands"><span class="new-tag">Not in QuickBooks: will be created as a new customer.</span> For a job use PARENT:JOB.</div>' : '') +
+          (g.match.match && !g.approved && g.name === g.match.match.full ? '<div class="cands">' + esc(g.match.why) + '</div>' : '') +
+          (others.length && !g.approved ? '<div class="cands">Other close names: ' + others.map(function (c) { return '<a data-pick="' + esc(g.key) + '" data-name="' + esc(c.full) + '">' + esc(c.full) + '</a> (' + c.score + '%)'; }).join(' · ') + '</div>' : '') +
+          (!g.name && !g.approved ? '<div class="cands"><a data-pick="' + esc(g.key) + '" data-name="' + esc(g.raw.toUpperCase()) + '">Use "' + esc(g.raw.toUpperCase()) + '" as a new customer</a></div>' : '') + '</td>' +
+          '<td>' + badge + '</td><td>' + (g.approved ? '<button class="btn small" type="button" data-unok="' + esc(g.key) + '">Change</button>' : '<button class="btn small ok" type="button" data-ok="' + esc(g.key) + '"' + (g.name ? '' : ' disabled') + '>' + (g.name && !inList && S.lists.customers.length ? 'Create' : 'Confirm') + '</button>') + '</td></tr>';
+      }).join('') + '</table></div>' : '<div class="msg ok">Nothing here. ' + (f === 'attention' ? 'Every client name is approved.' : '') + '</div>') +
+      '</section>';
+  };
+
+  var stepSettings = function (b) {
+    var st = S.settings, types = typesPresent(b.rs.records), items = itemMap();
+    var keys = Object.keys(types).sort(function (a, c) { return (a === '') - (c === '') || a.localeCompare(c); });
+    var typeLabel = function (k) { var t = B.RETURN_TYPES.filter(function (x) { return x.key === k; })[0]; return t ? t.label : k || '(no return type found)'; };
+    var mapRows = keys.map(function (k) {
+      var mp = S.mapping[k] || { item: '', cls: '', desc: '' }, it = items[(mp.item || '').toUpperCase()];
+      var year = st.yearMode === 'fixed' ? st.fixedYear : (st.yearMode === 'same' ? new Date().getFullYear() : new Date().getFullYear() - 1);
+      var preview = B.describe(mp.desc || (it && it.desc) || ((k || 'Tax') + ' tax return preparation for {year}'), year, k);
+      return '<tr><td><b>' + esc(typeLabel(k)) + '</b><div class="cands">' + types[k] + ' rows</div></td>' +
+        '<td><input type="text" list="dl-item" data-map="' + esc(k) + ':item" value="' + esc(mp.item) + '" placeholder="Item"></td>' +
+        '<td><input type="text" list="dl-class" data-map="' + esc(k) + ':cls" value="' + esc(mp.cls) + '" placeholder="Class"></td>' +
+        '<td><input type="text" class="wide" data-map="' + esc(k) + ':desc" value="' + esc(mp.desc) + '" placeholder="' + esc(it && it.desc ? 'Item description: ' + it.desc : 'e.g. Tax return preparation for {year}') + '"><div class="cands">Line reads: “' + esc(preview) + '”' + (it ? ' · income account ' + esc(it.accnt || '—') : '') + '</div></td></tr>';
+    }).join('');
+    var radio = function (name, val, label) { return '<label><input type="radio" name="' + name + '" value="' + val + '"' + (String(st[name]) === String(val) ? ' checked' : '') + '> ' + label + '</label>'; };
+    var hasDocCol = b.rs.records.some(function (r) { return r.docnum; });
+    return '<section class="panel"><h2>Return type → QuickBooks item and class</h2><p class="hint">Each billing row becomes an invoice line with this item and class. Leave Description blank to use the item\'s own description; "For CY" gets the tax year added. You can also write your own with {year} and {type}. A column in your file for item, class or description overrides these.</p>' +
+      (keys.length ? '<table class="t"><tr><th>Return type</th><th>Item</th><th>Class</th><th>Description</th></tr>' + mapRows + '</table>' : '<div class="msg info">No billing rows yet.</div>') + '</section>' +
+      '<section class="panel"><h2>Invoice settings</h2><p class="hint">Saved in this browser for next time.</p><div class="kv">' +
+      '<label>Invoice number</label><div class="radio">' + radio('invMode', 'column', 'Use the Invoice # column in my file' + (hasDocCol ? ' <span class="badge ok">found</span>' : ' <span class="badge">not in these files</span>')) + radio('invMode', 'start', 'Number them myself from a starting number') + radio('invMode', 'blank', 'Leave blank (QuickBooks invoices will have no number)') + '</div>' +
+      (st.invMode === 'column' ? '<label>When a row has no Invoice #</label><div class="radio">' + radio('fallback', 'blank', 'Leave blank') + radio('fallback', 'start', 'Number it from the starting number') + '</div>' : '') +
+      (st.invMode === 'start' || (st.invMode === 'column' && st.fallback === 'start') ? '<label for="sStart">Starting number</label><div class="row"><input type="text" id="sStart" data-set="startNumber" value="' + esc(st.startNumber) + '" placeholder="e.g. 5001 or INV-0101" style="width:180px"><span class="hint">Your next unused QuickBooks invoice number. Counts up and is remembered after each export.</span></div>' : '') +
+      '<label>Tax year in descriptions</label><div class="radio">' + radio('yearMode', 'minus1', 'Invoice date year minus 1 (a return billed in 2026 is for 2025)') + radio('yearMode', 'same', 'Same year as the invoice date') + radio('yearMode', 'fixed', 'This year: <input type="number" data-set="fixedYear" value="' + esc(st.fixedYear) + '" style="width:90px">') +
+      '<label><input type="checkbox" data-setb="useYearColumn"' + (st.useYearColumn ? ' checked' : '') + '> Use a Tax Year column when my file has one</label></div>' +
+      '<label for="sAR">A/R account</label><input type="text" id="sAR" list="dl-ar" data-set="arAccount" value="' + esc(st.arAccount) + '">' +
+      '<label for="sInc">Income account if an item has none</label><input type="text" id="sInc" list="dl-inc" data-set="defaultIncome" value="' + esc(st.defaultIncome) + '" placeholder="Normally blank: each item\'s own income account is used">' +
+      '<label for="sTerms">Terms</label><input type="text" id="sTerms" list="dl-terms" data-set="terms" value="' + esc(st.terms) + '" placeholder="Blank = customer\'s default terms">' +
+      '<label for="sDate">Date for rows without one</label><input type="date" id="sDate" data-set="defaultDate" value="' + esc(st.defaultDate) + '">' +
+      '<label>Rows to invoices</label><div class="radio">' + radio('combine', 'row', 'One invoice per row') + radio('combine', 'customerDate', 'Combine rows for the same customer and date into one invoice') + '<span class="hint">Rows with the same Invoice # always become one invoice.</span></div>' +
+      '<label for="sMsg">Customer message</label><input type="text" id="sMsg" class="wide" data-set="customerMessage" value="' + esc(st.customerMessage) + '" placeholder="Optional, printed on every invoice (must exist in QuickBooks)">' +
+      '<label>Flags</label><div class="radio"><label><input type="checkbox" data-setb="toPrint"' + (st.toPrint ? ' checked' : '') + '> Mark invoices “To be printed”</label><label><input type="checkbox" data-setb="toSend"' + (st.toSend ? ' checked' : '') + '> Mark invoices “To be e-mailed”</label>' +
+      '<label><input type="checkbox" data-setb="newCustomers"' + (st.newCustomers ? ' checked' : '') + '> Add new customers to the .iif file</label></div>' +
+      '</div></section>';
+  };
+
+  var stepExport = function (b) {
+    var inv = b.res.invoices, v = b.v, pending = b.gs.filter(function (g) { return !g.approved; }).length;
+    if (!inv.length) return '<section class="panel"><h2>Review &amp; export</h2><div class="msg info">No invoices yet. Load billing files and QuickBooks lists first.</div></section>';
+    var errBy = {}, warnBy = {};
+    v.errors.forEach(function (e) { (errBy[e.index] = errBy[e.index] || []).push(e.msg); });
+    v.warnings.forEach(function (e) { (warnBy[e.index] = warnBy[e.index] || []).push(e.msg); });
+    var total = inv.reduce(function (s, i) { return s + i.total; }, 0), news = inv.filter(function (i) { return i.isNew; }).map(function (i) { return i.customer; }).filter(function (x, i, a) { return a.indexOf(x) === i; });
+    var lines = inv.reduce(function (s, i) { return s + i.lines.length; }, 0);
+    var ready = !v.errors.length && !pending;
+    var rows = inv.map(function (i, k) {
+      var cls = errBy[k] ? 'st-none' : warnBy[k] ? 'st-likely' : 'st-ok';
+      return i.lines.map(function (l, j) {
+        return '<tr class="' + cls + '"><td>' + (j ? '' : esc(i.docnum || '—') + (i.docFrom === 'auto' ? ' <span class="badge">auto</span>' : '')) + '</td><td>' + (j ? '' : esc(B.qbDate(i.date))) + '</td>' +
+          '<td>' + (j ? '' : esc(i.customer || '(not chosen)') + (i.isNew ? ' <span class="new-tag">NEW</span>' : '')) + '</td><td>' + esc(l.item) + '</td><td>' + esc(l.cls) + '</td><td>' + esc(l.desc) + '</td><td class="num">' + fmt(l.amount) + '</td>' +
+          '<td>' + (j ? '' : (errBy[k] || []).map(function (m) { return '<div class="badge bad" style="white-space:normal">' + esc(m) + '</div>'; }).join('') + (warnBy[k] || []).map(function (m) { return '<div class="badge warn" style="white-space:normal">' + esc(m) + '</div>'; }).join('')) + '</td></tr>';
+      }).join('');
+    }).join('');
+    return '<section class="panel"><h2>Review &amp; export</h2>' +
+      '<div class="stat"><div><b>' + inv.length + '</b>invoices</div><div><b>' + lines + '</b>lines</div><div><b>' + fmt(total) + '</b>total</div><div><b>' + news.length + '</b>new customers</div><div><b style="color:' + (v.errors.length ? 'var(--bad)' : 'var(--ok)') + '">' + v.errors.length + '</b>problems</div><div><b style="color:var(--warn)">' + v.warnings.length + '</b>warnings</div></div>' +
+      (pending ? '<div class="msg warn">' + pending + ' client name' + (pending === 1 ? ' is' : 's are') + ' not approved yet. Their rows are left out until you confirm them in <a href="#" data-go="3">Match customers</a>.</div>' : '') +
+      (v.errors.length ? '<div class="msg bad"><b>Fix these before exporting:</b><ul>' + v.errors.slice(0, 12).map(function (e) { return '<li>' + esc((e.inv.customer || '(no customer)') + ' ' + (e.inv.docnum ? '#' + e.inv.docnum : '') + ': ' + e.msg) + '</li>'; }).join('') + (v.errors.length > 12 ? '<li>…and ' + (v.errors.length - 12) + ' more (see the table)</li>' : '') + '</ul></div>' : '') +
+      (ready ? '<div class="msg ok">All checks passed. <b>Back up your QuickBooks company file first</b>, then import with File › Utilities › Import › IIF Files.' + (v.warnings.length ? ' Look over the ' + v.warnings.length + ' warning' + (v.warnings.length === 1 ? '' : 's') + ' below.' : '') + '</div>' : '') +
+      (news.length && S.settings.newCustomers ? '<div class="msg info">New customers added to the file: ' + news.map(esc).join(', ') + '</div>' : '') +
+      '<div class="row" style="margin:10px 0"><button class="btn primary" type="button" id="dlIIF"' + (ready ? '' : ' disabled') + '>Download QuickBooks .iif</button>' +
+      '<button class="btn" type="button" id="dlTpl">Download as Invoice Template (.xlsx)</button><button class="btn" type="button" id="dlLog">Download review log (.csv)</button>' +
+      '<span class="grow"></span><button class="btn small" type="button" id="showIIF">Preview .iif text</button></div><div id="iifPrev"></div>' +
+      '<div class="scroll"><table class="t"><tr><th>Invoice #</th><th>Date</th><th>Customer:Job</th><th>Item</th><th>Class</th><th>Description</th><th class="num">Amount</th><th>Checks</th></tr>' + rows + '</table></div></section>';
+  };
+
+  /* ---------------- events ---------------- */
+  var decide = function (key, name, confirmed) {
+    name = B.clean(name);
+    var isNew = !!name && !!S.lists.customers.length && !custSet()[name.toUpperCase()];
+    var hit = S.lists.customers.filter(function (c) { return c.toUpperCase() === name.toUpperCase(); })[0];
+    if (hit) name = hit;
+    S.decisions[key] = { name: name, isNew: isNew, confirmed: !!confirmed && !!name };
+    if (confirmed && name) { S.aliases[key] = name; save(KEY.aliases, S.aliases); }
+  };
+  var wire = function (b) {
+    $$('[data-step]').forEach(function (el) { el.onclick = function () { S.step = +el.dataset.step; render(); window.scrollTo(0, 0); }; });
+    $$('[data-go]').forEach(function (el) { el.onclick = function (e) { e.preventDefault(); S.step = +el.dataset.go; render(); window.scrollTo(0, 0); }; });
+    if ($('#dropBilling')) dropZone($('#dropBilling'), $('#fileBilling'), addBilling);
+    if ($('#dropLists')) dropZone($('#dropLists'), $('#fileLists'), addLists);
+    $$('[data-rmsheet]').forEach(function (el) { el.onclick = function () { S.sheets.splice(+el.dataset.rmsheet, 1); render(); }; });
+    if ($('#clearLists')) $('#clearLists').onclick = function () { S.lists = { customers: [], items: [], classes: [], ar: [], income: [], terms: [], hiddenCustomers: 0, loaded: {} }; save(KEY.lists, S.lists); resetMatches(); fillDatalists(); render(); };
+    if ($('#aliasExport')) $('#aliasExport').onclick = function () { download('remembered-matches.json', JSON.stringify(S.aliases, null, 1), 'application/json'); };
+    if ($('#aliasImport')) { $('#aliasImport').onclick = function () { $('#fileAlias').value = ''; $('#fileAlias').click(); }; $('#fileAlias').onchange = function () {
+      var f = this.files[0]; if (!f) return; f.text().then(function (t) { var o = JSON.parse(t), n = 0; Object.keys(o).forEach(function (k) { if (typeof o[k] === 'string') { S.aliases[k] = o[k]; n++; } }); save(KEY.aliases, S.aliases); S.matchCache = {}; toast(n + ' remembered matches imported'); render(); }).catch(function () { toast('That file is not a remembered-matches export'); });
+    }; }
+    if ($('#aliasClear')) $('#aliasClear').onclick = function () { if (!confirmInline(this, 'Click again to forget all')) return; S.aliases = {}; save(KEY.aliases, S.aliases); S.matchCache = {}; render(); };
+    // columns
+    $$('[data-inc]').forEach(function (el) { el.onchange = function () { S.sheets[+el.dataset.inc].include = el.checked; render(); }; });
+    $$('[data-hr]').forEach(function (el) { el.onchange = function () { var s = S.sheets[+el.dataset.hr], v = Math.max(1, Math.min(s.rows.length, +el.value || 1)) - 1; s.headerRow = v; s.roles = B.detectColumns(s.rows[v] || [], s.rows.slice(v + 1)); render(); }; });
+    $$('[data-stype]').forEach(function (el) { el.onchange = function () { S.sheets[+el.dataset.stype].sheetType = el.value; render(); }; });
+    $$('[data-role]').forEach(function (el) { el.onchange = function () { var p = el.dataset.role.split(':'), s = S.sheets[+p[0]], c = +p[1]; if (el.value) s.roles = s.roles.map(function (r) { return r === el.value ? '' : r; }); while (s.roles.length <= c) s.roles.push(''); s.roles[c] = el.value; render(); }; });
+    // matching
+    $$('[data-filter]').forEach(function (el) { el.onclick = function () { S.filter = el.dataset.filter; render(); }; });
+    $$('[data-cust]').forEach(function (el) {
+      el.onchange = function () { decide(el.dataset.cust, el.value, false); render(); var n = $('[data-cust="' + cssEsc(el.dataset.cust) + '"]'); if (n) n.focus(); };
+      el.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); decide(el.dataset.cust, el.value, true); render(); focusNextCust(); } };
+    });
+    $$('[data-ok]').forEach(function (el) { el.onclick = function () { var i = $('[data-cust="' + cssEsc(el.dataset.ok) + '"]'); decide(el.dataset.ok, i ? i.value : '', true); render(); focusNextCust(); }; });
+    $$('[data-unok]').forEach(function (el) { el.onclick = function () { var k = el.dataset.unok, g = b.gs.filter(function (x) { return x.key === k; })[0]; S.decisions[k] = { name: g ? g.name : '', isNew: g ? g.isNew : false, confirmed: false }; if (S.filter === 'ok') S.filter = 'all'; render(); }; });
+    $$('[data-pick]').forEach(function (el) { el.onclick = function () { decide(el.dataset.pick, el.dataset.name, false); render(); }; });
+    if ($('#bulkOk')) $('#bulkOk').onclick = function () { b.gs.forEach(function (g) { if (!g.approved && g.name && !g.isNew && g.match.score >= 85 && !S.decisions[g.key]) decide(g.key, g.name, true); }); render(); };
+    // settings
+    $$('[data-map]').forEach(function (el) { el.onchange = function () { var p = el.dataset.map.split(':'), k = p.slice(0, -1).join(':'), f = p[p.length - 1]; S.mapping[k] = S.mapping[k] || { item: '', cls: '', desc: '' }; S.mapping[k][f] = B.clean(el.value); save(KEY.mapping, S.mapping); render(); }; });
+    $$('input[type=radio]').forEach(function (el) { el.onchange = function () { S.settings[el.name] = el.value; save(KEY.settings, S.settings); render(); }; });
+    $$('[data-set]').forEach(function (el) { el.onchange = function () { S.settings[el.dataset.set] = el.type === 'number' ? +el.value : B.clean(el.value); save(KEY.settings, S.settings); render(); }; });
+    $$('[data-setb]').forEach(function (el) { el.onchange = function () { S.settings[el.dataset.setb] = el.checked; save(KEY.settings, S.settings); render(); }; });
+    // export
+    if ($('#dlIIF')) $('#dlIIF').onclick = function () { exportIIF(b); };
+    if ($('#dlTpl')) $('#dlTpl').onclick = function () {
+      var ws = X.utils.aoa_to_sheet(B.toTemplateRows(b.res.invoices)), wb = X.utils.book_new();
+      ws['!cols'] = B.TEMPLATE_COLUMNS.map(function (h) { return { wch: /Customer|Description/.test(h) ? 40 : 14 }; });
+      X.utils.book_append_sheet(wb, ws, 'Invoices'); X.writeFile(wb, 'QuickBooks_Invoices_' + today() + '.xlsx');
+    };
+    if ($('#dlLog')) $('#dlLog').onclick = function () {
+      var q = function (s) { s = String(s === null || s === undefined ? '' : s); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+      var out = [['File', 'Sheet', 'Row', 'Name in file', 'QuickBooks customer', 'New customer', 'Match score', 'Invoice #', 'Date', 'Item', 'Class', 'Amount', 'Problems']];
+      b.res.invoices.forEach(function (inv, k) {
+        var probs = b.v.errors.concat(b.v.warnings).filter(function (e) { return e.index === k; }).map(function (e) { return e.msg; }).join('; ');
+        inv.lines.forEach(function (l) { var r = l.rec, m = matchFor(r.rawName); out.push([r.file, r.sheet, r.row, r.rawName, inv.customer, inv.isNew ? 'Y' : '', m.score, inv.docnum, B.qbDate(inv.date), l.item, l.cls, B.money(l.amount), probs]); });
+      });
+      b.rs.skipped.forEach(function (s) { out.push([s.file, s.sheet, s.row, s.name || '', '', '', '', '', '', '', '', '', 'Left out: ' + s.reason]); });
+      download('billing-review-' + today() + '.csv', out.map(function (r) { return r.map(q).join(','); }).join('\r\n'), 'text/csv');
+    };
+    if ($('#showIIF')) $('#showIIF').onclick = function () { var p = $('#iifPrev'); p.innerHTML = p.innerHTML ? '' : '<pre class="iif">' + esc(B.toIIF(b.res.invoices, { newCustomers: S.settings.newCustomers }).text.replace(/\t/g, ' → ')) + '</pre>'; };
+  };
+  var cssEsc = function (s) { return window.CSS && CSS.escape ? CSS.escape(s) : s.replace(/["\\]/g, '\\$&'); };
+  var focusNextCust = function () { var n = $('[data-cust]'); if (n) n.focus(); };
+  var confirmInline = function (btn, msg) { if (btn.dataset.armed) return true; btn.dataset.armed = '1'; btn.textContent = msg; setTimeout(function () { delete btn.dataset.armed; }, 4000); return false; };
+
+  var exportIIF = function (b) {
+    var invs = b.res.invoices;
+    var out = B.toIIF(invs, { newCustomers: S.settings.newCustomers });
+    var chk = B.checkIIF(out.text);
+    if (chk.problems.length || chk.invoices !== invs.length) { toast('Self-check failed: ' + (chk.problems[0] || 'invoice count differs') + '. Nothing was downloaded.'); return; }
+    download('QuickBooks_Invoices_' + today() + '.iif', new Blob([B.toAnsi(out.text)], { type: 'application/octet-stream' }));
+    var stamp = new Date().toLocaleDateString('en-US');
+    invs.forEach(function (i) { S.history.fps[B.fingerprint(i)] = stamp; if (i.docnum) S.history.docs[i.docnum.toUpperCase()] = stamp; });
+    save(KEY.history, S.history);
+    b.gs.forEach(function (g) { if (g.approved && g.name) S.aliases[g.key] = g.name; }); save(KEY.aliases, S.aliases);
+    if (b.res.nextNumber !== undefined && b.res.nextNumber !== null && String(b.res.nextNumber) !== '' && String(b.res.nextNumber) !== String(S.settings.startNumber)) { S.settings.startNumber = String(b.res.nextNumber); save(KEY.settings, S.settings); }
+    toast(invs.length + ' invoices (' + fmt(out.total) + ') saved to the .iif file');
+    setTimeout(render, 50);
+  };
+
+  $('#resetBtn').onclick = function () { S.sheets = []; S.decisions = {}; S.step = 1; render(); };
+  fillDatalists();
+  var origSave = save; save = function (k, v) { origSave(k, v); if (k === KEY.lists) fillDatalists(); };
+  render();
+  window.__biif = S;   // for tests
+})();

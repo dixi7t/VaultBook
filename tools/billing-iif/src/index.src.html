@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VaultBook · Billing to QuickBooks Invoices (IIF)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div><h1>Billing → QuickBooks Desktop Invoices</h1><div class="sub">VaultBook tool · runs offline in this browser · nothing is uploaded</div></div>
+  <div class="spacer"></div>
+  <button class="btn small" id="resetBtn" type="button" title="Clear loaded billing files (keeps your QuickBooks lists, remembered matches and settings)">Start over</button>
+</header>
+<nav class="steps" id="steps" aria-label="Steps"></nav>
+<main id="main"></main>
+<datalist id="dl-cust"></datalist><datalist id="dl-item"></datalist><datalist id="dl-class"></datalist><datalist id="dl-ar"></datalist><datalist id="dl-terms"></datalist><datalist id="dl-inc"></datalist>
+<input type="file" id="fileBilling" accept=".xlsx,.xls,.xlsm,.csv,.txt" multiple hidden>
+<input type="file" id="fileLists" accept=".iif,.csv,.xlsx,.xls,.txt" multiple hidden>
+<input type="file" id="fileAlias" accept=".json" hidden>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="../../../app/js/vendor/sheetjs.min.js"></script>
+<script src="core.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>

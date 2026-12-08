@@ -9,6 +9,12 @@
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
 - Last update: 2026-12-04 (app 1.67.0 EBITDA module on branch claude/project-thread-aryoup, data format 8)
 
+## 2026-12-08 — Billing → QuickBooks IIF tool (separate from the app)
+- Branch `claude/project-thread-e4eyzc`. A new standalone tool lives in `tools/billing-iif/`; `app/` is unchanged. See its README.
+- Tests: `node tools/billing-iif/tests/core.test.js` gives 60 passed. A Playwright run of the whole flow against the user's real Book1 and their customer, item and class IIF exports (kept outside the repo) matched 6 of 7 names and produced a balanced IIF with no console errors.
+- NEEDS VERIFICATION: an import into real QuickBooks Desktop.
+- Next: the user test-imports into a backed-up company file and reports the result.
+
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
 
