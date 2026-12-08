@@ -19,7 +19,59 @@
     lists: load(KEY.lists, { customers: [], items: [], classes: [], ar: [], income: [], terms: [], hiddenCustomers: 0, loaded: {} }),
     aliases: load(KEY.aliases, {}), settings: Object.assign({}, DEFAULT_SETTINGS, load(KEY.settings, {})),
     mapping: load(KEY.mapping, {}), history: load(KEY.history, { fps: {}, docs: {} }),
-    decisions: {}, matchCache: {}, index: null, lastBuild: null
+    decisions: {}, matchCache: {}, index: null, lastBuild: null,
+    link: { code: '', state: '', msg: '', result: null, sending: false }
+  };
+
+  /* ---------------- VaultBook QuickBooks connector (live link) ---------------- */
+  var LINK = 'http://127.0.0.1:47321';
+  /** One request to the connector window. Plain-text body, so the browser sends it without a preflight. */
+  var link = function (path, body) {
+    var o = body ? { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'text/plain' } } : { method: 'GET' };
+    return fetch(LINK + path, o).then(function (r) {
+      return r.text().then(function (t) {
+        var j = null; try { j = JSON.parse(t); } catch (e) { /* not JSON */ }
+        if (!r.ok) throw new Error(r.status === 403 && j && /code/.test(j.error || '') ? 'Wrong link code. Type the 6-digit LINK CODE shown in the connector window.' : (j && j.error) || ('The connector answered ' + r.status + '.'));
+        if (!j) throw new Error('The connector sent something this tool cannot read.');
+        return j;
+      });
+    }, function () { throw new Error('Cannot reach the connector. Double-click "VaultBook QuickBooks.cmd", choose 1 (Connect to VaultBook) and keep its window open.'); });
+  };
+  var applyLists = function (q, source) {
+    var L = S.lists;
+    L.customers = q.customers; L.hiddenCustomers = q.hiddenCustomers; L.items = q.items; L.classes = q.classes; L.accounts = q.accounts;
+    L.ar = q.accounts.filter(function (a) { return a.type === 'AR'; }).map(function (a) { return a.name; });
+    L.income = q.accounts.filter(function (a) { return a.type === 'INC' || a.type === 'EXINC'; }).map(function (a) { return a.name; });
+    L.terms = q.terms; L.company = q.company || ''; L.source = source;
+    var d = today(); L.loaded = { customers: d, items: d, classes: d, accounts: d };
+    save(KEY.lists, L); resetMatches(); S.decisions = {}; S.mapping = {}; save(KEY.mapping, S.mapping);
+    if (L.ar.length && L.ar.map(function (a) { return a.toUpperCase(); }).indexOf(String(S.settings.arAccount || '').toUpperCase()) < 0) { S.settings.arAccount = L.ar[0]; save(KEY.settings, S.settings); }
+  };
+  var connect = function () {
+    var code = String(S.link.code || '').replace(/\D/g, '');
+    if (code.length !== 6) { S.link.state = 'error'; S.link.msg = 'Type the 6-digit LINK CODE shown in the connector window.'; render(); return; }
+    S.link.state = 'busy'; S.link.msg = 'Reading customers, items, classes, accounts and terms from QuickBooks…'; render();
+    link('/hello').then(function (h) {
+      var v = parseFloat(h && h.version) || 0;
+      return link('/run', { code: code, action: v >= 1.64 ? 'lists' : 'export' });
+    }).then(function (full) {
+      var q = B.listsFromQB(full); applyLists(q, 'QuickBooks (live)');
+      S.link.state = 'ok'; S.link.msg = 'Connected' + (q.company ? ' to ' + q.company : '') + ': ' + q.customers.length.toLocaleString() + ' customers and jobs, ' + q.items.length + ' items, ' + q.classes.length + ' classes, ' + q.accounts.length + ' accounts read from QuickBooks.';
+    }).catch(function (e) { S.link.state = 'error'; S.link.msg = e.message; }).then(render);
+  };
+  var sendLive = function (b) {
+    var batch = B.toBatch(b.res.invoices, { company: S.lists.company });
+    S.link.sending = true; S.link.result = null; S.link.state = 'busy'; S.link.msg = 'Sent to the connector. Answer its questions in the connector window (create missing names: Y or N; record: Y).'; render();
+    link('/run', { code: String(S.link.code).replace(/\D/g, ''), action: 'apply', batchText: JSON.stringify(batch), yes: false }).then(function (r) {
+      var by = {}; (r.items || []).forEach(function (x) { by[x.key] = x; });
+      S.link.result = batch.invoices.map(function (bi, k) { var x = by[bi.key] || { status: 'Not answered', details: 'the connector did not report this invoice' }; return { inv: b.res.invoices[k], status: x.status === 'Ready' ? 'Not recorded' : x.status, txnId: x.txnId || '', details: x.details || '' }; });
+      var stamp = new Date().toLocaleDateString('en-US'), rec = 0;
+      S.link.result.forEach(function (x) { if (x.status === 'Recorded' || x.status === 'Already in QuickBooks') { if (x.status === 'Recorded') rec++; S.history.fps[B.fingerprint(x.inv)] = stamp; if (x.inv.docnum) S.history.docs[x.inv.docnum.toUpperCase()] = stamp; } });
+      save(KEY.history, S.history);
+      b.gs.forEach(function (g) { if (g.approved && g.name) S.aliases[g.key] = g.name; }); save(KEY.aliases, S.aliases);
+      if (rec && b.res.nextNumber !== undefined && b.res.nextNumber !== null && String(b.res.nextNumber) !== '') { S.settings.startNumber = String(b.res.nextNumber); save(KEY.settings, S.settings); }
+      S.link.state = 'ok'; S.link.msg = rec + ' invoice' + (rec === 1 ? '' : 's') + ' recorded in QuickBooks.';
+    }).catch(function (e) { S.link.state = 'error'; S.link.msg = e.message; }).then(function () { S.link.sending = false; render(); });
   };
 
   /* ---------------- derived data ---------------- */
@@ -57,7 +109,7 @@
       if (d) { g.name = d.name; g.isNew = d.isNew; g.approved = !!d.confirmed; }
       else if (g.match.match) { g.name = g.match.match.full; g.isNew = false; g.approved = g.match.status === 'exact'; }
       else if (S.aliases[g.key] && S.lists.customers.length) { g.name = S.aliases[g.key]; g.isNew = true; g.approved = true; g.remembered = true; }
-      else if (S.settings.createMissing && S.lists.customers.length && g.match.status === 'none') { g.name = B.clean(g.raw.toUpperCase()).replace(/:/g, '-'); g.isNew = true; g.approved = true; g.autoNew = true; }
+      else if ((S.settings.createMissing || /live/.test(S.lists.source || '')) && S.lists.customers.length && g.match.status === 'none') { g.name = B.clean(g.raw.toUpperCase()).replace(/:/g, '-'); g.isNew = true; g.approved = true; g.autoNew = true; }
       else { g.name = ''; g.isNew = false; g.approved = false; }
       g.state = g.approved ? 'ok' : g.match.status === 'none' && !g.name ? 'none' : 'likely';
     });
@@ -148,7 +200,7 @@
             var vis = p.CUST.filter(function (c) { return c.HIDDEN !== 'Y'; });
             L.customers = vis.map(function (c) { return B.clean(c.NAME); }).filter(Boolean); L.hiddenCustomers = p.CUST.length - vis.length;
             var t = {}; p.CUST.forEach(function (c) { if (c.TERMS) t[B.clean(c.TERMS)] = 1; }); L.terms = Object.keys(t).sort();
-            L.loaded.customers = today(); got.push(L.customers.length + ' customers'); resetMatches(); S.decisions = {};
+            L.loaded.customers = today(); got.push(L.customers.length + ' customers'); resetMatches(); S.decisions = {}; L.source = 'IIF export';
           }
           if (p.INVITEM) {
             L.items = p.INVITEM.filter(function (i) { return i.HIDDEN !== 'Y'; }).map(function (i) { return { name: B.clean(i.NAME), type: i.INVITEMTYPE, accnt: B.clean(i.ACCNT), desc: B.clean(i.DESC) }; });
@@ -219,13 +271,20 @@
   var stepFiles = function () {
     var L = S.lists;
     var listRow = function (label, n, when, extra) { return '<tr><td>' + label + '</td><td class="num">' + (n ? n.toLocaleString() : '<span class="badge warn">not loaded</span>') + '</td><td class="muted">' + (when ? 'loaded ' + esc(when) : '') + (extra || '') + '</td></tr>'; };
-    return '<section class="panel"><div class="grid2">' +
+    var lk = S.link;
+    var connectPanel = '<section class="panel"><h2>Connect to QuickBooks Desktop <span class="badge info">recommended</span></h2>' +
+      '<p class="hint">Reads your customers, jobs, items, classes, accounts and terms straight from the open company file, so every name matches exactly what QuickBooks has, and later records the invoices for you. Nothing leaves this computer.</p>' +
+      '<ol class="hint" style="margin:0 0 10px 18px;padding:0"><li>Open QuickBooks Desktop with your company file.</li><li>Double-click <b>VaultBook QuickBooks.cmd</b> and choose <b>1 Connect to VaultBook</b>. (First time: QuickBooks asks to allow “VaultBook Connector”; choose “Yes, always”.)</li><li>Type the 6-digit <b>LINK CODE</b> it shows:</li></ol>' +
+      '<div class="row"><input type="text" id="linkCode" inputmode="numeric" maxlength="7" placeholder="123456" value="' + esc(lk.code) + '" style="width:120px;font-size:16px;letter-spacing:2px" aria-label="Link code">' +
+      '<button class="btn primary" type="button" id="linkGo"' + (lk.state === 'busy' ? ' disabled' : '') + '>' + (lk.state === 'ok' ? 'Read lists again' : 'Connect and read lists') + '</button>' +
+      (lk.msg ? '<span class="badge ' + (lk.state === 'ok' ? 'ok' : lk.state === 'error' ? 'bad' : 'info') + '" style="white-space:normal">' + esc(lk.msg) + '</span>' : '') + '</div></section>';
+    return connectPanel + '<section class="panel"><div class="grid2">' +
       '<div><h2>1. Billing data</h2><p class="hint">Your Excel or CSV files of fees to bill (any layout, any number of sheets), or the filled QuickBooks Invoice Template.</p>' +
       '<div class="drop" id="dropBilling" tabindex="0" role="button">Drop files here or <b>choose files</b><div class="hint">.xlsx · .xls · .csv</div></div>' +
       (S.sheets.length ? '<table class="t" style="margin-top:12px"><tr><th>File</th><th>Sheet</th><th class="num">Rows</th><th></th></tr>' + S.sheets.map(function (s, i) {
         return '<tr><td>' + esc(s.file) + '</td><td>' + esc(s.name) + '</td><td class="num">' + Math.max(0, s.rows.length - s.headerRow - 1) + '</td><td><button class="btn small" type="button" data-rmsheet="' + i + '">Remove</button></td></tr>';
       }).join('') + '</table>' : '') + '</div>' +
-      '<div><h2>2. QuickBooks lists</h2><p class="hint">In QuickBooks Desktop: File › Utilities › Export › Lists to IIF Files. Export the Customer, Item and Class lists (one file or several), and the Chart of Accounts (recommended: it lets the tool check the A/R and income account names QuickBooks will look for). They are kept in this browser, so you load them once and refresh when you add customers.</p>' +
+      '<div><h2>2. QuickBooks lists' + (L.source ? ' <span class="badge ' + (/live/.test(L.source) ? 'ok' : '') + '">from ' + esc(L.source) + '</span>' : '') + '</h2><p class="hint">Filled by <b>Connect</b> above. Without the connector: in QuickBooks Desktop: File › Utilities › Export › Lists to IIF Files. Export the Customer, Item and Class lists (one file or several), and the Chart of Accounts (recommended: it lets the tool check the A/R and income account names QuickBooks will look for). They are kept in this browser, so you load them once and refresh when you add customers.</p>' +
       '<div class="drop" id="dropLists" tabindex="0" role="button">Drop .IIF exports here or <b>choose files</b><div class="hint">.iif · or a customer list .csv / .xlsx</div></div>' +
       '<table class="t" style="margin-top:12px"><tr><th>List</th><th class="num">Count</th><th></th></tr>' +
       listRow('Customers &amp; jobs', L.customers.length, L.loaded.customers, L.hiddenCustomers ? ' · ' + L.hiddenCustomers + ' inactive skipped' : '') +
@@ -327,6 +386,22 @@
       '</div></section>';
   };
 
+  /** Ready to send through the connector: names QuickBooks does not have are not problems there, the connector asks to create them. */
+  var liveErrors = function (b) {
+    return B.validate(b.res.invoices, { customers: custSet(), items: S.lists.items.length ? itemMap() : {}, classes: classSet(), accounts: accSet(), createMissing: true }, S.history).errors;
+  };
+  var liveReady = function (b, pending) { return b.res.invoices.length && !pending && !liveErrors(b).length && S.lists.customers.length; };
+  var livePanel = function (b, pending) {
+    var lk = S.link, ok = liveReady(b, pending);
+    var res = lk.result ? '<div class="scroll" style="max-height:300px;margin-top:8px"><table class="t"><tr><th>Invoice #</th><th>Customer</th><th class="num">Amount</th><th>Result</th><th>Details</th></tr>' + lk.result.map(function (x) {
+      var c = x.status === 'Recorded' ? 'ok' : x.status === 'Already in QuickBooks' ? 'info' : 'bad';
+      return '<tr><td>' + esc(x.inv.docnum || '—') + '</td><td>' + esc(x.inv.customer) + '</td><td class="num">' + fmt(x.inv.total) + '</td><td><span class="badge ' + c + '">' + esc(x.status) + '</span></td><td class="muted">' + esc(x.details) + '</td></tr>';
+    }).join('') + '</table></div>' : '';
+    if (lk.state !== 'ok' && !lk.result && lk.state !== 'busy') return '<div class="msg info"><b>Send straight to QuickBooks:</b> connect in <a href="#" data-go="1">step 1</a> and this tool records the invoices through the VaultBook connector. It checks each name against QuickBooks, asks before creating any missing customer, item or class (or skip it), and skips invoices already there.</div>';
+    return '<h3>Send straight to QuickBooks</h3><p class="hint">The connector checks every invoice against QuickBooks, asks in its window before creating a missing customer, job, item or class (answer N to skip), skips invoices already in QuickBooks, and asks once more before recording. Back up the company file first.</p>' +
+      '<div class="row"><button class="btn primary" type="button" id="sendLive"' + (ok && !lk.sending ? '' : ' disabled') + '>Send ' + b.res.invoices.length + ' invoice' + (b.res.invoices.length === 1 ? '' : 's') + ' to QuickBooks</button>' +
+      (lk.msg ? '<span class="badge ' + (lk.state === 'ok' ? 'ok' : lk.state === 'error' ? 'bad' : 'info') + '" style="white-space:normal">' + esc(lk.msg) + '</span>' : '') + '</div>' + res;
+  };
   var createdPanel = function (mk) {
     var parts = [['Accounts', mk.accounts.map(function (a) { return a.name + (a.type === 'AR' ? ' (A/R)' : ' (income)'); })], ['Classes', mk.classes], ['Items', mk.items.map(function (i) { return i.name + (i.accnt ? ' → ' + i.accnt : ''); })], ['Customers & jobs', mk.customers]]
       .filter(function (p) { return p[1].length; });
@@ -358,7 +433,9 @@
       (v.errors.length ? '<div class="msg bad"><b>Fix these before exporting:</b><ul>' + v.errors.slice(0, 12).map(function (e) { return '<li>' + esc((e.inv.customer || '(no customer)') + ' ' + (e.inv.docnum ? '#' + e.inv.docnum : '') + ': ' + e.msg) + '</li>'; }).join('') + (v.errors.length > 12 ? '<li>…and ' + (v.errors.length - 12) + ' more (see the table)</li>' : '') + '</ul></div>' : '') +
       (ready ? '<div class="msg ok">All checks passed. <b>Back up your QuickBooks company file first</b>, then import with File › Utilities › Import › IIF Files.' + (v.warnings.length ? ' Look over the ' + v.warnings.length + ' warning' + (v.warnings.length === 1 ? '' : 's') + ' below.' : '') + '</div>' : '') +
       (b.missing ? createdPanel(b.missing) : news.length && S.settings.newCustomers ? '<div class="msg info">New customers added to the file: ' + news.map(esc).join(', ') + '</div>' : '') +
-      '<div class="row" style="margin:10px 0"><button class="btn primary" type="button" id="dlIIF"' + (ready ? '' : ' disabled') + '>Download QuickBooks .iif</button>' +
+      livePanel(b, pending) +
+      '<h3>Or import a file</h3><div class="row" style="margin:6px 0 10px"><button class="btn' + (S.link.state === 'ok' ? '' : ' primary') + '" type="button" id="dlIIF"' + (ready ? '' : ' disabled') + '>Download QuickBooks .iif</button>' +
+      '<button class="btn" type="button" id="dlBatch"' + (liveReady(b, pending) ? '' : ' disabled') + ' title="For the connector, option 3 (VaultBook -> QuickBooks)">Download for the connector (.json)</button>' +
       '<button class="btn" type="button" id="dlTpl">Download as Invoice Template (.xlsx)</button><button class="btn" type="button" id="dlLog">Download review log (.csv)</button>' +
       '<span class="grow"></span><button class="btn small" type="button" id="showIIF">Preview .iif text</button></div><div id="iifPrev"></div>' +
       '<div class="scroll"><table class="t"><tr><th>Invoice #</th><th>Date</th><th>Customer:Job</th><th>Item</th><th>Class</th><th>Description</th><th class="num">Amount</th><th>Checks</th></tr>' + rows + '</table></div></section>';
@@ -422,6 +499,10 @@
     $$('[data-setb]').forEach(function (el) { el.onchange = function () { S.settings[el.dataset.setb] = el.checked; save(KEY.settings, S.settings); render(); }; });
     // export
     if ($('#dlIIF')) $('#dlIIF').onclick = function () { exportIIF(b); };
+    if ($('#linkCode')) { $('#linkCode').oninput = function () { S.link.code = this.value; }; $('#linkCode').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); connect(); } }; }
+    if ($('#linkGo')) $('#linkGo').onclick = connect;
+    if ($('#sendLive')) $('#sendLive').onclick = function () { sendLive(b); };
+    if ($('#dlBatch')) $('#dlBatch').onclick = function () { download('VaultBook-QB-billing-' + today() + '.json', JSON.stringify(B.toBatch(b.res.invoices, { company: S.lists.company }), null, 1), 'application/json'); };
     if ($('#dlTpl')) $('#dlTpl').onclick = function () {
       var ws = X.utils.aoa_to_sheet(B.toTemplateRows(b.res.invoices)), wb = X.utils.book_new();
       ws['!cols'] = B.TEMPLATE_COLUMNS.map(function (h) { return { wch: /Customer|Description/.test(h) ? 40 : 14 }; });

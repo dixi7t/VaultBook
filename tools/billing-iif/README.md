@@ -22,3 +22,11 @@ Edit `src/`, never `BillingToIIF.html`. SheetJS is shared with the app (`app/js/
 
 ## Not yet verified
 Importing into a real QuickBooks Desktop company file has not been done from this environment. Back up the company file before the first import.
+
+## Live connection (recommended)
+The tool talks to VaultBook's QuickBooks Desktop connector (`app/tools/VaultBook QuickBooks.cmd`, option 1, Connect to VaultBook) over `http://127.0.0.1:47321`, using the 6-digit link code the connector shows.
+- **Connect and read lists**: the link action `lists` (connector 1.64 or later; older versions fall back to `export`) returns customers and jobs, items with their income accounts and descriptions, classes, accounts and terms straight from the open company file. The A/R account is set from the chart of accounts.
+- **Send to QuickBooks**: the link action `apply` with a `vaultbook-qb-batch` file. The connector checks every invoice, asks in its window before creating missing customers, jobs, items or classes (answer N to skip), skips invoices already in QuickBooks, asks once more, then records each invoice with qbXML `InvoiceAdd`. The tool shows a result for each invoice.
+- The same batch can be downloaded as a `.json` file and recorded with connector option 3.
+
+Connector changes in 1.64 are not yet verified against real QuickBooks; the PowerShell could not be run here.

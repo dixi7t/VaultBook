@@ -674,6 +674,47 @@
     return { invoices: n, problems: problems };
   };
 
+  /* ---------------- VaultBook QuickBooks connector (live link to QuickBooks Desktop) ---------------- */
+  var QB_ACC = { AccountsReceivable: 'AR', Income: 'INC', OtherIncome: 'EXINC', Bank: 'BANK', AccountsPayable: 'AP', Expense: 'EXP', CostOfGoodsSold: 'COGS', OtherExpense: 'EXEXP', Equity: 'EQUITY', CreditCard: 'CCARD', OtherCurrentAsset: 'OCASSET', OtherCurrentLiability: 'OCLIAB', FixedAsset: 'FIXASSET', OtherAsset: 'OASSET', LongTermLiability: 'LTLIAB', NonPosting: 'NONPOSTING' };
+  var ref = function (o) { return o && (o.FullName || o.Name) ? B.clean(o.FullName || o.Name) : ''; };
+  var arr = function (v) { return v ? (Array.isArray(v) ? v : [v]) : []; };
+  /** Lists from the connector's export (format vaultbook-qb-full) in the shape the tool keeps. Inactive entries are left out. */
+  B.listsFromQB = function (full) {
+    if (!full || full.format !== 'vaultbook-qb-full' || !full.lists) throw new Error('The connector did not send QuickBooks lists.');
+    var L = full.lists, active = function (x) { return String(x.IsActive) !== 'false'; };
+    var cust = arr(L.Customer), items = arr(L.Item), acc = arr(L.Account);
+    return {
+      customers: cust.filter(active).map(function (c) { return B.clean(c.FullName); }).filter(Boolean),
+      hiddenCustomers: cust.filter(function (c) { return !active(c); }).length,
+      items: items.filter(active).filter(function (i) { return i.FullName; }).map(function (i) {
+        var sp = i.SalesOrPurchase || {}, sap = i.SalesAndPurchase || {};
+        return { name: B.clean(i.FullName), type: String(i._type || '').replace(/Ret$/, '').replace(/^Item/, ''), accnt: ref(sp.AccountRef) || ref(sap.IncomeAccountRef) || ref(i.IncomeAccountRef), desc: B.clean(sp.Desc || sap.SalesDesc || i.SalesDesc || i.ItemDesc || '') };
+      }),
+      classes: arr(L.Class).filter(active).map(function (c) { return B.clean(c.FullName); }).filter(Boolean),
+      accounts: acc.filter(active).map(function (a) { return { name: B.clean(a.FullName), type: QB_ACC[a.AccountType] || a.AccountType || '' }; }),
+      terms: arr(L.StandardTerms).concat(arr(L.DateDrivenTerms)).filter(active).map(function (t) { return B.clean(t.Name); }).filter(Boolean),
+      company: full.company && (full.company.CompanyName || full.company.LegalCompanyName) ? B.clean(full.company.CompanyName || full.company.LegalCompanyName) : ''
+    };
+  };
+  var hash = function (s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
+  /** The file the connector records (format vaultbook-qb-batch): it checks every name against QuickBooks, asks before creating, and skips invoices already there. */
+  B.toBatch = function (invs, opts) {
+    opts = opts || {};
+    return {
+      format: 'vaultbook-qb-batch', version: 2, source: 'billing-to-quickbooks', company: B.clean(opts.company || ''), createdAt: opts.now || new Date().toISOString(),
+      invoices: invs.map(function (inv) {
+        return {
+          key: 'BL-' + hash(B.fingerprint(inv) + '|' + inv.docnum), customer: inv.customer, date: inv.date, dueDate: inv.duedate || '', terms: B.clean(inv.terms), number: B.clean(inv.docnum).slice(0, 11),
+          memo: B.clean(inv.memo).slice(0, 4000), total: B.money(inv.total), billTo: inv.addr.filter(Boolean).map(B.clean), class: B.clean(inv.cls || ''), arAccount: B.clean(inv.ar || ''),
+          lines: inv.lines.map(function (l) {
+            var hasQty = l.qty !== null && l.qty !== undefined && l.rate !== null && l.rate !== undefined && Math.round(l.qty * l.rate) === l.amount;
+            return { item: B.clean(l.item), description: B.clean(l.desc).slice(0, 4000), qty: hasQty ? String(l.qty) : '', rate: hasQty ? B.money(l.rate) : '', amount: B.money(l.amount), incomeAccount: B.clean(l.accnt), class: B.clean(l.cls || ''), taxable: l.taxable === 'Y' };
+          })
+        };
+      })
+    };
+  };
+
   /* ---------------- template export ---------------- */
   B.TEMPLATE_COLUMNS = ['Invoice #', 'Invoice Date', 'Customer:Job', 'Item', 'Class', 'Description', 'Qty', 'Rate', 'Amount', 'Terms', 'Due Date', 'A/R Account', 'Income Account', 'Customer Message', 'Memo', 'P.O. No.', 'Rep', 'Ship Date', 'Ship Via', 'FOB', 'Other (header)', 'Service Date', 'Line Other 1', 'Line Other 2', 'Line Taxable', 'Customer Taxable', 'To Be Printed', 'To Be E-mailed', 'Bill To 1', 'Bill To 2', 'Bill To 3', 'Bill To 4', 'Bill To 5', 'Ship To 1', 'Ship To 2', 'Ship To 3', 'Ship To 4', 'Ship To 5'];
   /** Rows (one per invoice line) in the same column order as the Excel template. Dates as M/D/YYYY text. */

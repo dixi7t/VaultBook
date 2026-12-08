@@ -102,4 +102,17 @@ ok(B.validate(mi, Object.assign({}, L2, { createMissing: false }), {}).errors.le
 const t2 = B.toIIF(mi, { create: mk }).text.split('\r\n');
 eq(t2.slice(0, 13), ['!ACCNT\tNAME\tACCNTTYPE', 'ACCNT\tFees:Trust Fees\tINC', '!CLASS\tNAME', 'CLASS\tFiduciary', 'CLASS\tFiduciary:Trust', '!INVITEM\tNAME\tINVITEMTYPE\tDESC\tACCNT\tPRICE\tTAXABLE', 'INVITEM\tTax\tSERV\t\tFees:Trust Fees\t0.00\tN', 'INVITEM\tTax:Trust Prep\tSERV\tTrust return For CY\tFees:Trust Fees\t0.00\tN', '!CUST\tNAME\tBADDR1', 'CUST\tNEW GROUP\tNEW GROUP', 'CUST\tNEW GROUP:NEW TRUST\tNEW TRUST', '!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tNAME\tCLASS\tAMOUNT\tDOCNUM\tMEMO\tCLEAR\tTOPRINT\tNAMEISTAXABLE\tPAID', t2[12]], 'list blocks before invoices, parents first');
 
+// connector
+const full = { format: 'vaultbook-qb-full', company: { CompanyName: 'Firm' }, lists: {
+  Customer: [{ FullName: 'A:B', IsActive: 'true' }, { FullName: 'OLD', IsActive: 'false' }],
+  Item: [{ _type: 'ItemServiceRet', FullName: 'Personal', IsActive: 'true', SalesOrPurchase: { Desc: 'Fees For CY', AccountRef: { FullName: 'Inc:Personal' } } }, { _type: 'ItemServiceRet', FullName: 'Both', SalesAndPurchase: { SalesDesc: 'x', IncomeAccountRef: { FullName: 'Inc:Both' } } }],
+  Class: { FullName: 'Personal', IsActive: 'true' }, Account: [{ FullName: 'Accounts Receivable', AccountType: 'AccountsReceivable' }], StandardTerms: [{ Name: 'Net 30' }] } };
+const ql = B.listsFromQB(full);
+eq([ql.customers, ql.hiddenCustomers, ql.items.map(i => i.name + '>' + i.accnt + '>' + i.desc), ql.classes, ql.accounts, ql.terms, ql.company],
+  [['A:B'], 1, ['Personal>Inc:Personal>Fees For CY', 'Both>Inc:Both>x'], ['Personal'], [{ name: 'Accounts Receivable', type: 'AR' }], ['Net 30'], 'Firm'], 'lists from the connector');
+const bt = B.toBatch(res.invoices, { now: 'T' });
+eq([bt.format, bt.invoices.length, bt.invoices[0].customer, bt.invoices[0].number, bt.invoices[0].total, bt.invoices[0].class, bt.invoices[0].arAccount, bt.invoices[0].lines[0].item, bt.invoices[0].lines[0].amount, bt.invoices[0].lines[0].incomeAccount],
+  ['vaultbook-qb-batch', 2, 'SMITH EL', '0099', '250.00', 'Personal', 'Accounts Receivable', 'Personal', '250.00', 'Income:Personal'], 'connector batch');
+ok(/^BL-[0-9a-z]+$/.test(bt.invoices[0].key) && bt.invoices[0].key !== bt.invoices[1].key, 'batch keys');
+
 console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
