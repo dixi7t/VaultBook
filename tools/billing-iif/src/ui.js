@@ -75,7 +75,17 @@
     var lists = { customers: custSet(), items: S.lists.items.length ? itemMap() : {}, classes: classSet(), accounts: accSet(), createMissing: !!S.settings.createMissing };
     var v = B.validate(res.invoices, lists, S.history);
     var missing = S.settings.createMissing ? B.missing(res.invoices, lists) : null;
-    return { rs: rs, gs: gs, res: res, v: v, missing: missing };
+    // whole-file problems: QuickBooks rejects every invoice whose customer, item or account it does not have, so the lists must be loaded to check them
+    var listErrors = [], listWarnings = [];
+    if (!S.lists.customers.length) listErrors.push('Your QuickBooks Customer list is not loaded, so customer names cannot be checked or matched. Load the Customer List .IIF export in step 1.');
+    if (!S.lists.items.length) listErrors.push('Your QuickBooks Item list is not loaded, so items cannot be checked. Load the Item List .IIF export in step 1.');
+    if (!S.lists.classes.length) listWarnings.push('Class list not loaded: classes are not checked.');
+    if (!(S.lists.accounts || []).length) listWarnings.push('Chart of Accounts not loaded: the A/R account "' + (S.settings.arAccount || '') + '" and income accounts are not checked. QuickBooks rejects the file if an account name does not match exactly. Load the Chart of Accounts .IIF export in step 1 to check them.');
+    else if (S.settings.arAccount && !accSet()[S.settings.arAccount.toUpperCase()]) {
+      var ars = (S.lists.accounts || []).filter(function (a) { return a.type === 'AR'; }).map(function (a) { return a.name; });
+      if (!S.settings.createMissing) listErrors.push('A/R account "' + S.settings.arAccount + '" is not in your Chart of Accounts.' + (ars.length ? ' Your A/R account' + (ars.length > 1 ? 's are: ' : ' is: ') + ars.join(', ') + ' (step 4).' : ''));
+    }
+    return { rs: rs, gs: gs, res: res, v: v, missing: missing, listErrors: listErrors, listWarnings: listWarnings };
   };
   var typesPresent = function (recs) { var o = {}; recs.forEach(function (r) { o[r.type || ''] = (o[r.type || ''] || 0) + 1; }); return o; };
   var ensureMapping = function (types) {
@@ -138,7 +148,7 @@
             var vis = p.CUST.filter(function (c) { return c.HIDDEN !== 'Y'; });
             L.customers = vis.map(function (c) { return B.clean(c.NAME); }).filter(Boolean); L.hiddenCustomers = p.CUST.length - vis.length;
             var t = {}; p.CUST.forEach(function (c) { if (c.TERMS) t[B.clean(c.TERMS)] = 1; }); L.terms = Object.keys(t).sort();
-            L.loaded.customers = today(); got.push(L.customers.length + ' customers'); resetMatches();
+            L.loaded.customers = today(); got.push(L.customers.length + ' customers'); resetMatches(); S.decisions = {};
           }
           if (p.INVITEM) {
             L.items = p.INVITEM.filter(function (i) { return i.HIDDEN !== 'Y'; }).map(function (i) { return { name: B.clean(i.NAME), type: i.INVITEMTYPE, accnt: B.clean(i.ACCNT), desc: B.clean(i.DESC) }; });
@@ -195,7 +205,7 @@
     ensureMapping(typesPresent(b.rs.records));
     var attention = b.gs.filter(function (g) { return !g.approved; }).length;
     $('#steps').innerHTML = STEPS.map(function (s, i) {
-      var badge = i === 2 && attention ? '<span class="badge warn">' + attention + '</span>' : i === 4 && b.res.invoices.length ? '<span class="badge ' + (b.v.errors.length ? 'bad' : 'ok') + '">' + b.res.invoices.length + '</span>' : '';
+      var badge = i === 2 && attention ? '<span class="badge warn">' + attention + '</span>' : i === 4 && b.res.invoices.length ? '<span class="badge ' + (b.v.errors.length || b.listErrors.length ? 'bad' : 'ok') + '">' + b.res.invoices.length + '</span>' : '';
       return '<button type="button" data-step="' + (i + 1) + '"' + (S.step === i + 1 ? ' aria-current="step"' : '') + '><span class="n">' + (i + 1) + '</span>' + s + badge + '</button>';
     }).join('');
     var m = $('#main');
@@ -215,11 +225,11 @@
       (S.sheets.length ? '<table class="t" style="margin-top:12px"><tr><th>File</th><th>Sheet</th><th class="num">Rows</th><th></th></tr>' + S.sheets.map(function (s, i) {
         return '<tr><td>' + esc(s.file) + '</td><td>' + esc(s.name) + '</td><td class="num">' + Math.max(0, s.rows.length - s.headerRow - 1) + '</td><td><button class="btn small" type="button" data-rmsheet="' + i + '">Remove</button></td></tr>';
       }).join('') + '</table>' : '') + '</div>' +
-      '<div><h2>2. QuickBooks lists</h2><p class="hint">In QuickBooks Desktop: File › Utilities › Export › Lists to IIF Files. Export the Customer, Item and Class lists (one file or several), and the Chart of Accounts if you want missing accounts checked too. They are kept in this browser, so you load them once and refresh when you add customers.</p>' +
+      '<div><h2>2. QuickBooks lists</h2><p class="hint">In QuickBooks Desktop: File › Utilities › Export › Lists to IIF Files. Export the Customer, Item and Class lists (one file or several), and the Chart of Accounts (recommended: it lets the tool check the A/R and income account names QuickBooks will look for). They are kept in this browser, so you load them once and refresh when you add customers.</p>' +
       '<div class="drop" id="dropLists" tabindex="0" role="button">Drop .IIF exports here or <b>choose files</b><div class="hint">.iif · or a customer list .csv / .xlsx</div></div>' +
       '<table class="t" style="margin-top:12px"><tr><th>List</th><th class="num">Count</th><th></th></tr>' +
       listRow('Customers &amp; jobs', L.customers.length, L.loaded.customers, L.hiddenCustomers ? ' · ' + L.hiddenCustomers + ' inactive skipped' : '') +
-      listRow('Items', L.items.length, L.loaded.items) + listRow('Classes', L.classes.length, L.loaded.classes) + listRow('Accounts (optional)', (L.accounts || []).length, L.loaded.accounts) +
+      listRow('Items', L.items.length, L.loaded.items) + listRow('Classes', L.classes.length, L.loaded.classes) + listRow('Chart of Accounts', (L.accounts || []).length, L.loaded.accounts) +
       '</table>' + (L.customers.length || L.items.length ? '<div class="row" style="margin-top:8px"><button class="btn small" type="button" id="clearLists">Clear QuickBooks lists</button></div>' : '') +
       '</div></div></section>' +
       '<section class="panel"><h2>Remembered matches</h2><p class="hint">Every customer you confirm is remembered, so the same client name matches automatically next time. ' + Object.keys(S.aliases).length + ' remembered.</p>' +
@@ -261,7 +271,7 @@
       (S.lists.customers.length ? '' : '<div class="msg warn">Your QuickBooks customer list is not loaded, so nothing can be matched. Load it in step 1.</div>') +
       '<div class="stat"><div><b>' + gs.length + '</b>client names</div><div><b style="color:var(--ok)">' + cnt.ok + '</b>approved</div><div><b style="color:#b07d00">' + cnt.likely + '</b>to confirm</div><div><b style="color:var(--bad)">' + cnt.none + '</b>no match</div></div>' +
       '<div class="row"><div class="filters" role="group" aria-label="Show">' + [['attention', 'Needs attention (' + cnt.attention + ')'], ['likely', 'Likely (' + cnt.likely + ')'], ['none', 'No match (' + cnt.none + ')'], ['ok', 'Approved (' + cnt.ok + ')'], ['all', 'All (' + gs.length + ')']].map(function (x) { return '<button type="button" data-filter="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div><span class="grow"></span>' +
-      (cnt.none ? '<button class="btn small" type="button" id="bulkNew">Create all ' + cnt.none + ' unmatched as new customers</button>' : '') +
+      (cnt.none && S.lists.customers.length ? '<button class="btn small" type="button" id="bulkNew">Create all ' + cnt.none + ' unmatched as new customers</button>' : '') +
       (bulk ? '<button class="btn small" type="button" id="bulkOk">Confirm all ' + bulk + ' likely matches scoring 85+</button>' : '') + '</div>' +
       (shown.length ? '<div class="scroll"><table class="t"><tr><th style="width:24%">Name in your file</th><th class="num">Rows</th><th class="num">Amount</th><th style="width:40%">QuickBooks customer:job</th><th>Score</th><th></th></tr>' + shown.map(function (g) {
         var inList = g.name && cs[g.name.toUpperCase()];
@@ -273,7 +283,7 @@
           (g.name && !inList && S.lists.customers.length ? '<div class="cands"><span class="new-tag">Not in QuickBooks: will be created as a new customer.</span> For a job use PARENT:JOB.</div>' : '') +
           (g.match.match && !g.approved && g.name === g.match.match.full ? '<div class="cands">' + esc(g.match.why) + '</div>' : '') +
           (others.length && !g.approved ? '<div class="cands">Other close names: ' + others.map(function (c) { return '<a data-pick="' + esc(g.key) + '" data-name="' + esc(c.full) + '">' + esc(c.full) + '</a> (' + c.score + '%)'; }).join(' · ') + '</div>' : '') +
-          ((!g.approved && (!g.name || !inList)) || (g.approved && g.isNew) ? '<div class="newbox"><label><input type="checkbox" data-new="' + esc(g.key) + '"' + (g.approved && g.isNew ? ' checked' : '') + '> <b>Create as new customer in QuickBooks</b></label>' +
+          (S.lists.customers.length && ((!g.approved && (!g.name || !inList)) || (g.approved && g.isNew)) ? '<div class="newbox"><label><input type="checkbox" data-new="' + esc(g.key) + '"' + (g.approved && g.isNew ? ' checked' : '') + '> <b>Create as new customer in QuickBooks</b></label>' +
             (g.approved && g.isNew ? ' <span class="cands">as ' + esc(g.name) + '</span>' : ' <input type="text" list="dl-parent" data-parent="' + esc(g.key) + '" placeholder="Under group (optional)" aria-label="Parent customer for ' + esc(g.raw) + '" style="width:220px">') + '</div>' : '') + '</td>' +
           '<td>' + badge + '</td><td>' + (g.approved ? '<button class="btn small" type="button" data-unok="' + esc(g.key) + '">Change</button>' : '<button class="btn small ok" type="button" data-ok="' + esc(g.key) + '"' + (g.name ? '' : ' disabled') + '>' + (g.name && !inList && S.lists.customers.length ? 'Create' : 'Confirm') + '</button>') + '</td></tr>';
       }).join('') + '</table></div>' : '<div class="msg ok">Nothing here. ' + (f === 'attention' ? 'Every client name is approved.' : '') + '</div>') +
@@ -331,7 +341,7 @@
     v.warnings.forEach(function (e) { (warnBy[e.index] = warnBy[e.index] || []).push(e.msg); });
     var total = inv.reduce(function (s, i) { return s + i.total; }, 0), news = inv.filter(function (i) { return i.isNew; }).map(function (i) { return i.customer; }).filter(function (x, i, a) { return a.indexOf(x) === i; });
     var lines = inv.reduce(function (s, i) { return s + i.lines.length; }, 0);
-    var ready = !v.errors.length && !pending;
+    var ready = !v.errors.length && !pending && !b.listErrors.length;
     var rows = inv.map(function (i, k) {
       var cls = errBy[k] ? 'st-none' : warnBy[k] ? 'st-likely' : 'st-ok';
       return i.lines.map(function (l, j) {
@@ -342,6 +352,8 @@
     }).join('');
     return '<section class="panel"><h2>Review &amp; export</h2>' +
       '<div class="stat"><div><b>' + inv.length + '</b>invoices</div><div><b>' + lines + '</b>lines</div><div><b>' + fmt(total) + '</b>total</div><div><b>' + news.length + '</b>new customers</div><div><b style="color:' + (v.errors.length ? 'var(--bad)' : 'var(--ok)') + '">' + v.errors.length + '</b>problems</div><div><b style="color:var(--warn)">' + v.warnings.length + '</b>warnings</div></div>' +
+      (b.listErrors.length ? '<div class="msg bad"><b>Can\'t export yet:</b><ul>' + b.listErrors.map(function (m) { return '<li>' + esc(m) + '</li>'; }).join('') + '</ul></div>' : '') +
+      (b.listWarnings.length ? '<div class="msg warn"><ul style="margin:0">' + b.listWarnings.map(function (m) { return '<li>' + esc(m) + '</li>'; }).join('') + '</ul></div>' : '') +
       (pending ? '<div class="msg warn">' + pending + ' client name' + (pending === 1 ? ' is' : 's are') + ' not approved yet. Their rows are left out until you confirm them in <a href="#" data-go="3">Match customers</a>.</div>' : '') +
       (v.errors.length ? '<div class="msg bad"><b>Fix these before exporting:</b><ul>' + v.errors.slice(0, 12).map(function (e) { return '<li>' + esc((e.inv.customer || '(no customer)') + ' ' + (e.inv.docnum ? '#' + e.inv.docnum : '') + ': ' + e.msg) + '</li>'; }).join('') + (v.errors.length > 12 ? '<li>…and ' + (v.errors.length - 12) + ' more (see the table)</li>' : '') + '</ul></div>' : '') +
       (ready ? '<div class="msg ok">All checks passed. <b>Back up your QuickBooks company file first</b>, then import with File › Utilities › Import › IIF Files.' + (v.warnings.length ? ' Look over the ' + v.warnings.length + ' warning' + (v.warnings.length === 1 ? '' : 's') + ' below.' : '') + '</div>' : '') +
@@ -359,7 +371,7 @@
     var hit = S.lists.customers.filter(function (c) { return c.toUpperCase() === name.toUpperCase(); })[0];
     if (hit) name = hit;
     S.decisions[key] = { name: name, isNew: isNew, confirmed: !!confirmed && !!name };
-    if (confirmed && name) { S.aliases[key] = name; save(KEY.aliases, S.aliases); }
+    if (confirmed && name && S.lists.customers.length) { S.aliases[key] = name; save(KEY.aliases, S.aliases); }
   };
   var wire = function (b) {
     $$('[data-step]').forEach(function (el) { el.onclick = function () { S.step = +el.dataset.step; render(); window.scrollTo(0, 0); }; });
