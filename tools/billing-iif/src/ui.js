@@ -178,6 +178,7 @@
     var opt = function (arr) { return arr.map(function (v) { return '<option value="' + esc(v) + '">'; }).join(''); };
     $('#dl-cust').innerHTML = opt(S.lists.customers);
     $('#dl-item').innerHTML = opt(S.lists.items.map(function (i) { return i.name; }));
+    $('#dl-parent').innerHTML = opt(S.lists.customers.filter(function (c) { return c.indexOf(':') < 0; }));
     $('#dl-class').innerHTML = opt(S.lists.classes);
     $('#dl-ar').innerHTML = opt(S.lists.ar.length ? S.lists.ar : ['Accounts Receivable']);
     $('#dl-terms').innerHTML = opt(S.lists.terms.concat(['Due on receipt', 'Net 15', 'Net 30', 'Net 60']).filter(function (v, i, a) { return a.indexOf(v) === i; }));
@@ -255,6 +256,7 @@
       (S.lists.customers.length ? '' : '<div class="msg warn">Your QuickBooks customer list is not loaded, so nothing can be matched. Load it in step 1.</div>') +
       '<div class="stat"><div><b>' + gs.length + '</b>client names</div><div><b style="color:var(--ok)">' + cnt.ok + '</b>approved</div><div><b style="color:#b07d00">' + cnt.likely + '</b>to confirm</div><div><b style="color:var(--bad)">' + cnt.none + '</b>no match</div></div>' +
       '<div class="row"><div class="filters" role="group" aria-label="Show">' + [['attention', 'Needs attention (' + cnt.attention + ')'], ['likely', 'Likely (' + cnt.likely + ')'], ['none', 'No match (' + cnt.none + ')'], ['ok', 'Approved (' + cnt.ok + ')'], ['all', 'All (' + gs.length + ')']].map(function (x) { return '<button type="button" data-filter="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div><span class="grow"></span>' +
+      (cnt.none ? '<button class="btn small" type="button" id="bulkNew">Create all ' + cnt.none + ' unmatched as new customers</button>' : '') +
       (bulk ? '<button class="btn small" type="button" id="bulkOk">Confirm all ' + bulk + ' likely matches scoring 85+</button>' : '') + '</div>' +
       (shown.length ? '<div class="scroll"><table class="t"><tr><th style="width:24%">Name in your file</th><th class="num">Rows</th><th class="num">Amount</th><th style="width:40%">QuickBooks customer:job</th><th>Score</th><th></th></tr>' + shown.map(function (g) {
         var inList = g.name && cs[g.name.toUpperCase()];
@@ -266,7 +268,8 @@
           (g.name && !inList && S.lists.customers.length ? '<div class="cands"><span class="new-tag">Not in QuickBooks: will be created as a new customer.</span> For a job use PARENT:JOB.</div>' : '') +
           (g.match.match && !g.approved && g.name === g.match.match.full ? '<div class="cands">' + esc(g.match.why) + '</div>' : '') +
           (others.length && !g.approved ? '<div class="cands">Other close names: ' + others.map(function (c) { return '<a data-pick="' + esc(g.key) + '" data-name="' + esc(c.full) + '">' + esc(c.full) + '</a> (' + c.score + '%)'; }).join(' · ') + '</div>' : '') +
-          (!g.name && !g.approved ? '<div class="cands"><a data-pick="' + esc(g.key) + '" data-name="' + esc(g.raw.toUpperCase()) + '">Use "' + esc(g.raw.toUpperCase()) + '" as a new customer</a></div>' : '') + '</td>' +
+          ((!g.approved && (!g.name || !inList)) || (g.approved && g.isNew) ? '<div class="newbox"><label><input type="checkbox" data-new="' + esc(g.key) + '"' + (g.approved && g.isNew ? ' checked' : '') + '> <b>Create as new customer in QuickBooks</b></label>' +
+            (g.approved && g.isNew ? ' <span class="cands">as ' + esc(g.name) + '</span>' : ' <input type="text" list="dl-parent" data-parent="' + esc(g.key) + '" placeholder="Under group (optional)" aria-label="Parent customer for ' + esc(g.raw) + '" style="width:220px">') + '</div>' : '') + '</td>' +
           '<td>' + badge + '</td><td>' + (g.approved ? '<button class="btn small" type="button" data-unok="' + esc(g.key) + '">Change</button>' : '<button class="btn small ok" type="button" data-ok="' + esc(g.key) + '"' + (g.name ? '' : ' disabled') + '>' + (g.name && !inList && S.lists.customers.length ? 'Create' : 'Confirm') + '</button>') + '</td></tr>';
       }).join('') + '</table></div>' : '<div class="msg ok">Nothing here. ' + (f === 'attention' ? 'Every client name is approved.' : '') + '</div>') +
       '</section>';
@@ -370,6 +373,21 @@
     $$('[data-ok]').forEach(function (el) { el.onclick = function () { var i = $('[data-cust="' + cssEsc(el.dataset.ok) + '"]'); decide(el.dataset.ok, i ? i.value : '', true); render(); focusNextCust(); }; });
     $$('[data-unok]').forEach(function (el) { el.onclick = function () { var k = el.dataset.unok, g = b.gs.filter(function (x) { return x.key === k; })[0]; S.decisions[k] = { name: g ? g.name : '', isNew: g ? g.isNew : false, confirmed: false }; if (S.filter === 'ok') S.filter = 'all'; render(); }; });
     $$('[data-pick]').forEach(function (el) { el.onclick = function () { decide(el.dataset.pick, el.dataset.name, false); render(); }; });
+    var makeNew = function (g, parent) {
+      var typed = $('[data-cust="' + cssEsc(g.key) + '"]'), v = typed ? B.clean(typed.value) : '';
+      var base = v && !custSet()[v.toUpperCase()] ? v : g.raw.toUpperCase();
+      base = base.replace(/:/g, '-');
+      parent = B.clean(parent || '');
+      if (parent && /:/.test(base) === false) base = parent + ':' + base;
+      decide(g.key, base, true);
+    };
+    $$('[data-new]').forEach(function (el) { el.onchange = function () {
+      var k = el.dataset.new, g = b.gs.filter(function (x) { return x.key === k; })[0]; if (!g) return;
+      if (el.checked) { var par = $('[data-parent="' + cssEsc(k) + '"]'); makeNew(g, par ? par.value : ''); }
+      else { S.decisions[k] = { name: '', isNew: false, confirmed: false }; delete S.aliases[k]; save(KEY.aliases, S.aliases); }
+      render();
+    }; });
+    if ($('#bulkNew')) $('#bulkNew').onclick = function () { b.gs.forEach(function (g) { if (g.state === 'none') makeNew(g, ''); }); render(); };
     if ($('#bulkOk')) $('#bulkOk').onclick = function () { b.gs.forEach(function (g) { if (!g.approved && g.name && !g.isNew && g.match.score >= 85 && !S.decisions[g.key]) decide(g.key, g.name, true); }); render(); };
     // settings
     $$('[data-map]').forEach(function (el) { el.onchange = function () { var p = el.dataset.map.split(':'), k = p.slice(0, -1).join(':'), f = p[p.length - 1]; S.mapping[k] = S.mapping[k] || { item: '', cls: '', desc: '' }; S.mapping[k][f] = B.clean(el.value); save(KEY.mapping, S.mapping); render(); }; });
