@@ -27,8 +27,29 @@ cmd_head = (
     '###PS-BELOW###\r\n')
 cmd = cmd_head + ps1.replace('\r\n', '\n').replace('\n', '\r\n')
 (here / 'QuickBooks-Connector.cmd').write_text(cmd, encoding='ascii', newline='')
-import json
+# the download: a zip with a small launcher .cmd and the .ps1 next to it (Extract All, then double-click the .cmd)
+import io, zipfile, base64, json
+launcher = (
+    '@echo off\r\n'
+    'rem QuickBooks Desktop Invoice Connector for the Billing to QuickBooks page. Double-click with QuickBooks open.\r\n'
+    'if not exist "%~dp0QuickBooksConnector.ps1" (\r\n'
+    '  echo QuickBooksConnector.ps1 is not next to this file.\r\n'
+    '  echo If you opened it from inside the downloaded zip, close this window, right-click\r\n'
+    '  echo QuickBooks-Connector.zip, choose Extract All, and run it from the extracted folder.\r\n'
+    '  pause\r\n'
+    '  exit /b 1\r\n'
+    ')\r\n'
+    'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0QuickBooksConnector.ps1"\r\n'
+    'pause\r\n')
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+    for name, data in (('QuickBooks Connector.cmd', launcher), ('QuickBooksConnector.ps1', ps1.replace('\r\n', '\n').replace('\n', '\r\n'))):
+        zi = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0)); zi.compress_type = zipfile.ZIP_DEFLATED; zi.external_attr = 0o644 << 16
+        z.writestr(zi, data.encode('ascii'))
+zbytes = buf.getvalue()
+(here / 'QuickBooks-Connector.zip').write_bytes(zbytes)
 html = html.replace('"@@CONNECTOR_CMD@@"', json.dumps(cmd).replace('</', '<\\/'))
+html = html.replace('"@@CONNECTOR_ZIP@@"', json.dumps(base64.b64encode(zbytes).decode('ascii')))
 out = here / 'BillingToIIF.html'
 if '--check' in sys.argv:
     ok = out.exists() and out.read_text(encoding='utf-8') == html

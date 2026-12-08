@@ -277,7 +277,7 @@
     var connectPanel = '<section class="panel"><h2>Connect to QuickBooks Desktop <span class="badge info">recommended</span></h2>' +
       '<p class="hint">Reads your customers, jobs, items, classes, accounts and terms straight from the open company file, so every name matches exactly what QuickBooks has, and later records the invoices for you. Nothing leaves this computer.</p>' +
       '<ol class="hint" style="margin:0 0 10px 18px;padding:0"><li>Open QuickBooks Desktop with your company file.</li>' +
-      '<li>Start the connector: <button class="btn small" type="button" id="openConn">Open connector</button> (after the first run), or <button class="btn small" type="button" id="dlConn">Download connector</button> and double-click <b>QuickBooks-Connector.cmd</b>. First run: Windows may warn about a downloaded file (More info › Run anyway), and QuickBooks asks to allow “Billing Invoice Connector”: choose “Yes, always”.</li>' +
+      '<li>Start the connector: <button class="btn small" type="button" id="openConn">Open connector</button> (after the first run), or <button class="btn small" type="button" id="dlConn">Download connector</button> (a .zip). Right-click it, choose <b>Extract All</b>, then double-click <b>QuickBooks Connector.cmd</b> in the extracted folder. First run: Windows may warn about a downloaded file (More info › Run anyway), and QuickBooks asks to allow “Billing Invoice Connector”: choose “Yes, always”.</li>' +
       '<li>Type the 6-digit <b>LINK CODE</b> the connector window shows:</li></ol>' +
       '<div class="row"><input type="text" id="linkCode" inputmode="numeric" maxlength="7" placeholder="123456" value="' + esc(lk.code) + '" style="width:120px;font-size:16px;letter-spacing:2px" aria-label="Link code">' +
       '<button class="btn primary" type="button" id="linkGo"' + (lk.state === 'busy' ? ' disabled' : '') + '>' + (lk.state === 'ok' ? 'Read lists again' : 'Connect and read lists') + '</button>' +
@@ -529,7 +529,7 @@
     if ($('#dlIIF')) $('#dlIIF').onclick = function () { exportIIF(b); };
     if ($('#linkCode')) { $('#linkCode').oninput = function () { S.link.code = this.value; }; $('#linkCode').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); connect(); } }; }
     if ($('#linkGo')) $('#linkGo').onclick = connect;
-    if ($('#dlConn')) $('#dlConn').onclick = function () { download('QuickBooks-Connector.cmd', window.CONNECTOR_CMD || '', 'application/octet-stream'); };
+    if ($('#dlConn')) $('#dlConn').onclick = function () { var b = atob(window.CONNECTOR_ZIP || ''), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); download('QuickBooks-Connector.zip', new Blob([u], { type: 'application/zip' })); };
     if ($('#openConn')) $('#openConn').onclick = function () {
       S.link.state = 'busy'; S.link.msg = 'Opening the connector… If nothing opens, use Download connector once (its first run sets up this button).'; render();
       var f = document.createElement('iframe'); f.style.display = 'none'; f.src = PROTO; document.body.appendChild(f); setTimeout(function () { f.remove(); }, 3000);

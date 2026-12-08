@@ -85,6 +85,12 @@ if ($Mode -eq 'Uninstall') { Uninstall; exit 0 }
 # first run: offer one-click open (before a 32-bit relaunch, which runs with -Mode Run)
 if (-not (Test-Path "HKCU:\Software\Classes\$Proto") -and $Mode -ne 'Run') {
   if (Ask 'Let the billing page open this connector with one click from now on (this Windows user only)?') { try { Install } catch { Say "  Could not set it up: $($_.Exception.Message)" Red } }
+} elseif ($Mode -ne 'Run' -and $PSCommandPath) {
+  # one-click open is set up: keep its copy the same as this (possibly newer) version
+  try {
+    $dest = Join-Path $Home2 'connector.ps1'
+    if ((Resolve-Path -LiteralPath $PSCommandPath).Path -ne $dest) { New-Item -ItemType Directory -Force -Path $Home2 | Out-Null; Copy-Item -LiteralPath $PSCommandPath -Destination $dest -Force }
+  } catch { }
 }
 
 # ---------- QuickBooks SDK (QBXMLRP2 may be registered for 32-bit programs only) ----------
