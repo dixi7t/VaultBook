@@ -473,7 +473,8 @@
       var date = r.date || st.defaultDate || '';
       var map = (ctx.mapping || {})[r.type] || {};
       var item = r.item || map.item || '';
-      var cls = r.cls || map.cls || '';
+      var cm = st.classMode || 'type';
+      var cls = cm === 'none' || cm === 'ask' ? '' : cm === 'one' ? B.clean(st.oneClass || '') : (r.cls || map.cls || '');
       var itemInfo = (ctx.items || {})[item.toUpperCase()] || null;
       var year = B.taxYear(r, st);
       var typeLabel = (B.RETURN_TYPES.filter(function (t) { return t.key === r.type; })[0] || {}).key || r.typeText || '';
@@ -492,7 +493,7 @@
       if (!inv) {
         inv = byKey[key] = {
           key: key, customer: cust.name, isNew: !!cust.isNew, date: date, docnum: doc, docFrom: doc ? 'column' : '',
-          ar: r.extra.ar || st.arAccount || 'Accounts Receivable', cls: cls,
+          ar: r.extra.ar || st.arAccount || 'Accounts Receivable', cls: cls, classMode: cm, type: r.type || '',
           terms: r.extra.terms || st.terms || '', duedate: r.extra.duedate || '',
           memo: r.extra.memo || '', invmemo: r.extra.invmemo || st.customerMessage || '',
           ponum: r.extra.ponum || '', rep: r.extra.rep || '', shipdate: r.extra.shipdate || '', shipvia: r.extra.shipvia || '', fob: r.extra.fob || '', other1: r.extra.other1 || '',
@@ -554,6 +555,7 @@
       }
       if (history.fps && history.fps[B.fingerprint(inv)]) W('Same customer, date, item and amount were already exported on ' + history.fps[B.fingerprint(inv)]);
       inv.conflicts.forEach(E);
+      if (inv.classMode === 'one' && !inv.cls) E('Choose the class for all invoices in step 4');
       if (inv.total <= 0) E('Invoice total must be more than zero');
       inv.lines.forEach(function (l) {
         var where = inv.lines.length > 1 ? ' (line ' + (inv.lines.indexOf(l) + 1) + ')' : '';
@@ -563,7 +565,7 @@
         if (!l.accnt) E('No income account' + where);
         if (l.amount <= 0) E('Line amount must be more than zero' + where);
         if (l.cls && has(lists.classes) && !lists.classes[l.cls.toUpperCase()]) (lists.createMissing ? W : E)((lists.createMissing ? 'Class will be created: ' : 'Class not in your QuickBooks list: ') + l.cls + where);
-        if (!l.cls) W('No class' + where);
+        if (!l.cls && (inv.classMode || 'type') === 'type') W('No class' + where);
         if (l.desc.length > 4000) E('Description too long' + where);
       });
       void tag;
@@ -710,11 +712,11 @@
   B.toBatch = function (invs, opts) {
     opts = opts || {};
     return {
-      format: 'billing-qb-batch', version: 1, source: 'billing-to-quickbooks', company: B.clean(opts.company || ''), createdAt: opts.now || new Date().toISOString(),
+      format: 'billing-qb-batch', version: 1, askClass: invs.some(function (inv) { return inv.classMode === 'ask'; }), source: 'billing-to-quickbooks', company: B.clean(opts.company || ''), createdAt: opts.now || new Date().toISOString(),
       invoices: invs.map(function (inv) {
         return {
           key: 'BL-' + hash(B.fingerprint(inv) + '|' + inv.docnum), customer: inv.customer, date: inv.date, dueDate: inv.duedate || '', terms: B.clean(inv.terms), number: B.clean(inv.docnum).slice(0, 11),
-          memo: B.clean(inv.memo).slice(0, 4000), total: B.money(inv.total), billTo: inv.addr.filter(Boolean).map(B.clean), class: B.clean(inv.cls || ''), arAccount: B.clean(inv.ar || ''),
+          memo: B.clean(inv.memo).slice(0, 4000), total: B.money(inv.total), billTo: inv.addr.filter(Boolean).map(B.clean), class: B.clean(inv.cls || ''), arAccount: B.clean(inv.ar || ''), type: B.clean(inv.type || ''),
           lines: inv.lines.map(function (l) {
             var hasQty = l.qty !== null && l.qty !== undefined && l.rate !== null && l.rate !== undefined && Math.round(l.qty * l.rate) === l.amount;
             return { item: B.clean(l.item), description: B.clean(l.desc).slice(0, 4000), qty: hasQty ? String(l.qty) : '', rate: hasQty ? B.money(l.rate) : '', amount: B.money(l.amount), incomeAccount: B.clean(l.accnt), class: B.clean(l.cls || ''), taxable: l.taxable === 'Y' };

@@ -116,5 +116,14 @@ eq(B.listsFromQB({ format: 'billing-qb-lists', company: 'F', customers: ['A'], h
 eq([bt.format, bt.invoices.length, bt.invoices[0].customer, bt.invoices[0].number, bt.invoices[0].total, bt.invoices[0].class, bt.invoices[0].arAccount, bt.invoices[0].lines[0].item, bt.invoices[0].lines[0].amount, bt.invoices[0].lines[0].incomeAccount],
   ['billing-qb-batch', 2, 'SMITH EL', '0099', '250.00', 'Personal', 'Accounts Receivable', 'Personal', '250.00', 'Income:Personal'], 'connector batch');
 ok(/^BL-[0-9a-z]+$/.test(bt.invoices[0].key) && bt.invoices[0].key !== bt.invoices[1].key, 'batch keys');
+const withMode = (m, extra) => B.buildInvoices(recs, Object.assign({}, ctx, { settings: Object.assign({}, ctx.settings, { classMode: m }, extra || {}) }));
+const cOne = withMode('one', { oneClass: 'Tax' });
+eq(cOne.invoices.map(i => [i.cls].concat(i.lines.map(l => l.cls))), cOne.invoices.map(i => ['Tax'].concat(i.lines.map(() => 'Tax'))), 'class: one class for all');
+const cNone = withMode('none');
+ok(cNone.invoices.every(i => !i.cls && i.lines.every(l => !l.cls)), 'class: off');
+ok(!B.validate(cNone.invoices, {}, {}).warnings.some(w => /No class/.test(w.msg)), 'class off: no "No class" warning');
+ok(B.validate(withMode('one', { oneClass: '' }).invoices, {}, {}).errors.some(e => /Choose the class/.test(e.msg)), 'class one without a class is an error');
+const cAsk = withMode('ask'), bAsk = B.toBatch(cAsk.invoices, { now: 'T' });
+eq([bAsk.askClass, bAsk.invoices[0].class, bAsk.invoices[0].type, B.toBatch(res.invoices, { now: 'T' }).askClass], [true, '', 'Personal', false], 'class: ask in the connector');
 
 console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);

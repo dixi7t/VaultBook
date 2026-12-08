@@ -153,6 +153,49 @@ function Send-Invoices($batch) {
   $classes = @{}; foreach ($r in (Rets (Send '<ClassQueryRq><ActiveStatus>All</ActiveStatus></ClassQueryRq>').ClassQueryRs)) { $classes["$($r.FullName)".ToLowerInvariant()] = "$($r.FullName)" }
   $accts = @{}; $accType = @{}; foreach ($r in (Rets (Send '<AccountQueryRq><ActiveStatus>All</ActiveStatus></AccountQueryRq>').AccountQueryRs)) { $accts["$($r.FullName)".ToLowerInvariant()] = "$($r.FullName)"; $accType["$($r.FullName)".ToLowerInvariant()] = "$($r.AccountType)" }
 
+  # class chosen here, from the classes in QuickBooks
+  if ($batch.askClass) {
+    $clsList = @($classes.Values | Sort-Object)
+    Head "CLASSES IN QUICKBOOKS: $($clsList.Count)"
+    for ($c = 0; $c -lt $clsList.Count; $c++) { Say ("  {0,3}. {1}" -f ($c + 1), $clsList[$c]) White }
+    Say '    0. No class' White
+    $groups = [ordered]@{}
+    foreach ($i in $invs) { $t = "$($i.type)"; if (-not $groups.Contains($t)) { $groups[$t] = New-Object System.Collections.ArrayList }; [void]$groups[$t].Add($i) }
+    $same = $null
+    if ($groups.Count -gt 1) {
+      Write-Host ''
+      Write-Host ' ? ' -ForegroundColor Black -BackgroundColor Yellow -NoNewline; Write-Host ' One class for all invoices, or a class for each return type? ' -ForegroundColor Yellow -NoNewline
+      Write-Host '[O]ne for all / [E]ach type ' -ForegroundColor White -NoNewline
+      while ($true) {
+        $k = $null
+        try { $k = [Console]::ReadKey($true).KeyChar } catch { $k = (Read-Host)[0] }
+        if ("$k" -match '^[Oo]$') { Write-Host 'One for all' -ForegroundColor Green; $same = $true; break }
+        if ("$k" -match '^[Ee]$') { Write-Host 'Each type' -ForegroundColor Green; $same = $false; break }
+      }
+    }
+    $pick = {
+      param($what)
+      while ($true) {
+        $a = Read-Host "  Class number for $what (0 = no class)"
+        $n = 0
+        if ([int]::TryParse("$a".Trim(), [ref]$n) -and $n -ge 0 -and $n -le $clsList.Count) { if ($n -eq 0) { return '' } else { return $clsList[$n - 1] } }
+        Say "  Type a number from 0 to $($clsList.Count)." Red
+      }
+    }
+    $setCls = { param($list, $name) foreach ($i in $list) { $i.class = $name; foreach ($l in @($i.lines)) { $l.class = $name } } }
+    if ($groups.Count -le 1 -or $same) {
+      $name = & $pick "all $($invs.Count) invoice(s)"
+      & $setCls $invs $name
+      Say "  Class for all invoices: $(if ($name) { $name } else { '(none)' })" Green
+    } else {
+      foreach ($t in @($groups.Keys)) {
+        $name = & $pick "$(if ($t) { $t } else { 'no return type' }) ($($groups[$t].Count) invoice(s))"
+        & $setCls $groups[$t] $name
+        Say "    $(if ($t) { $t } else { 'no return type' }): $(if ($name) { $name } else { '(none)' })" Green
+      }
+    }
+  }
+
   # what is missing
   $needCust = New-Object System.Collections.ArrayList; $needItem = [ordered]@{}; $needClass = New-Object System.Collections.ArrayList
   foreach ($i in $invs) {
@@ -271,6 +314,13 @@ function Send-Invoices($batch) {
     foreach ($m in $msgs) { Say "      - $m" DarkGray }
   }
   $ready = @($plan | Where-Object { $_.status -eq 'Ready' })
+  if ($ready.Count) {
+    Head 'READY INVOICES BY CLASS'
+    $ready | Group-Object { $c = "$($_.i.class)"; if ($c) { $c } else { '(no class)' } } | Sort-Object Name | ForEach-Object {
+      $sum = [int64]0; foreach ($x in $_.Group) { $sum += Cents $x.i.total }
+      Say ("  {0,-30} {1,4} invoice(s)  {2,12}" -f $_.Name, $_.Count, (Money $sum)) White
+    }
+  }
   foreach ($x in $plan) { if ($x.status -ne 'Ready') { & $note $x.i.key $x.status $x.txn ($x.msgs -join '; ') } }
   if (-not $ready.Count) { Say '  Nothing to record.' Yellow; return @($results.ToArray()) }
   $script:AllYes = $false

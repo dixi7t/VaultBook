@@ -13,8 +13,9 @@
   var toast = function (m) { var t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('on'); }, 2600); };
 
   var DEFAULT_SETTINGS = { createMissing: false, invMode: 'column', fallback: 'blank', startNumber: '', yearMode: 'minus1', fixedYear: new Date().getFullYear() - 1, useYearColumn: true, descMode: 'item',
-    arAccount: 'Accounts Receivable', defaultIncome: '', terms: '', toPrint: false, toSend: false, combine: 'row', defaultDate: '', customerMessage: '', newCustomers: true };
+    arAccount: 'Accounts Receivable', defaultIncome: '', terms: '', toPrint: false, toSend: false, combine: 'row', defaultDate: '', customerMessage: '', newCustomers: true, classMode: 'type', oneClass: '' };
   var S = {
+    newCls: {},
     step: 1, sheets: [], filter: 'attention',
     lists: load(KEY.lists, { customers: [], items: [], classes: [], ar: [], income: [], terms: [], hiddenCustomers: 0, loaded: {} }),
     aliases: load(KEY.aliases, {}), settings: Object.assign({}, DEFAULT_SETTINGS, load(KEY.settings, {})),
@@ -132,6 +133,7 @@
     if (!S.lists.customers.length) listErrors.push('Your QuickBooks Customer list is not loaded, so customer names cannot be checked or matched. Load the Customer List .IIF export in step 1.');
     if (!S.lists.items.length) listErrors.push('Your QuickBooks Item list is not loaded, so items cannot be checked. Load the Item List .IIF export in step 1.');
     if (!S.lists.classes.length) listWarnings.push('Class list not loaded: classes are not checked.');
+    if (S.settings.classMode === 'ask') listWarnings.push('Class is set to “choose in the connector window”: the .iif file has no class. Send through the connector to pick the class there, or choose a class in step 4.');
     if (!(S.lists.accounts || []).length) listWarnings.push('Chart of Accounts not loaded: the A/R account "' + (S.settings.arAccount || '') + '" and income accounts are not checked. QuickBooks rejects the file if an account name does not match exactly. Load the Chart of Accounts .IIF export in step 1 to check them.');
     else if (S.settings.arAccount && !accSet()[S.settings.arAccount.toUpperCase()]) {
       var ars = (S.lists.accounts || []).filter(function (a) { return a.type === 'AR'; }).map(function (a) { return a.name; });
@@ -351,9 +353,21 @@
       '</section>';
   };
 
+  /** Class dropdown filled from the QuickBooks class list; a typed name stays possible through "New class…". */
+  var classPick = function (k, val) {
+    var L = S.lists.classes, known = classSet();
+    if (!L.length || S.newCls[k] || (val && !known[val.toUpperCase()])) {
+      return '<input type="text" list="dl-class" data-map="' + esc(k) + ':cls" value="' + esc(val) + '" placeholder="Class">' +
+        (val && L.length && !known[val.toUpperCase()] ? '<div class="cands"><span class="new-tag">New class</span> · <a href="#" data-clspick="' + esc(k) + '">pick from QuickBooks</a></div>' : L.length ? '<div class="cands"><a href="#" data-clspick="' + esc(k) + '">pick from QuickBooks</a></div>' : '');
+    }
+    return '<select data-map="' + esc(k) + ':cls" aria-label="Class for ' + esc(k || 'rows without a return type') + '"><option value="">(no class)</option>' +
+      L.map(function (c) { return '<option' + (c.toUpperCase() === (val || '').toUpperCase() ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') +
+      '<option value="__new">New class…</option></select>';
+  };
   var stepSettings = function (b) {
     var st = S.settings, types = typesPresent(b.rs.records), items = itemMap();
     var keys = Object.keys(types).sort(function (a, c) { return (a === '') - (c === '') || a.localeCompare(c); });
+    var byType = (st.classMode || 'type') === 'type';
     var typeLabel = function (k) { var t = B.RETURN_TYPES.filter(function (x) { return x.key === k; })[0]; return t ? t.label : k || '(no return type found)'; };
     var mapRows = keys.map(function (k) {
       var mp = S.mapping[k] || { item: '', cls: '', desc: '' }, it = items[(mp.item || '').toUpperCase()];
@@ -361,16 +375,27 @@
       var preview = st.descMode === 'none' ? '(no description)' : B.describe(mp.desc || (it && it.desc) || ((k || 'Tax') + ' tax return preparation for {year}'), year, k);
       return '<tr><td><b>' + esc(typeLabel(k)) + '</b><div class="cands">' + types[k] + ' rows</div></td>' +
         '<td><input type="text" list="dl-item" data-map="' + esc(k) + ':item" value="' + esc(mp.item) + '" placeholder="Item"></td>' +
-        '<td><input type="text" list="dl-class" data-map="' + esc(k) + ':cls" value="' + esc(mp.cls) + '" placeholder="Class">' + (mp.cls && S.lists.classes.length && !classSet()[mp.cls.toUpperCase()] ? '<div class="cands"><span class="new-tag">New class</span></div>' : '') + '</td>' +
+        (byType ? '<td>' + classPick(k, mp.cls) + '</td>' : '') +
         '<td><input type="text" list="dl-inc" data-map="' + esc(k) + ':accnt" value="' + esc(mp.accnt || '') + '" placeholder="' + esc(it ? (it.accnt || 'Income account') : 'Income account') + '">' + (mp.item && S.lists.items.length && !it ? '<div class="cands"><span class="new-tag">New item</span>' + (mp.accnt || st.defaultIncome ? '' : ': needs an income account') + '</div>' : '') + '</td>' +
         '<td><input type="text" class="wide" data-map="' + esc(k) + ':desc" value="' + esc(mp.desc) + '" placeholder="' + esc(it && it.desc ? 'Item description: ' + it.desc : 'e.g. Tax return preparation for {year}') + '"><div class="cands">Line reads: “' + esc(preview) + '”' + (it ? ' · income account ' + esc(it.accnt || '—') : '') + '</div></td></tr>';
     }).join('');
     var radio = function (name, val, label) { return '<label><input type="radio" name="' + name + '" value="' + val + '"' + (String(st[name]) === String(val) ? ' checked' : '') + '> ' + label + '</label>'; };
     var hasDocCol = b.rs.records.some(function (r) { return r.docnum; });
-    return '<section class="panel"><h2>Return type → QuickBooks item and class</h2><p class="hint">Each billing row becomes an invoice line with this item and class. A name that is not in your lists is created when “Create anything missing” is on. Leave Income account blank to use the item\'s own account. Leave Description blank to use the item\'s own description; "For CY" gets the tax year added. You can also write your own with {year} and {type}. A column in your file for item, class or description overrides these.</p>' +
-      (keys.length ? '<table class="t"><tr><th>Return type</th><th>Item</th><th>Class</th><th>Income account</th><th>Description</th></tr>' + mapRows + '</table>' : '<div class="msg info">No billing rows yet.</div>') + '</section>' +
+    var CL = S.lists.classes;
+    var classInfo = CL.length ? '<span class="hint"><span class="badge ok">' + CL.length + ' class' + (CL.length === 1 ? '' : 'es') + ' in QuickBooks</span> ' + esc(CL.slice(0, 12).join(', ')) + (CL.length > 12 ? ', …' : '') + '</span>' : '<span class="hint"><span class="badge warn">class list not loaded</span> Connect in step 1 to read your classes from QuickBooks.</span>';
+    var oneSel = CL.length ? '<select data-set="oneClass" aria-label="Class for all invoices"><option value="">Choose…</option>' + CL.map(function (c) { return '<option' + (c.toUpperCase() === (st.oneClass || '').toUpperCase() ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + (st.oneClass && !classSet()[st.oneClass.toUpperCase()] ? '<option selected>' + esc(st.oneClass) + '</option>' : '') + '</select>'
+      : '<input type="text" list="dl-class" data-set="oneClass" value="' + esc(st.oneClass || '') + '" placeholder="Class" style="width:180px">';
+    if (st.classMode === 'one' && !st.oneClass) oneSel += ' <span class="badge bad">choose a class</span>';
+    return '<section class="panel"><h2>Return type → QuickBooks item' + (byType ? ' and class' : '') + '</h2><p class="hint">Each billing row becomes an invoice line with this item and class. A name that is not in your lists is created when “Create anything missing” is on. Leave Income account blank to use the item\'s own account. Leave Description blank to use the item\'s own description; "For CY" gets the tax year added. You can also write your own with {year} and {type}. A column in your file for item, class or description overrides these.</p>' +
+      (keys.length ? '<table class="t"><tr><th>Return type</th><th>Item</th>' + (byType ? '<th>Class</th>' : '') + '<th>Income account</th><th>Description</th></tr>' + mapRows + '</table>' : '<div class="msg info">No billing rows yet.</div>') + '</section>' +
       '<section class="panel"><h2>Invoice settings</h2><p class="hint">Saved in this browser for next time.</p><div class="kv">' +
       '<label>Missing in QuickBooks</label><div class="radio"><label><input type="checkbox" data-setb="createMissing"' + (st.createMissing ? ' checked' : '') + '> <b>Create anything missing in QuickBooks</b></label><span class="hint">Customers, jobs (and their parent), items, classes and income accounts that are not in your loaded lists are added to the top of the .iif, so one import creates them and the invoices. Unmatched client names become new customers automatically. Nothing is created from a list you did not load.</span></div>' +
+      '<label>Class</label><div class="radio">' + classInfo +
+        radio('classMode', 'type', 'By return type: pick a class for each return type in the table above') +
+        radio('classMode', 'one', 'One class for all invoices: ' + oneSel) +
+        radio('classMode', 'ask', 'Choose in the connector window when sending (it lists the classes in QuickBooks)') +
+        radio('classMode', 'none', 'Off: no class on these invoices') +
+        '<span class="hint">A Class column in your file is used only with “By return type”.</span></div>' +
       '<label>Invoice number</label><div class="radio">' + radio('invMode', 'column', 'Use the Invoice # column in my file' + (hasDocCol ? ' <span class="badge ok">found</span>' : ' <span class="badge">not in these files</span>')) + radio('invMode', 'start', 'Number them myself from a starting number') + radio('invMode', 'blank', 'Leave blank (QuickBooks invoices will have no number)') + '</div>' +
       (st.invMode === 'column' ? '<label>When a row has no Invoice #</label><div class="radio">' + radio('fallback', 'blank', 'Leave blank') + radio('fallback', 'start', 'Number it from the starting number') + '</div>' : '') +
       (st.invMode === 'start' || (st.invMode === 'column' && st.fallback === 'start') ? '<label for="sStart">Starting number</label><div class="row"><input type="text" id="sStart" data-set="startNumber" value="' + esc(st.startNumber) + '" placeholder="e.g. 5001 or INV-0101" style="width:180px"><span class="hint">Your next unused QuickBooks invoice number. Counts up and is remembered after each export.</span></div>' : '') +
@@ -400,7 +425,7 @@
       return '<tr><td>' + esc(x.inv.docnum || '—') + '</td><td>' + esc(x.inv.customer) + '</td><td class="num">' + fmt(x.inv.total) + '</td><td><span class="badge ' + c + '">' + esc(x.status) + '</span></td><td class="muted">' + esc(x.details) + '</td></tr>';
     }).join('') + '</table></div>' : '';
     if (lk.state !== 'ok' && !lk.result && lk.state !== 'busy') return '<div class="msg info"><b>Send straight to QuickBooks:</b> connect in <a href="#" data-go="1">step 1</a> and this tool records the invoices through the connector. It checks each name against QuickBooks, asks before creating any missing customer, item or class (or skip it), and skips invoices already there.</div>';
-    return '<h3>Send straight to QuickBooks</h3><p class="hint">The connector checks every invoice against QuickBooks, asks in its window before creating a missing customer, job, item or class (answer N to skip), skips invoices already in QuickBooks, and asks once more before recording. Back up the company file first.</p>' +
+    return '<h3>Send straight to QuickBooks</h3><p class="hint">The connector checks every invoice against QuickBooks, asks in its window before creating a missing customer, job, item or class (answer N to skip), skips invoices already in QuickBooks, and asks once more before recording.' + (S.settings.classMode === 'ask' ? ' It will list the classes in QuickBooks and ask which class these invoices go in.' : '') + ' Back up the company file first.</p>' +
       '<div class="row"><button class="btn primary" type="button" id="sendLive"' + (ok && !lk.sending ? '' : ' disabled') + '>Send ' + b.res.invoices.length + ' invoice' + (b.res.invoices.length === 1 ? '' : 's') + ' to QuickBooks</button>' +
       (lk.msg ? '<span class="badge ' + (lk.state === 'ok' ? 'ok' : lk.state === 'error' ? 'bad' : 'info') + '" style="white-space:normal">' + esc(lk.msg) + '</span>' : '') + '</div>' + res;
   };
@@ -495,8 +520,9 @@
     if ($('#bulkNew')) $('#bulkNew').onclick = function () { b.gs.forEach(function (g) { if (g.state === 'none') makeNew(g, ''); }); render(); };
     if ($('#bulkOk')) $('#bulkOk').onclick = function () { b.gs.forEach(function (g) { if (!g.approved && g.name && !g.isNew && g.match.score >= 85 && !S.decisions[g.key]) decide(g.key, g.name, true); }); render(); };
     // settings
-    $$('[data-map]').forEach(function (el) { el.onchange = function () { var p = el.dataset.map.split(':'), k = p.slice(0, -1).join(':'), f = p[p.length - 1]; S.mapping[k] = S.mapping[k] || { item: '', cls: '', desc: '' }; S.mapping[k][f] = B.clean(el.value); save(KEY.mapping, S.mapping); render(); }; });
+    $$('[data-map]').forEach(function (el) { el.onchange = function () { var p = el.dataset.map.split(':'), k = p.slice(0, -1).join(':'), f = p[p.length - 1]; S.mapping[k] = S.mapping[k] || { item: '', cls: '', desc: '' }; if (el.value === '__new') { S.newCls[k] = true; render(); return; } if (f === 'cls') S.newCls[k] = false; S.mapping[k][f] = B.clean(el.value); save(KEY.mapping, S.mapping); render(); }; });
     $$('input[type=radio]').forEach(function (el) { el.onchange = function () { S.settings[el.name] = el.value; save(KEY.settings, S.settings); render(); }; });
+    $$('[data-clspick]').forEach(function (el) { el.onclick = function (e) { e.preventDefault(); var k = el.dataset.clspick; S.newCls[k] = false; if (S.mapping[k] && S.mapping[k].cls && !classSet()[S.mapping[k].cls.toUpperCase()]) S.mapping[k].cls = ''; save(KEY.mapping, S.mapping); render(); }; });
     $$('[data-set]').forEach(function (el) { el.onchange = function () { S.settings[el.dataset.set] = el.type === 'number' ? +el.value : B.clean(el.value); save(KEY.settings, S.settings); render(); }; });
     $$('[data-setb]').forEach(function (el) { el.onchange = function () { S.settings[el.dataset.setb] = el.checked; save(KEY.settings, S.settings); render(); }; });
     // export
