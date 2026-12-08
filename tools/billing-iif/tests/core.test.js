@@ -52,8 +52,12 @@ m = B.matchName('Acme Holdings', idx, { [B.aliasKey('Acme Holdings')]: 'ACME HOL
 eq(B.describe('Fees For Filing Personal Tax Returns For CY', 2025), 'Fees For Filing Personal Tax Returns For CY 2025', 'For CY gets year');
 eq(B.describe('Prep for {year} {type}', 2024, 'Trust'), 'Prep for 2024 Trust', 'template placeholders');
 eq(B.describe('For CY 2023 work', 2025), 'For CY 2023 work', 'existing year kept');
+eq(B.describe('Personal returns For CY', ''), 'Personal returns For CY', 'year off leaves text');
+eq(B.taxYear({ date: '2026-03-01', year: 2024 }, { yearMode: 'none' }), '', 'year off');
 eq(B.nextDoc('INV-0099'), 'INV-0100', 'next invoice number keeps padding');
 
+const badYear = B.buildInvoices([{ id: 'z', rawName: 'X', amount: 100, date: '2026-01-01', type: '', docnum: '', item: 'I', cls: '', desc: '', qty: null, rate: null, year: null, extra: {} }], { customerFor: () => ({ name: 'X' }), settings: { yearMode: 'fixed', fixedYear: 0, defaultIncome: 'Inc', descMode: 'none' } });
+ok(badYear.invoices[0].conflicts.some(c => /not a valid year/.test(c)), 'year 0 blocked'); eq(badYear.invoices[0].lines[0].desc, '', 'description off');
 // invoices, validation, IIF
 const recs = [
   { id: 'a', rawName: 'EL Smith', amount: 25000, date: '2026-03-01', type: 'Personal', docnum: '', item: '', cls: '', desc: '', qty: null, rate: null, year: null, extra: {} },

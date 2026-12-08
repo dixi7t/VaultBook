@@ -12,7 +12,7 @@
   var save = function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { toast('Could not save to this browser: ' + e.message); } };
   var toast = function (m) { var t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('on'); }, 2600); };
 
-  var DEFAULT_SETTINGS = { invMode: 'column', fallback: 'blank', startNumber: '', yearMode: 'minus1', fixedYear: new Date().getFullYear() - 1, useYearColumn: true,
+  var DEFAULT_SETTINGS = { invMode: 'column', fallback: 'blank', startNumber: '', yearMode: 'minus1', fixedYear: new Date().getFullYear() - 1, useYearColumn: true, descMode: 'item',
     arAccount: 'Accounts Receivable', defaultIncome: '', terms: '', toPrint: false, toSend: false, combine: 'row', defaultDate: '', customerMessage: '', newCustomers: true };
   var S = {
     step: 1, sheets: [], filter: 'attention',
@@ -281,8 +281,8 @@
     var typeLabel = function (k) { var t = B.RETURN_TYPES.filter(function (x) { return x.key === k; })[0]; return t ? t.label : k || '(no return type found)'; };
     var mapRows = keys.map(function (k) {
       var mp = S.mapping[k] || { item: '', cls: '', desc: '' }, it = items[(mp.item || '').toUpperCase()];
-      var year = st.yearMode === 'fixed' ? st.fixedYear : (st.yearMode === 'same' ? new Date().getFullYear() : new Date().getFullYear() - 1);
-      var preview = B.describe(mp.desc || (it && it.desc) || ((k || 'Tax') + ' tax return preparation for {year}'), year, k);
+      var year = st.yearMode === 'none' ? '' : st.yearMode === 'fixed' ? st.fixedYear : (st.yearMode === 'same' ? new Date().getFullYear() : new Date().getFullYear() - 1);
+      var preview = st.descMode === 'none' ? '(no description)' : B.describe(mp.desc || (it && it.desc) || ((k || 'Tax') + ' tax return preparation for {year}'), year, k);
       return '<tr><td><b>' + esc(typeLabel(k)) + '</b><div class="cands">' + types[k] + ' rows</div></td>' +
         '<td><input type="text" list="dl-item" data-map="' + esc(k) + ':item" value="' + esc(mp.item) + '" placeholder="Item"></td>' +
         '<td><input type="text" list="dl-class" data-map="' + esc(k) + ':cls" value="' + esc(mp.cls) + '" placeholder="Class"></td>' +
@@ -296,14 +296,15 @@
       '<label>Invoice number</label><div class="radio">' + radio('invMode', 'column', 'Use the Invoice # column in my file' + (hasDocCol ? ' <span class="badge ok">found</span>' : ' <span class="badge">not in these files</span>')) + radio('invMode', 'start', 'Number them myself from a starting number') + radio('invMode', 'blank', 'Leave blank (QuickBooks invoices will have no number)') + '</div>' +
       (st.invMode === 'column' ? '<label>When a row has no Invoice #</label><div class="radio">' + radio('fallback', 'blank', 'Leave blank') + radio('fallback', 'start', 'Number it from the starting number') + '</div>' : '') +
       (st.invMode === 'start' || (st.invMode === 'column' && st.fallback === 'start') ? '<label for="sStart">Starting number</label><div class="row"><input type="text" id="sStart" data-set="startNumber" value="' + esc(st.startNumber) + '" placeholder="e.g. 5001 or INV-0101" style="width:180px"><span class="hint">Your next unused QuickBooks invoice number. Counts up and is remembered after each export.</span></div>' : '') +
-      '<label>Tax year in descriptions</label><div class="radio">' + radio('yearMode', 'minus1', 'Invoice date year minus 1 (a return billed in 2026 is for 2025)') + radio('yearMode', 'same', 'Same year as the invoice date') + radio('yearMode', 'fixed', 'This year: <input type="number" data-set="fixedYear" value="' + esc(st.fixedYear) + '" style="width:90px">') +
+      '<label>Tax year in descriptions</label><div class="radio">' + radio('yearMode', 'minus1', 'Invoice date year minus 1 (a return billed in 2026 is for 2025)') + radio('yearMode', 'same', 'Same year as the invoice date') + radio('yearMode', 'fixed', 'This year: <input type="number" min="1990" max="2100" data-set="fixedYear" value="' + esc(st.fixedYear) + '" style="width:90px">' + (st.yearMode === 'fixed' && !(+st.fixedYear >= 1990 && +st.fixedYear <= 2100) ? ' <span class="badge bad">enter a year like 2025</span>' : '')) + radio('yearMode', 'none', 'Off: don\'t add a tax year') +
       '<label><input type="checkbox" data-setb="useYearColumn"' + (st.useYearColumn ? ' checked' : '') + '> Use a Tax Year column when my file has one</label></div>' +
+      '<label>Line description</label><div class="radio">' + radio('descMode', 'item', 'On: item description (or the text in the table above)') + radio('descMode', 'none', 'Off: leave invoice lines without a description') + '</div>' +
       '<label for="sAR">A/R account</label><input type="text" id="sAR" list="dl-ar" data-set="arAccount" value="' + esc(st.arAccount) + '">' +
       '<label for="sInc">Income account if an item has none</label><input type="text" id="sInc" list="dl-inc" data-set="defaultIncome" value="' + esc(st.defaultIncome) + '" placeholder="Normally blank: each item\'s own income account is used">' +
-      '<label for="sTerms">Terms</label><input type="text" id="sTerms" list="dl-terms" data-set="terms" value="' + esc(st.terms) + '" placeholder="Blank = customer\'s default terms">' +
+      '<label for="sTerms">Terms</label><input type="text" id="sTerms" list="dl-terms" data-set="terms" value="' + esc(st.terms) + '" placeholder="Off (blank) = customer\'s default terms">' +
       '<label for="sDate">Date for rows without one</label><input type="date" id="sDate" data-set="defaultDate" value="' + esc(st.defaultDate) + '">' +
       '<label>Rows to invoices</label><div class="radio">' + radio('combine', 'row', 'One invoice per row') + radio('combine', 'customerDate', 'Combine rows for the same customer and date into one invoice') + '<span class="hint">Rows with the same Invoice # always become one invoice.</span></div>' +
-      '<label for="sMsg">Customer message</label><input type="text" id="sMsg" class="wide" data-set="customerMessage" value="' + esc(st.customerMessage) + '" placeholder="Optional, printed on every invoice (must exist in QuickBooks)">' +
+      '<label for="sMsg">Customer message</label><input type="text" id="sMsg" class="wide" data-set="customerMessage" value="' + esc(st.customerMessage) + '" placeholder="Off (blank). Text printed on every invoice must exist in QuickBooks">' +
       '<label>Flags</label><div class="radio"><label><input type="checkbox" data-setb="toPrint"' + (st.toPrint ? ' checked' : '') + '> Mark invoices “To be printed”</label><label><input type="checkbox" data-setb="toSend"' + (st.toSend ? ' checked' : '') + '> Mark invoices “To be e-mailed”</label>' +
       '<label><input type="checkbox" data-setb="newCustomers"' + (st.newCustomers ? ' checked' : '') + '> Add new customers to the .iif file</label></div>' +
       '</div></section>';

@@ -439,6 +439,7 @@
 
   /* ---------------- invoices ---------------- */
   B.taxYear = function (rec, settings) {
+    if (settings.yearMode === 'none') return '';
     if (settings.useYearColumn !== false && rec.year) return rec.year;
     if (settings.yearMode === 'fixed') return +settings.fixedYear || '';
     var y = rec.date ? +rec.date.slice(0, 4) : (settings.defaultDate ? +settings.defaultDate.slice(0, 4) : new Date().getFullYear());
@@ -447,6 +448,7 @@
   /** Description text: the item's own description with the year after "For CY", or the mapping's template ({year}, {type}). */
   B.describe = function (tmpl, year, typeLabel) {
     var s = String(tmpl || '');
+    if (year === '' || year === null || year === undefined) return B.clean(s.replace(/\{year\}/g, '').replace(/\{type\}/g, typeLabel || '').replace(/\(\s*\)/g, ''));
     if (/\{year\}/.test(s)) s = s.replace(/\{year\}/g, year);
     else if (/\bFor (CY|FY|TY)\s*$/i.test(s)) s = s.replace(/\s*$/, ' ' + year);
     else if (/\bFor (CY|FY|TY)\b(?!\s*\d)/i.test(s)) s = s.replace(/\bFor (CY|FY|TY)\b(?!\s*\d)/i, function (m) { return m + ' ' + year; });
@@ -477,7 +479,7 @@
       var typeLabel = (B.RETURN_TYPES.filter(function (t) { return t.key === r.type; })[0] || {}).key || r.typeText || '';
       var descT = r.desc || map.desc || (itemInfo && itemInfo.desc) || (typeLabel ? typeLabel + ' tax return preparation for {year}' : 'Tax return preparation for {year}');
       var line = {
-        rec: r, item: item, cls: cls, desc: r.desc ? B.clean(r.desc) : B.describe(descT, year, typeLabel),
+        rec: r, item: item, cls: cls, desc: r.desc ? B.clean(r.desc) : st.descMode === 'none' ? '' : B.describe(descT, year, typeLabel),
         amount: r.amount, qty: r.qty, rate: r.rate,
         accnt: (r.extra.incacct) || (itemInfo && itemInfo.accnt) || map.accnt || st.defaultIncome || '',
         taxable: /^y/i.test(r.extra.taxable || '') ? 'Y' : 'N',
@@ -499,6 +501,7 @@
           addr: [1, 2, 3, 4, 5].map(function (i) { return r.extra['addr' + i] || ''; }), saddr: [1, 2, 3, 4, 5].map(function (i) { return r.extra['saddr' + i] || ''; }),
           lines: [], total: 0, conflicts: []
         };
+        if (st.yearMode === 'fixed' && !(+st.fixedYear >= 1990 && +st.fixedYear <= 2100)) inv.conflicts.push('Tax year setting "' + st.fixedYear + '" is not a valid year (step 4)');
         if (!inv.duedate && st.netDays && date) inv.duedate = B.addDays(date, +st.netDays);
         invs.push(inv);
       } else {
