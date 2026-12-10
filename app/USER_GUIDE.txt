@@ -874,6 +874,14 @@ RECONCILE: FIND, ADJUSTMENT, REPORT (1.23)
 
 BRING A WHOLE COMPANY IN FROM QUICKBOOKS (company screen -> Create from
 QuickBooks files, Alt+Q; or inside a company: Import from QuickBooks)
+- Fastest, from QuickBooks Desktop: drop the company file itself (the .qbw
+  file; in QuickBooks, F2 shows where it is). Drop it anywhere in VaultBook
+  or on "Moving from QuickBooks Desktop?" on the Companies screen. VaultBook
+  reads it on this computer (nothing is uploaded, the file is not changed),
+  creates the company with its name, address and fiscal year, and shows
+  the preview. Press Import and start working. Close QuickBooks first, or
+  copy the file. Restore a backup (.qbb) in QuickBooks first. QuickBooks
+  Desktop 2018 and newer.
 When a client sends you their QuickBooks files, choose all of them at once.
 VaultBook creates the company with the name on the reports, shows what it
 will import, and posts nothing until you press Import. Afterwards it compares

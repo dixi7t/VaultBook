@@ -1,6 +1,30 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.68.0  (2026-12-10)  Open a QuickBooks Desktop company file (.qbw)
+-------------------------------------------------------------------------------
+  * New: drop the QuickBooks Desktop company file itself (.qbw) and VaultBook
+    creates the company from it: accounts with types, numbers and
+    sub-accounts, customers, vendors, employees and other names, items, and
+    every transaction (invoices, payments, bills, bill payments, checks,
+    deposits, card charges, journal entries...). No exports, no QuickBooks,
+    no internet: the file is read on this computer and is not changed.
+  * Where: drop the .qbw anywhere in VaultBook, on the new "Moving from
+    QuickBooks Desktop?" area of the Companies screen, or in File > Import
+    from QuickBooks. Create from QuickBooks files (Alt+Q) accepts it too.
+  * The new company takes the file's name, legal name, address, phone,
+    email and fiscal year. You see the usual preview first; nothing is
+    posted until you press Import, and then everything goes in one step.
+  * Proof: after the import every balance-sheet account is compared with
+    the file. QuickBooks' own stored figures are checked by the reader and
+    any difference is listed as a note before you import.
+  * Voided transactions, estimates, purchase orders and sales orders are
+    left out (they post nothing). A backup (.qbb) or portable file (.qbm)
+    must be restored in QuickBooks first; VaultBook says so.
+  * Reads QuickBooks Desktop 2018 and newer. The reader is the open-source
+    "qbw" reader by 2xf.org (MIT), bundled in js/vendor/qbw-reader.js and
+    loaded only when a company file is opened.
+
 1.67.0  (2026-12-04)  EBITDA reporting (non-GAAP)
 -------------------------------------------------------------------------------
   * New: Reports > EBITDA (non-GAAP), and the EBITDA screen (dashboard,

@@ -472,3 +472,10 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 309/309; ebitda_ui.js 47/47; build --check OK; e2e and axe NOT RUN (sandbox).
 - **Status:** NEEDS VERIFICATION (user review on a real file; e2e and axe on a full machine).
 - **Next action:** see PROJECT_STATE "1.67.0 checkpoint".
+
+### 2026-12-10 — QBW — Open a QuickBooks Desktop company file (.qbw) (1.68.0)
+- **Change:** a dropped .qbw is read on this computer by the bundled open-source reader (WebAssembly) and becomes a new company through the existing QuickBooks import preview and `importBundle`.
+- **Files:** `app/js/qbw.js`, `app/js/vendor/qbw-reader.js`, `app/js/qbimport.js`, `app/js/ui-migrate.js`, `app/js/ui-pages.js`, `app/js/ui-palette.js`, `app/index.src.html`, tests `qbw.tests.js`, `dev/qbw_ui.py`, docs.
+- **Verification:** Node 314/314; qbw_ui 16/16; migrate_ui 38/38; qbd_ui 13/13; vaultbook_ui 45/45; e2e 192/192; build --check OK.
+- **Status:** NEEDS VERIFICATION (a real .qbw file).
+- **Next action:** see PROJECT_STATE "1.68.0 checkpoint".

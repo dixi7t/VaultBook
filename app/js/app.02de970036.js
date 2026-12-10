@@ -356,7 +356,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.67.0';
+  S.APP_VERSION = '1.68.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -5489,6 +5489,226 @@
 })(typeof window !== 'undefined' ? window : globalThis);
 
 ;
+/* == js/qbw.js == */
+/* VaultBook — QuickBooks Desktop company file (.qbw) → the importer's model (1.68).
+ *
+ * The company file itself is read on this computer by the bundled open-source reader (js/vendor/qbw-reader.js, WebAssembly,
+ * no imports: it cannot reach the network or the disk). It answers with JSON:
+ *   { info: { name, legal_name, address_lines[], phone, email, website, started, version_year, version_update, edition },
+ *     fiscal_year_start_month,
+ *     accounts / names / items / transactions / open_ar / open_ap: { cols: [...], rows: [[...]] }   (columnar tables)
+ *     ledger: { rows: [[date, txn_id, kind, account_id, own, name, item, amount, cleared]] }          (amount: dollars, debit +)
+ *     check: { compared: [{ what, looked_at, agreed }], findings: [{ what, subject, computed, expected, explained }] } }
+ *   or { error: "…" } when the file cannot be read.
+ *
+ * OB.qbw.read(bytes) runs the reader. OB.qbw.toModel(raw, fileName) builds the same model OB.qbimport.read() makes from
+ * IIF/CSV files (IIF field names on the lists; txns with signed rows in cents, debit +), so OB.qbimport.plan() turns it into
+ * documents and Book.importBundle() posts everything in one atomic write. Nothing here writes to the books.
+ *
+ * Balance check: every balance-sheet account's expected balance is the sum of its postings in the file, so the import's
+ * "every account balance equals QuickBooks" line proves nothing was lost between the file and VaultBook. QuickBooks' own
+ * cached balances are compared by the reader itself; any difference it finds is shown as a note.
+ */
+(function (root) {
+  'use strict';
+  var OB = root.OB = root.OB || {};
+  var U = OB.util, W = OB.qbw = {};
+
+  /* ---------- the reader ---------- */
+  var compiled = null;
+  function wasmBytes(b64) {
+    b64 = b64 || root.__OB_QBW_WASM_B64__;
+    if (!b64) throw new Error('The QuickBooks file reader is not loaded. Keep the js/vendor folder next to index.html.');
+    if (typeof Buffer !== 'undefined' && typeof atob === 'undefined') return new Uint8Array(Buffer.from(b64, 'base64'));
+    var s = atob(b64), out = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+  function module_(b64) {
+    if (!compiled) compiled = WebAssembly.compile(wasmBytes(b64)).catch(function (e) { compiled = null; throw e; });
+    return compiled;
+  }
+  /** Read a .qbw file (Uint8Array / ArrayBuffer) → the reader's JSON. Throws with the reader's own message when it cannot. */
+  W.read = function (bytes, b64) {
+    if (typeof WebAssembly === 'undefined') return Promise.reject(new Error('This browser cannot run the QuickBooks file reader (WebAssembly is turned off).'));
+    var data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    return module_(b64).then(function (mod) {
+      return WebAssembly.instantiate(mod, {});   // a fresh memory per file
+    }).then(function (inst) {
+      var x = inst.exports, p = x.qbw_alloc(data.length);
+      new Uint8Array(x.memory.buffer, p, data.length).set(data);
+      var op = x.qbw_convert(p, data.length), n = x.qbw_out_len();
+      var raw = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, op, n)));
+      if (raw && raw.error) throw new Error(W.explain(raw.error));
+      if (!raw || !raw.accounts || !raw.ledger) throw new Error('The QuickBooks file reader gave an unexpected answer.');
+      return raw;
+    });
+  };
+  /** The reader's message, with what to do about it. */
+  W.explain = function (msg) {
+    msg = String(msg || 'unknown problem');
+    var tip = /SQL Anywhere|first page/i.test(msg)
+      ? ' This does not look like a QuickBooks Desktop company file. VaultBook reads .qbw files from QuickBooks Desktop 2018 and newer.'
+      : ' If QuickBooks has the file open, close QuickBooks (or copy the file) and try again. VaultBook reads .qbw files from QuickBooks Desktop 2018 and newer.';
+    return 'This QuickBooks company file could not be read: ' + msg + '.' + tip;
+  };
+  W.isQbw = function (name) { return /\.qbw$/i.test(String(name || '')); };
+  W.isBackup = function (name) { return /\.(qbb|qbm|qbx)$/i.test(String(name || '')); };
+  W.BACKUP_MESSAGE = 'This is a QuickBooks backup or portable file, not the company file itself. In QuickBooks Desktop, restore or open it (File › Open or Restore Company), then drop the .qbw company file here.';
+
+  /* ---------- the reader's JSON → importer model ---------- */
+  var rowsOf = function (t) {
+    if (!t || !t.cols || !t.rows) return [];
+    var c = t.cols;
+    return t.rows.map(function (r) { var o = {}; for (var i = 0; i < c.length; i++) o[c[i]] = r[i]; return o; });
+  };
+  var cents = function (v) { var n = +v; return isFinite(n) ? Math.round(n * 100) : 0; };
+  var str = function (v) { return v === null || v === undefined ? '' : String(v); };
+  var day = function (v) { return str(v).slice(0, 10); };
+
+  // QuickBooks account type (as the reader names it) → IIF account type code used by the importer
+  var ACC = { 'Bank': 'BANK', 'Accounts Receivable': 'AR', 'Other Current Asset': 'OCASSET', 'Fixed Asset': 'FIXASSET', 'Other Asset': 'OASSET', 'Accounts Payable': 'AP',
+    'Credit Card': 'CCARD', 'Other Current Liability': 'OCLIAB', 'Long Term Liability': 'LTLIAB', 'Equity': 'EQUITY', 'Income': 'INC', 'Cost of Goods Sold': 'COGS', 'Expense': 'EXP',
+    'Other Income': 'EXINC', 'Other Expense': 'EXEXP', 'Non-Posting': 'NONPOSTING' };
+  W.ACC = ACC;
+  // QuickBooks item type → IIF item type code
+  var itemCode = function (k) {
+    k = str(k).toLowerCase();
+    if (/assembly/.test(k)) return 'INVENTORY';
+    if (/inventory part|^inventory/.test(k)) return 'INVENTORY';
+    if (/non-?inventory/.test(k)) return 'PART';
+    if (/service/.test(k)) return 'SERV';
+    if (/other charge/.test(k)) return 'OTHC';
+    if (/discount/.test(k)) return 'DISC';
+    if (/payment/.test(k)) return 'PMT';
+    if (/subtotal/.test(k)) return 'SUBT';
+    if (/group/.test(k) && /tax/.test(k)) return 'STAX';
+    if (/tax/.test(k)) return 'STAX';
+    if (/group/.test(k)) return 'GRP';
+    if (/fixed asset/.test(k)) return 'FIXEDASSET';
+    return 'OTHC';
+  };
+  // the reader's transaction kinds → the type text the importer's document rules recognise
+  var KIND = { 'Stmt Charge': 'Statement Charge', 'Sales Tax Payment': 'Sales Tax Payment Check', 'Refund': 'Customer Refund', 'Refund Check': 'Customer Refund' };
+  // kinds that never post (QuickBooks keeps them on non-posting accounts)
+  var NON_POSTING = { 'Estimate': 1, 'Purchase Order': 1, 'Sales Order': 1 };
+  var SALES = /^(invoice|sales receipt|credit memo|stmt charge)$/i, BUYS = /^(bill|check|credit card charge|credit card credit|item receipt|bill credit)$/i;
+
+  W.toModel = function (raw, fileName) {
+    if (!raw || !raw.accounts || !raw.ledger) throw new Error('This is not a QuickBooks company file the reader understood.');
+    var info = raw.info || {};
+    var m = { accounts: [], customers: [], vendors: [], others: [], employees: [], terms: [], items: [], classes: [], txns: [], files: [], warnings: [], errors: [], addresses: {},
+      company: { name: str(info.name).trim() || str(info.legal_name).trim(), legalName: str(info.legal_name), address: (info.address_lines || []).filter(Boolean).join('\n'), phone: str(info.phone), email: str(info.email),
+        fiscalYearStartMonth: +raw.fiscal_year_start_month || 1, basis: 'accrual',
+        product: 'QuickBooks Desktop' + (info.version_year ? ' ' + info.version_year : '') + (info.version_update ? ' R' + info.version_update : '') + ' company file' },
+      source: 'QuickBooks Desktop company file (.qbw)', qbo: false, qbw: true };
+
+    /* ---- accounts ---- */
+    var accounts = rowsOf(raw.accounts), byId = {};
+    accounts.forEach(function (a) { byId[a.id] = a; });
+    var ledger = raw.ledger.rows || [];
+    var posted = {};   // account id → sum of its postings, cents
+    ledger.forEach(function (r) { posted[r[3]] = (posted[r[3]] || 0) + cents(r[7]); });
+    var unknownTypes = {};
+    accounts.forEach(function (a) {
+      var name = str(a.full_name).trim(); if (!name) return;
+      var code = ACC[a.type];
+      if (!code) { unknownTypes[a.type] = (unknownTypes[a.type] || 0) + 1; code = str(a.type); }
+      var leaf = name.split(':').pop().trim();
+      var r = { NAME: name, ACCNTTYPE: code, ACCNUM: str(a.number).trim(), DESC: str(a.description), HIDDEN: a.active === false ? 'Y' : 'N' };
+      if (code === 'EQUITY' && /^opening bal(ance)? equity$/i.test(leaf)) r.EXTRA = 'OPENBAL';
+      else if (code === 'EQUITY' && /^retained earnings$/i.test(leaf)) r.EXTRA = 'RETEARNINGS';
+      else if (code === 'OCASSET' && /^undeposited funds$/i.test(leaf)) r.EXTRA = 'UNDEPOSIT';
+      // what the account must end with in VaultBook: the sum of its postings in the file (balance-sheet accounts; retained
+      // earnings is worked out from the years' profit, as QuickBooks does)
+      if (a.statement === 'BS' && code !== 'NONPOSTING' && r.EXTRA !== 'RETEARNINGS') r.OBAMOUNT = ((posted[a.id] || 0) / 100).toFixed(2);
+      m.accounts.push(r);
+    });
+
+    /* ---- names ---- */
+    var names = rowsOf(raw.names);
+    names.forEach(function (n) {
+      var nm = str(n.name).trim(); if (!nm) return;
+      var r = { NAME: nm, COMPANYNAME: str(n.company), EMAIL: str(n.email), PHONE1: str(n.phone), HIDDEN: n.active === false ? 'Y' : 'N' };
+      if (n.kind === 'Customer') m.customers.push(r);
+      else if (n.kind === 'Vendor') m.vendors.push(r);
+      else if (n.kind === 'Employee') m.employees.push(r);
+      else m.others.push(r);
+    });
+
+    /* ---- transactions: one per txn_id, its rows from the ledger ---- */
+    var txns = rowsOf(raw.transactions), txById = {};
+    txns.forEach(function (t) { txById[t.id] = t; });
+    var groups = {}, order = [];
+    ledger.forEach(function (r, i) {
+      var id = r[1]; if (!groups[id]) { groups[id] = []; order.push(id); }
+      groups[id].push({ date: r[0], kind: r[2], accountId: r[3], own: !!r[4], name: str(r[5]), item: str(r[6]), amount: cents(r[7]), seq: i });
+    });
+    // the account each item posts to (most used), for invoicing in VaultBook
+    var itemUse = {};
+    var use = function (item, role, acct) { if (!item || !acct) return; var k = item.toLowerCase(); var u = itemUse[k] = itemUse[k] || {}; var x = u[role] = u[role] || {}; x[acct] = (x[acct] || 0) + 1; };
+    var voided = 0, nonPosting = 0, unbalanced = 0, zero = 0;
+    order.forEach(function (id, seq) {
+      var lines = groups[id], t = txById[id] || {}, kind = str(t.kind || lines[0].kind);
+      if (t.voided) { voided++; return; }
+      if (NON_POSTING[kind]) { nonPosting++; return; }
+      var rows = [];
+      lines.forEach(function (l) {
+        var a = byId[l.accountId];
+        if (!a || ACC[a.type] === 'NONPOSTING') return;
+        if (!l.amount) return;
+        var acct = str(a.full_name).trim();
+        if (l.item && !l.own) {
+          if (SALES.test(kind) && (a.type === 'Income' || a.type === 'Other Income')) use(l.item, 'sales', acct);
+          else if (a.type === 'Cost of Goods Sold' || (BUYS.test(kind) && /Expense/.test(a.type))) use(l.item, 'cost', acct);
+          if (a.type === 'Other Current Asset' && !/^undeposited funds$/i.test(acct.split(':').pop())) use(l.item, 'asset', acct);
+        }
+        rows.push({ account: acct, amount: l.amount, name: l.name, memo: '', cls: '', item: l.item, qty: null, price: null, own: l.own });
+      });
+      if (!rows.length) { zero++; return; }
+      // the line that carries the form's own account first (A/R, A/P, the bank), as QuickBooks prints it
+      rows.sort(function (a, b) { return (b.own ? 1 : 0) - (a.own ? 1 : 0); });
+      rows.forEach(function (r) { delete r.own; });
+      var bal = U.sum(rows, function (r) { return r.amount; });
+      var date = day(t.date || lines[0].date), num = str(t.number);
+      if (bal) { unbalanced++; m.warnings.push('QuickBooks ' + kind + ' ' + (num || date) + ' does not balance by ' + U.fmt(bal, { symbol: true }) + ' in the company file; check it in QuickBooks.'); }
+      m.txns.push({ src: 'Company file', seq: seq, qbType: KIND[kind] || kind, qbTxnId: 'QBW ' + id, date: date, num: num, name: str(t.name), memo: str(t.memo),
+        dueDate: day(t.due_date), terms: '', adj: false, rows: rows });
+    });
+    m.txns.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.seq - b.seq; });
+
+    /* ---- items ---- */
+    var top = function (o) { if (!o) return ''; var best = '', n = 0; Object.keys(o).forEach(function (k) { if (o[k] > n) { n = o[k]; best = k; } }); return best; };
+    rowsOf(raw.items).forEach(function (it) {
+      var nm = str(it.name).trim(); if (!nm) return;
+      var u = itemUse[nm.toLowerCase()] || {}, code = itemCode(it.kind);
+      m.items.push({ NAME: nm, INVITEMTYPE: code, DESC: str(it.description), ACCNT: top(u.sales), COGSACCNT: top(u.cost), ASSETACCNT: code === 'INVENTORY' ? top(u.asset) : '',
+        PRICE: it.price === null || it.price === undefined || it.price === '' ? '' : String(it.price), COST: '', TAXABLE: 'N', HIDDEN: it.active === false ? 'Y' : 'N', PURCHASEDESC: '' });
+    });
+
+    /* ---- notes ---- */
+    Object.keys(unknownTypes).forEach(function (k) { m.errors.push(unknownTypes[k] + ' account' + (unknownTypes[k] === 1 ? ' has' : 's have') + ' the QuickBooks type "' + k + '", which VaultBook does not know.'); });
+    if (voided) m.warnings.push(voided + ' voided transaction' + (voided === 1 ? ' was' : 's were') + ' left out (they post nothing).');
+    if (nonPosting) m.warnings.push(nonPosting + ' estimate' + (nonPosting === 1 ? '' : 's') + ', purchase order' + (nonPosting === 1 ? '' : 's') + ' and sales order' + (nonPosting === 1 ? '' : 's') + ' were left out: they do not post to the books.');
+    if (zero) m.warnings.push(zero + ' transaction' + (zero === 1 ? '' : 's') + ' with no amount ' + (zero === 1 ? 'was' : 'were') + ' left out.');
+    var ck = raw.check || {};
+    // "yearly figures" are summaries QuickBooks caches for the current fiscal year: often stale, never imported, so not counted
+    var counted = (ck.compared || []).filter(function (c) { return !/yearly figures/i.test(c.what || ''); });
+    var differ = counted.filter(function (c) { return c.agreed !== c.looked_at; });
+    differ.forEach(function (c) { m.warnings.push('QuickBooks file check: ' + c.agreed + ' of ' + c.looked_at + ' ' + c.what + ' agree with what QuickBooks stored. Running File › Utilities › Rebuild Data in QuickBooks usually refreshes its stored figures.'); });
+    var unexplained = (ck.findings || []).filter(function (f) { return !f.explained && !/yearly figures/i.test(f.what || ''); });
+    if (unexplained.length) m.warnings.push('Differences found by the file check: ' + unexplained.slice(0, 8).map(function (f) { return f.subject + ' (computed ' + str(f.computed || 'nothing') + ', QuickBooks stored ' + str(f.expected || 'nothing') + ')'; }).join('; ') + (unexplained.length > 8 ? '; and ' + (unexplained.length - 8) + ' more' : '') + '. VaultBook imports the transactions themselves, not the stored figures.');
+    var looked = counted.reduce(function (s, c) { return s + (+c.looked_at || 0); }, 0), agreed = counted.reduce(function (s, c) { return s + (+c.agreed || 0); }, 0);
+    m.qbwCheck = { looked: looked, agreed: agreed, compared: counted.length, differ: differ.length };
+    m.qbwInfo = { name: m.company.name, product: m.company.product, started: str(info.started), first: m.txns.length ? m.txns[0].date : '', last: m.txns.length ? m.txns[m.txns.length - 1].date : '' };
+
+    var cust = m.customers.length, vend = m.vendors.length;
+    m.files.push({ name: fileName || 'Company file', kind: 'qbw', label: m.company.product + ': ' + m.accounts.length + ' accounts, ' + cust + ' customer' + (cust === 1 ? '' : 's') + ', ' + vend + ' vendor' + (vend === 1 ? '' : 's') + ', ' + m.items.length + ' item' + (m.items.length === 1 ? '' : 's') + ', ' + m.txns.length.toLocaleString('en-US') + ' transaction' + (m.txns.length === 1 ? '' : 's') });
+    return m;
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+;
 /* == js/qbupdate.js == */
 /* VaultBook — Update QuickBooks Desktop to match VaultBook (1.47).
  * Compares the transactions VaultBook imported from QuickBooks (importRef "TxnID …") with a full QuickBooks export
@@ -8486,8 +8706,9 @@
    */
   Q.read = function (files) {
     var m = { accounts: [], customers: [], vendors: [], others: [], employees: [], terms: [], items: [], classes: [], txns: [], files: [], warnings: [], errors: [], addresses: {}, company: {}, source: '', qbo: false };
-    var ledgerFiles = [], iifTrns = [], qbo = [], fullExports = [];
+    var ledgerFiles = [], iifTrns = [], qbo = [], fullExports = [], companyFiles = [];
     (files || []).forEach(function (f) {
+      if (f.qbw) { companyFiles.push(f); m.files.push({ name: f.name, kind: 'qbw', label: '' }); return; }   // 1.68: a .qbw company file, already read by OB.qbw.read
       var d = Q.detect(f.name, f.text, f.isPdf, f.rows);
       m.files.push({ name: f.name, kind: d.kind, label: d.label });
       if (d.kind === 'qbo') qbo.push(d);
@@ -8511,6 +8732,15 @@
       } else if (d.kind === 'ledger-csv') ledgerFiles.push(d);
       else if (d.kind === 'address-txt') readAddresses(f.text, m);
     });
+    // a QuickBooks Desktop company file is the whole company: lists and every transaction
+    if (companyFiles.length) {
+      var last = companyFiles[companyFiles.length - 1], cm = OB.qbw.toModel(last.qbw, last.name);
+      var label = cm.files[0].label;
+      cm.files = m.files.map(function (x) { return x.kind === 'qbw' ? { name: x.name, kind: 'qbw', label: x.name === last.name ? label : 'Not used: only one company file is imported at a time' } : x; });
+      if (companyFiles.length > 1) cm.warnings.unshift('Several company files were chosen; only ' + last.name + ' is imported. Import each company into its own VaultBook company.');
+      if (m.files.some(function (x) { return x.kind !== 'qbw' && x.kind !== 'pdf'; })) cm.warnings.unshift('The company file already holds everything; the other files were not used.');
+      return cm;
+    }
     // the connector's full export is complete on its own: lists, every transaction and the payment links
     if (fullExports.length) {
       var fm = OB.qbfull.toModel(fullExports[fullExports.length - 1].full);
@@ -14991,9 +15221,14 @@
             ${list.length ? '<p class="co-keys muted small"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>Enter</kbd> open · type a name to jump · <kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore · <kbd>Alt+Q</kbd> from QuickBooks files · <kbd>Del</kbd> delete</p>' : '<p class="co-keys muted small"><kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore a backup · <kbd>Alt+Q</kbd> create from QuickBooks files</p>'}
             <div class="row gap">
               <label class="btn">Restore from backup… <kbd>Alt+R</kbd><input type="file" id="restore-file" accept=".json,application/json" hidden></label>
-              <label class="btn" title="Choose all the files a client sent from QuickBooks: VaultBook names the company from them and shows what it will import">Create from QuickBooks files… <kbd>Alt+Q</kbd><input type="file" id="qb-newco" data-testid="qb-newco" multiple accept=".xlsx,.xlsm,.xls,.csv,.iif,.txt,.pdf,.json,.XLSX,.XLS,.CSV,.IIF,.TXT,.PDF,.JSON" hidden></label>
+              <label class="btn" title="Choose all the files a client sent from QuickBooks: VaultBook names the company from them and shows what it will import">Create from QuickBooks files… <kbd>Alt+Q</kbd><input type="file" id="qb-newco" data-testid="qb-newco" multiple accept=".qbw,.QBW,.xlsx,.xlsm,.xls,.csv,.iif,.txt,.pdf,.json,.XLSX,.XLS,.CSV,.IIF,.TXT,.PDF,.JSON" hidden></label>
             </div>
-            <p class="muted small">Got a client's QuickBooks export (Journal, Trial Balance, Balance Sheet, Profit and Loss, lists)? Choose all the files at once with <em>Create from QuickBooks files</em>.</p>
+            <div class="mg-drop co-qbw" id="co-qbw" tabindex="0" role="button" data-testid="co-qbw" aria-label="Open a QuickBooks Desktop company file: drop the .qbw file here or press Enter to choose it">
+              <p><strong>Moving from QuickBooks Desktop?</strong> Drop the company file (.qbw) here</p>
+              <p class="muted small">VaultBook reads it on this computer and creates the company with its accounts, customers, vendors, items and every transaction. You check the preview, then press Import.</p>
+              <input type="file" id="co-qbw-file" accept=".qbw,.QBW" hidden>
+            </div>
+            <p class="muted small">Got a client's QuickBooks export instead (Journal, Trial Balance, Balance Sheet, Profit and Loss, lists)? Choose all the files at once with <em>Create from QuickBooks files</em>.</p>
           </section>
           <section class="card">
             <h2>Create a company <kbd class="co-kbd">Alt+C</kbd></h2>
@@ -15038,6 +15273,14 @@
         UI.toast('Reading ' + files.length + ' file' + (files.length === 1 ? '' : 's') + '…');
         UI.companyFromQuickBooks(files).then((name) => { if (name) UI.toast('Created ' + name + '. Check the preview, then press Import.'); }).catch(UI.error);
       });
+      // 1.68: a QuickBooks Desktop company file → a new company with everything in it (preview first)
+      const qz = el.querySelector('#co-qbw'), qf = el.querySelector('#co-qbw-file');
+      qz.addEventListener('click', () => qf.click());
+      qz.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); qf.click(); } });
+      qf.addEventListener('change', () => { const f = [...qf.files]; qf.value = ''; if (f.length) UI.openCompanyFile(f, { newCompany: true }); });
+      ['dragenter', 'dragover'].forEach((ev) => qz.addEventListener(ev, (e) => { e.preventDefault(); qz.classList.add('over'); }));
+      ['dragleave', 'drop'].forEach((ev) => qz.addEventListener(ev, () => qz.classList.remove('over')));
+      qz.addEventListener('drop', (e) => { e.preventDefault(); const f = [...e.dataTransfer.files]; if (f.length) UI.openCompanyFile(f, { newCompany: true }); });
       // keyboard first: the most recent company is highlighted, Enter opens it (TallyPrime's Select Company)
       const first = el.querySelector('.company-open') || el.querySelector('#newco input[name=name]');
       if (first) requestAnimationFrame(() => { if (first.isConnected && !document.querySelector('.modal-backdrop')) first.focus(); });
@@ -20301,6 +20544,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
   /** Read a File: PDFs as bytes (text extracted later), others as text (UTF-8, falling back to Windows-1252 as QuickBooks writes). */
   function readFile(f) {
+    if (OB.qbw.isBackup(f.name)) return Promise.resolve({ name: f.name, text: '', readError: OB.qbw.BACKUP_MESSAGE });
+    if (OB.qbw.isQbw(f.name)) return readCompanyFile(f);
     return f.arrayBuffer().then((buf) => {
       const isPdf = /\.pdf$/i.test(f.name) || new Uint8Array(buf.slice(0, 4)).join(',') === '37,80,68,70';
       if (isPdf) return { name: f.name, isPdf: true, bytes: buf, text: '' };
@@ -20311,6 +20556,13 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       return { name: f.name, text };
     });
   }
+  /** A QuickBooks Desktop company file (.qbw): read on this computer by the bundled reader (loaded on first use). Only the
+   *  reader's answer is kept, not the file. */
+  function readCompanyFile(f) {
+    return UI.loadVendor(['qbw-reader.js']).then(() => f.arrayBuffer()).then((buf) => OB.qbw.read(buf))
+      .then((raw) => ({ name: f.name, text: '', qbw: raw }), (e) => ({ name: f.name, text: '', readError: e.message }));
+  }
+  UI.readQuickBooksFiles = (list) => readAll(list);
   /** Excel workbook → one entry per sheet that has something in it, each as rows of cells (read by the bundled SheetJS). */
   function sheetFiles(name, buf) {
     return UI.loadVendor(['sheetjs.min.js']).then(() => {
@@ -20355,13 +20607,17 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
    */
   UI.companyFromQuickBooks = (list, already) => (already ? Promise.resolve(already) : readAll(list)).then((files) => {
     if (!files.length) return null;
+    const failed = files.filter((f) => f.readError);
+    if (failed.length === files.length) throw new Error(failed[0].readError);
     const model = Q.read(files.filter((f) => !f.isPdf));
     const known = model.files.filter((f) => f.kind !== 'unknown').length + files.filter((f) => f.isPdf).length;
-    if (!known) throw new Error('None of these files is a QuickBooks export VaultBook knows. Use the connector\'s QuickBooks -> VaultBook file (VaultBook-QB-full-….json), or send the Journal, Trial Balance, Balance Sheet and Profit and Loss from QuickBooks Online (Excel), or the IIF lists and General Ledger from QuickBooks Desktop.');
+    if (!known) throw new Error('None of these files is a QuickBooks export VaultBook knows. Use the QuickBooks Desktop company file (.qbw), the connector\'s QuickBooks -> VaultBook file (VaultBook-QB-full-….json), or send the Journal, Trial Balance, Balance Sheet and Profit and Loss from QuickBooks Online (Excel), or the IIF lists and General Ledger from QuickBooks Desktop.');
     const guess = model.company.name || '';
     return (guess ? Promise.resolve(guess) : UI.prompt('Create a company from QuickBooks files', 'Company name', '', { ok: 'Create company', help: 'These files do not name the company.' })).then((name) => {
       name = String(name || '').trim(); if (!name) return null;
-      return OB.db.createCompany({ name: name.slice(0, 120), basis: model.company.basis === 'cash' ? 'cash' : 'accrual', fiscalYearStartMonth: 1 }).then((book) => {
+      const co = model.company;   // a company file also says the legal name, address and fiscal year (1.68)
+      return OB.db.createCompany({ name: name.slice(0, 120), basis: co.basis === 'cash' ? 'cash' : 'accrual', fiscalYearStartMonth: co.fiscalYearStartMonth || 1,
+        legalName: co.legalName || '', address: co.address || '', phone: co.phone || '', email: co.email || '' }).then((book) => {
         OB.db.requestPersistence(); pending = files; UI._resumeHash = '#/migrate';
         return UI.openCompany(book.company.id).then(() => book.company.name);
       });
@@ -20383,7 +20639,12 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   }
 
   const KIND_LABEL = { invoice: 'Invoices', payment: 'Customer payments', creditMemo: 'Credit memos', salesReceipt: 'Sales receipts', customerRefund: 'Customer refunds', bill: 'Bills', billPayment: 'Bill payments', vendorCredit: 'Vendor credits', expense: 'Expenses / card charges', check: 'Checks', ccCredit: 'Card credits', deposit: 'Deposits', transfer: 'Transfers', journal: 'Journal entries' };
-  const GUIDE = `<details class="mg-guide"><summary>Which files to export from QuickBooks Online</summary><ol>
+  const GUIDE = `<details class="mg-guide"><summary>QuickBooks Desktop: use the company file itself (.qbw)</summary><ol>
+      <li>In QuickBooks Desktop, <em>File › Open Previous Company</em> or <em>F2</em> shows where the company file is (it ends in <strong>.qbw</strong>).</li>
+      <li>Close QuickBooks, or copy the file, then drop the .qbw here. Nothing else is needed: accounts, customers, vendors, items and every transaction come from it.</li>
+      <li>A backup (.qbb) or portable file (.qbm) must be restored in QuickBooks first. Files from QuickBooks Desktop 2018 and newer can be read.</li></ol>
+      <p class="muted small">The file is read on this computer. Nothing is uploaded, and the file itself is not changed.</p></details>
+    <details class="mg-guide"><summary>Which files to export from QuickBooks Online</summary><ol>
       <li><strong>Transactions</strong>: <em>Reports › Journal</em>, Report period: <strong>All Dates</strong>, then <em>Export › Export to Excel</em>. This one report holds every transaction exactly as posted.</li>
       <li><strong>Account types</strong>: <em>Balance Sheet</em> and <em>Profit and Loss</em>, both for <strong>All Dates</strong>, exported to Excel. They tell VaultBook which accounts are bank, loan, income, expense and so on, and which are sub-accounts. (The <em>Account List</em> works too.)</li>
       <li><strong>The proof</strong>: <em>Trial Balance</em> for <strong>All Dates</strong>. After the import VaultBook compares every account with it.</li>
@@ -20422,8 +20683,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
         <section class="card">
           <h2>1. Add the QuickBooks files for ${esc(b.company.name)}</h2>
           <div class="mg-drop" id="mg-drop" tabindex="0" role="button" aria-label="Add QuickBooks files: drop them here or press Enter to choose">
-            <p><strong>Drop QuickBooks files here</strong> or <label class="btn small">Choose files…<input type="file" id="mg-file" multiple accept=".iif,.IIF,.csv,.CSV,.txt,.TXT,.pdf,.PDF,.xlsx,.XLSX,.xlsm,.xls,.XLS,.json,.JSON" hidden></label></p>
-            <p class="muted small">QuickBooks Online: Journal, Trial Balance, Balance Sheet, Profit and Loss and contact lists (Excel or CSV). QuickBooks Desktop: IIF lists, General Ledger CSV (or the General Ledger printed to PDF), Address list TXT, P&L / Balance Sheet PDF.</p>
+            <p><strong>Drop the QuickBooks company file (.qbw) or exported files here</strong> or <label class="btn small">Choose files…<input type="file" id="mg-file" multiple accept=".qbw,.QBW,.iif,.IIF,.csv,.CSV,.txt,.TXT,.pdf,.PDF,.xlsx,.XLSX,.xlsm,.xls,.XLS,.json,.JSON" hidden></label></p>
+            <p class="muted small">QuickBooks Desktop company file (.qbw): everything in one file. QuickBooks Online: Journal, Trial Balance, Balance Sheet, Profit and Loss and contact lists (Excel or CSV). QuickBooks Desktop: IIF lists, General Ledger CSV (or the General Ledger printed to PDF), Address list TXT, P&L / Balance Sheet PDF.</p>
           </div>
           ${st.files.length ? `<table class="data compact mg-files"><thead><tr><th>File</th><th>Recognised as</th><th></th></tr></thead><tbody>${fileRows}</tbody></table>` : ''}
           ${GUIDE}
@@ -20436,6 +20697,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
             ${stat('Items', pv.items)}${pv.classes ? stat('Classes', pv.classes) : ''}
             ${stat('Transactions', pv.transactions.toLocaleString() + (pv.firstDate ? ' · ' + U.fmtDate(pv.firstDate) + ' – ' + U.fmtDate(pv.lastDate) : ''))}
           </div>
+          ${st.model && st.model.qbw ? qbwLine(st.model) : ''}
           ${pv.transactions ? `<table class="data compact mg-kinds"><thead><tr><th>Becomes in VaultBook</th><th class="num">Count</th></tr></thead><tbody>${Object.keys(pv.kinds).map((k) => `<tr><td>${esc(KIND_LABEL[k] || k)}</td><td class="num">${pv.kinds[k]}</td></tr>`).join('')}</tbody></table>
             <p class="muted small">Source: ${esc(pv.source)}. Invoices, bills and payments become real documents (open-invoice and aging reports work); anything that does not fit a document type is posted as a journal entry with exactly the same debits and credits.${pv.applications && pv.applications.applied ? ' ' + pv.applications.applied + ' payment applications rebuilt (' + pv.applications.byNumber + ' by the invoice number in the payment reference).' : ''}</p>` : ''}
           ${pv.openingDiffs.length ? `<div class="banner warn"><strong>${pv.openingDiffs.length} balance${pv.openingDiffs.length === 1 ? '' : 's'} in QuickBooks ${pv.openingDiffs.length === 1 ? 'is' : 'are'} not fully explained by the transactions in these files</strong> ${pv.balancesLater ? `The chart of accounts file gives balances as of ${U.fmtDate(pv.balancesLater.listDate)}, but the transactions end on ${U.fmtDate(pv.balancesLater.lastDate)}. These differences are the activity after that date. To bring it in, export the General Ledger through ${U.fmtDate(pv.balancesLater.listDate)}.` : '(usually because the General Ledger was not exported for all dates).'}
@@ -20466,6 +20728,12 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     const obd = el.querySelector('#mg-obdate'); U.dateCommit(obd, (v) => { if (U.isDate(v)) st.obDate = v; }, () => { rebuild(); UI.render(); });
     const nc = el.querySelector('#mg-newco'); if (nc) nc.addEventListener('click', (e) => { e.preventDefault(); if (st.files.length) UI.companyFromQuickBooks(null, st.files).then((n) => { if (n) UI.toast('Created ' + n + '. Check the preview, then press Import.'); }, UI.error); else UI.confirmLeave(UI.closeCompany); });
     const go = el.querySelector('#mg-go'); if (go) go.addEventListener('click', () => doImport(go));
+  };
+  /** What the company file said about itself: version, books start, and QuickBooks' own consistency check. */
+  const qbwLine = (m) => {
+    const i = m.qbwInfo || {}, c = m.qbwCheck || {};
+    const check = c.compared ? (c.differ ? `<span class="warn-text">QuickBooks' own file check: ${c.agreed.toLocaleString()} of ${c.looked.toLocaleString()} stored figures agree (see the notes below)</span>` : `QuickBooks' own file check: all ${c.looked.toLocaleString()} stored figures agree ✓`) : '';
+    return `<p class="muted small" data-testid="migrate-qbw">Read from the ${esc(i.product || 'QuickBooks company file')}${i.started ? ', books started ' + esc(U.fmtDate(i.started)) : ''}. ${check}</p>`;
   };
   const stat = (label, v) => `<div class="mg-stat"><span>${esc(label)}</span><b>${esc(String(v))}</b></div>`;
 
@@ -20505,6 +20773,24 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
         <a class="btn primary" href="#/settings?tab=backup">Download a backup</a></div>
     </section>`;
   }
+  /** Open a QuickBooks company file wherever it comes from (drop anywhere, Companies screen, command bar): into this
+   *  company when it has no transactions yet, otherwise into a new company named from the file. Nothing is posted until Import. */
+  UI.openCompanyFile = (files, opts) => {
+    UI.toast('Reading the QuickBooks company file…');
+    if (opts && opts.newCompany) return UI.companyFromQuickBooks(files).then((n) => { if (n) UI.toast('Created ' + n + '. Check the preview, then press Import.'); }).catch(UI.error);
+    return UI.migrateFiles(files).catch(UI.error);
+  };
+  // 1.68: drop a .qbw anywhere in VaultBook (outside the other drop areas, which handle their own files)
+  const dragsFiles = (e) => e.dataTransfer && [].indexOf.call(e.dataTransfer.types || [], 'Files') >= 0;
+  document.addEventListener('dragover', (e) => { if (!e.defaultPrevented && dragsFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  document.addEventListener('drop', (e) => {
+    if (e.defaultPrevented || !dragsFiles(e)) return;
+    e.preventDefault();   // never let the browser leave VaultBook to show the file
+    const files = [...e.dataTransfer.files], qb = files.filter((f) => OB.qbw.isQbw(f.name) || OB.qbw.isBackup(f.name));
+    if (!qb.length) { UI.toast('To bring in a file, drop it on an import area (File › Import), or drop a QuickBooks company file (.qbw) anywhere.'); return; }
+    if (document.querySelector('.modal-backdrop')) return;
+    UI.openCompanyFile([qb.find((f) => OB.qbw.isQbw(f.name)) || qb[0]], { newCompany: !UI.book || /^#\/companies/.test(location.hash) });
+  });
   // a different company: start over
   window.addEventListener('hashchange', () => { if (UI.book && UI.book.company.id !== lastCo) { lastCo = UI.book.company.id; reset(); } });
 })();
@@ -22843,7 +23129,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       ['Classes', '#/classes', 'department location job tracking'],
       ['Products and services', '#/items', 'items product service list price sku'],
       ['New product/service', () => UI.editItem(null).then((x) => { if (x) UI.go('#/items'); }), 'add item product service'],
-      ['Import from QuickBooks', '#/migrate', 'migrate quickbooks qb iif desktop convert move company data'],
+      ['Import from QuickBooks', '#/migrate', 'migrate quickbooks qb iif qbw company file desktop convert move company data'],
       ['Open invoices', '#/report/openinv', 'unpaid invoices receivable report'],
       ['Unpaid bills', '#/report/unpaidbills', 'open bills payable report'],
       ['Budgets', '#/budgets', 'plan forecast targets'],

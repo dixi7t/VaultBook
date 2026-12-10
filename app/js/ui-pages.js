@@ -25,9 +25,14 @@
             ${list.length ? '<p class="co-keys muted small"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>Enter</kbd> open · type a name to jump · <kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore · <kbd>Alt+Q</kbd> from QuickBooks files · <kbd>Del</kbd> delete</p>' : '<p class="co-keys muted small"><kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore a backup · <kbd>Alt+Q</kbd> create from QuickBooks files</p>'}
             <div class="row gap">
               <label class="btn">Restore from backup… <kbd>Alt+R</kbd><input type="file" id="restore-file" accept=".json,application/json" hidden></label>
-              <label class="btn" title="Choose all the files a client sent from QuickBooks: VaultBook names the company from them and shows what it will import">Create from QuickBooks files… <kbd>Alt+Q</kbd><input type="file" id="qb-newco" data-testid="qb-newco" multiple accept=".xlsx,.xlsm,.xls,.csv,.iif,.txt,.pdf,.json,.XLSX,.XLS,.CSV,.IIF,.TXT,.PDF,.JSON" hidden></label>
+              <label class="btn" title="Choose all the files a client sent from QuickBooks: VaultBook names the company from them and shows what it will import">Create from QuickBooks files… <kbd>Alt+Q</kbd><input type="file" id="qb-newco" data-testid="qb-newco" multiple accept=".qbw,.QBW,.xlsx,.xlsm,.xls,.csv,.iif,.txt,.pdf,.json,.XLSX,.XLS,.CSV,.IIF,.TXT,.PDF,.JSON" hidden></label>
             </div>
-            <p class="muted small">Got a client's QuickBooks export (Journal, Trial Balance, Balance Sheet, Profit and Loss, lists)? Choose all the files at once with <em>Create from QuickBooks files</em>.</p>
+            <div class="mg-drop co-qbw" id="co-qbw" tabindex="0" role="button" data-testid="co-qbw" aria-label="Open a QuickBooks Desktop company file: drop the .qbw file here or press Enter to choose it">
+              <p><strong>Moving from QuickBooks Desktop?</strong> Drop the company file (.qbw) here</p>
+              <p class="muted small">VaultBook reads it on this computer and creates the company with its accounts, customers, vendors, items and every transaction. You check the preview, then press Import.</p>
+              <input type="file" id="co-qbw-file" accept=".qbw,.QBW" hidden>
+            </div>
+            <p class="muted small">Got a client's QuickBooks export instead (Journal, Trial Balance, Balance Sheet, Profit and Loss, lists)? Choose all the files at once with <em>Create from QuickBooks files</em>.</p>
           </section>
           <section class="card">
             <h2>Create a company <kbd class="co-kbd">Alt+C</kbd></h2>
@@ -72,6 +77,14 @@
         UI.toast('Reading ' + files.length + ' file' + (files.length === 1 ? '' : 's') + '…');
         UI.companyFromQuickBooks(files).then((name) => { if (name) UI.toast('Created ' + name + '. Check the preview, then press Import.'); }).catch(UI.error);
       });
+      // 1.68: a QuickBooks Desktop company file → a new company with everything in it (preview first)
+      const qz = el.querySelector('#co-qbw'), qf = el.querySelector('#co-qbw-file');
+      qz.addEventListener('click', () => qf.click());
+      qz.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); qf.click(); } });
+      qf.addEventListener('change', () => { const f = [...qf.files]; qf.value = ''; if (f.length) UI.openCompanyFile(f, { newCompany: true }); });
+      ['dragenter', 'dragover'].forEach((ev) => qz.addEventListener(ev, (e) => { e.preventDefault(); qz.classList.add('over'); }));
+      ['dragleave', 'drop'].forEach((ev) => qz.addEventListener(ev, () => qz.classList.remove('over')));
+      qz.addEventListener('drop', (e) => { e.preventDefault(); const f = [...e.dataTransfer.files]; if (f.length) UI.openCompanyFile(f, { newCompany: true }); });
       // keyboard first: the most recent company is highlighted, Enter opens it (TallyPrime's Select Company)
       const first = el.querySelector('.company-open') || el.querySelector('#newco input[name=name]');
       if (first) requestAnimationFrame(() => { if (first.isConnected && !document.querySelector('.modal-backdrop')) first.focus(); });

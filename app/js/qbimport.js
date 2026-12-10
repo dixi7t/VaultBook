@@ -393,8 +393,9 @@
    */
   Q.read = function (files) {
     var m = { accounts: [], customers: [], vendors: [], others: [], employees: [], terms: [], items: [], classes: [], txns: [], files: [], warnings: [], errors: [], addresses: {}, company: {}, source: '', qbo: false };
-    var ledgerFiles = [], iifTrns = [], qbo = [], fullExports = [];
+    var ledgerFiles = [], iifTrns = [], qbo = [], fullExports = [], companyFiles = [];
     (files || []).forEach(function (f) {
+      if (f.qbw) { companyFiles.push(f); m.files.push({ name: f.name, kind: 'qbw', label: '' }); return; }   // 1.68: a .qbw company file, already read by OB.qbw.read
       var d = Q.detect(f.name, f.text, f.isPdf, f.rows);
       m.files.push({ name: f.name, kind: d.kind, label: d.label });
       if (d.kind === 'qbo') qbo.push(d);
@@ -418,6 +419,15 @@
       } else if (d.kind === 'ledger-csv') ledgerFiles.push(d);
       else if (d.kind === 'address-txt') readAddresses(f.text, m);
     });
+    // a QuickBooks Desktop company file is the whole company: lists and every transaction
+    if (companyFiles.length) {
+      var last = companyFiles[companyFiles.length - 1], cm = OB.qbw.toModel(last.qbw, last.name);
+      var label = cm.files[0].label;
+      cm.files = m.files.map(function (x) { return x.kind === 'qbw' ? { name: x.name, kind: 'qbw', label: x.name === last.name ? label : 'Not used: only one company file is imported at a time' } : x; });
+      if (companyFiles.length > 1) cm.warnings.unshift('Several company files were chosen; only ' + last.name + ' is imported. Import each company into its own VaultBook company.');
+      if (m.files.some(function (x) { return x.kind !== 'qbw' && x.kind !== 'pdf'; })) cm.warnings.unshift('The company file already holds everything; the other files were not used.');
+      return cm;
+    }
     // the connector's full export is complete on its own: lists, every transaction and the payment links
     if (fullExports.length) {
       var fm = OB.qbfull.toModel(fullExports[fullExports.length - 1].full);

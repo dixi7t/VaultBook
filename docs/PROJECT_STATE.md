@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-04 (app 1.67.0 EBITDA module on branch claude/project-thread-aryoup, data format 8)
+- Last update: 2026-12-10 (app 1.68.0 QuickBooks Desktop company file (.qbw) import on branch claude/project-thread-xm4f34, data format 8)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -398,6 +398,15 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 ## 1.65.0 checkpoint (2026-11-27) — Citi card statements
 - The user attached a Citi Costco Anywhere Visa Business statement and asked for support in VaultBook and Statement Studio. The general reader found 116 of 118 lines, glued words, pulled the rewards panel and footer into descriptions and could not reconcile.
 - A Citi-only reader (readCitiCard) runs before the general reader and returns null for any other statement. On the client statement: 118 of 118 lines, both totals match. Fixture is made up (tests/fixtures/statements/citi-card-sample.pdf).
+
+## 1.68.0 checkpoint (2026-12-10) — open a QuickBooks Desktop company file (.qbw)
+- Branch `claude/project-thread-xm4f34`. Request: take only the .qbw-reading capability of a stand-alone "QBW Converter" page and make it part of VaultBook (drop a .qbw, get the whole company, start working). The converter's own viewer, charts and Excel/CSV/IIF exports were NOT brought over.
+- Files: `app/js/vendor/qbw-reader.js` (new: the open-source qbw reader 202611.24.0 by 2xf.org, MIT, as WebAssembly in base64; no imports, so it cannot reach network or disk; loaded on first use), `app/js/qbw.js` (new: `OB.qbw.read` runs the reader, `OB.qbw.toModel` → the importer model), `app/js/qbimport.js` (`Q.read` takes `{ qbw }` files), `app/js/ui-migrate.js` (reads .qbw/.qbb, company details + fiscal year on the new company, preview line with QuickBooks' file check, drop-anywhere handler, `UI.openCompanyFile`), `app/js/ui-pages.js` (Companies screen drop area), `app/js/ui-palette.js` (keywords), `app/index.src.html`, `app/js/schema.js` (1.68.0), `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`, tests `app/tests/qbw.tests.js` (new, QW-01…05), `app/tests/dev/qbw_ui.py` (new), `run-node.js`, `tests.html`, rebuilt `app/index.html` + bundles.
+- No schema change, no migration: imports go through the existing `qbimport.plan` → `Book.importBundle` path (one atomic write, normal posting rules).
+- Verification (2026-12-10): `node app/tests/run-node.js` 314 passed, 0 failed; `qbw_ui.py` 16/16 (real reader loaded from js/vendor on file:// and refusing a non-company file; .qbb message; full create→preview→import→tie-out with the reader's answer stubbed by the synthetic company; drop anywhere); `migrate_ui.py` 38/38; `qbd_ui.py` 13/13; `vaultbook_ui.py` 45/45; `e2e_playwright.py` 192/192; `build-site.py --check` OK. axe NOT RUN.
+- Status: NEEDS VERIFICATION — no real .qbw file is available in the sandbox (none may be committed: client data). The reader's JSON shape was taken from the converter page and the reader's own strings; the mapping is tested on a synthetic company.
+- Risks: payment-to-invoice links are not in the reader's answer, so payments are applied by the importer's existing rules (number in the reference, exact amount, oldest first); line memos, classes, terms and addresses are not in the reader's answer either. Large files are read on the main thread (the page waits while the reader works).
+- Exact next action: open a real QuickBooks Desktop company file (2018+) in VaultBook, press Import, and compare the Trial Balance, Open Invoices and Unpaid Bills with QuickBooks.
 
 ## 1.67.0 checkpoint (2026-12-04) — EBITDA reporting module (phases 5–7: screens, exports, validation)
 - Branch `claude/project-thread-aryoup`. Files: `app/js/ui-ebitda.js` (new), `app/js/ui-reports.js` (`UI.REPORT_RENDER` exposed), `app/css/reports.css` (EBITDA styles), `app/index.src.html` (loads ui-ebitda.js after ui-charts.js), `app/js/schema.js` (1.67.0), `app/CHANGELOG.txt`, `app/USER_GUIDE.txt` §17, `app/tests/dev/ebitda_ui.js` (new, Node Playwright), `docs/EBITDA.md`, `docs/EBITDA_VALIDATION.md` (new), rebuilt `app/index.html` + bundles.
