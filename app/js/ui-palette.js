@@ -48,7 +48,7 @@
       ['Classes', '#/classes', 'department location job tracking'],
       ['Products and services', '#/items', 'items product service list price sku'],
       ['New product/service', () => UI.editItem(null).then((x) => { if (x) UI.go('#/items'); }), 'add item product service'],
-      ['Import from QuickBooks', '#/migrate', 'migrate quickbooks qb iif desktop convert move company data'],
+      ['Import from QuickBooks', '#/migrate', 'migrate quickbooks qb iif qbw company file desktop convert move company data'],
       ['Open invoices', '#/report/openinv', 'unpaid invoices receivable report'],
       ['Unpaid bills', '#/report/unpaidbills', 'open bills payable report'],
       ['Budgets', '#/budgets', 'plan forecast targets'],

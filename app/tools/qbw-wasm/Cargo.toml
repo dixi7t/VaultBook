@@ -1,0 +1,21 @@
+[package]
+name = "vaultbook-qbw"
+version = "1.0.0"
+edition = "2024"
+publish = false
+description = "VaultBook's reader of QuickBooks Desktop company files (.qbw), built to WebAssembly on top of the open-source qbw crate (MIT, 2xf.org)"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+qbw = "=202611.24.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
