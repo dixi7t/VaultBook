@@ -4,7 +4,7 @@ VaultBook QuickBooks Desktop company file (.qbw) UI test (developer-only, 1.68).
    file is refused with the reader's own explanation); a QuickBooks backup (.qbb) is told apart.
 2. With the reader's answer stubbed by the synthetic company of tests/qbw.tests.js (no real .qbw file is in the repo),
    choosing a .qbw creates the company from it (name, legal name, fiscal year), opens the import preview, imports,
-   and every balance ties.
+   every balance ties, payments are applied as QuickBooks applied them, and line memos, classes and addresses come across.
 3. A .qbw dropped anywhere in a company that already has transactions opens a new company from it.
 Requires: Python 3 + Playwright (Chromium) + Node (to read the synthetic company from tests/qbw.tests.js).
 Usage: python3 qbw_ui.py /path/to/app/index.html [screenshot-dir]
@@ -81,6 +81,13 @@ async def main():
         check(n == 8, 'All 8 posting transactions imported', n)
         bank = await ev("OB.ui.book.accountBalance(OB.ui.book.accounts.find(a => a.name === 'Checking').id)")
         check(bank == 125000, 'Checking balance 1,250.00', bank)
+        got = await ev("""(() => { const b = OB.ui.book, inv = (n) => b.transactions.find(t => t.type === 'invoice' && t.number === n);
+          const acme = b.contacts.find(c => c.name === 'Acme Corp'), l = inv('1001').lines[0];
+          return { paid: b.openBalanceAsOf(inv('1002'), '2026-12-31'), open: b.openBalanceAsOf(inv('1001'), '2026-12-31'), memo: l.description,
+            cls: (b.classes.find(c => c.id === l.classId) || {}).name, addr: acme.address, ship: acme.shipAddress }; })()""")
+        check(got['paid'] == 0 and got['open'] == 50000, 'The payment is applied to the invoice QuickBooks applied it to', got)
+        check(got['memo'] == 'Strategy sessions, January' and got['cls'] == 'Retail', 'Line memo and class came across', got)
+        check('9 Elm St' in got['addr'] and 'Dock 4' in got['ship'], 'Customer bill-to and ship-to addresses came across', got)
         if SHOTS: await pg.screenshot(path=os.path.join(SHOTS, 'qbw-result.png'), full_page=True)
 
         # 3. drop a .qbw anywhere in a company that has transactions → a new company from it

@@ -5492,14 +5492,16 @@
 /* == js/qbw.js == */
 /* VaultBook — QuickBooks Desktop company file (.qbw) → the importer's model (1.68).
  *
- * The company file itself is read on this computer by the bundled open-source reader (js/vendor/qbw-reader.js, WebAssembly,
- * no imports: it cannot reach the network or the disk). It answers with JSON:
- *   { info: { name, legal_name, address_lines[], phone, email, website, started, version_year, version_update, edition },
+ * The company file itself is read on this computer by VaultBook's reader (js/vendor/qbw-reader.js, WebAssembly built from
+ * app/tools/qbw-wasm on top of the open-source qbw crate; no imports: it cannot reach the network or the disk). It answers with JSON:
+ *   { format: 'vaultbook-qbw', version: 1,
+ *     info: { name, legal_name, address_lines[], phone, email, website, started, version_year, version_update, edition },
  *     fiscal_year_start_month,
- *     accounts / names / items / transactions / open_ar / open_ap: { cols: [...], rows: [[...]] }   (columnar tables)
- *     ledger: { rows: [[date, txn_id, kind, account_id, own, name, item, amount, cleared]] }          (amount: dollars, debit +)
+ *     accounts / names / items / classes / terms / transactions / ledger / links: { cols: [...], rows: [[...]] }  (columnar)
+ *       ledger: one row per posting (amount debit +) with the line's memo, class, quantity and rate
+ *       links:  what each payment / credit was applied to (txn_id, other_id, relation, amount)
  *     check: { compared: [{ what, looked_at, agreed }], findings: [{ what, subject, computed, expected, explained }] } }
- *   or { error: "…" } when the file cannot be read.
+ *   or { error: "…" } when the file cannot be read. Amounts are exact decimal strings.
  *
  * OB.qbw.read(bytes) runs the reader. OB.qbw.toModel(raw, fileName) builds the same model OB.qbimport.read() makes from
  * IIF/CSV files (IIF field names on the lists; txns with signed rows in cents, debit +), so OB.qbimport.plan() turns it into
@@ -5562,7 +5564,9 @@
     var c = t.cols;
     return t.rows.map(function (r) { var o = {}; for (var i = 0; i < c.length; i++) o[c[i]] = r[i]; return o; });
   };
-  var cents = function (v) { var n = +v; return isFinite(n) ? Math.round(n * 100) : 0; };
+  var cents = function (v) { if (v === null || v === undefined || v === '') return 0; var n = +String(v).replace(/[^0-9.\-]/g, ''); return isFinite(n) ? Math.round(n * 100) : 0; };
+  var LEDGER_COLS = ['date', 'txn_id', 'kind', 'account_id', 'own', 'name', 'item', 'amount', 'cleared', 'memo', 'class', 'qty', 'rate'];
+  var addr = function (r, prefix, lines) { (lines || []).slice(0, 5).forEach(function (x, i) { r[prefix + (i + 1)] = x; }); };
   var str = function (v) { return v === null || v === undefined ? '' : String(v); };
   var day = function (v) { return str(v).slice(0, 10); };
 
@@ -5574,9 +5578,9 @@
   // QuickBooks item type → IIF item type code
   var itemCode = function (k) {
     k = str(k).toLowerCase();
+    if (/non-?inventory/.test(k)) return 'PART';
     if (/assembly/.test(k)) return 'INVENTORY';
     if (/inventory part|^inventory/.test(k)) return 'INVENTORY';
-    if (/non-?inventory/.test(k)) return 'PART';
     if (/service/.test(k)) return 'SERV';
     if (/other charge/.test(k)) return 'OTHC';
     if (/discount/.test(k)) return 'DISC';
@@ -5589,7 +5593,8 @@
     return 'OTHC';
   };
   // the reader's transaction kinds → the type text the importer's document rules recognise
-  var KIND = { 'Stmt Charge': 'Statement Charge', 'Sales Tax Payment': 'Sales Tax Payment Check', 'Refund': 'Customer Refund', 'Refund Check': 'Customer Refund' };
+  var KIND = { 'Stmt Charge': 'Statement Charge', 'Sales Tax Payment': 'Sales Tax Payment Check', 'Refund': 'Customer Refund', 'Refund Check': 'Customer Refund',
+    'Electronic Bill Payment': 'Bill Pmt -Check', 'Electronic Payment': 'Payment' };
   // kinds that never post (QuickBooks keeps them on non-posting accounts)
   var NON_POSTING = { 'Estimate': 1, 'Purchase Order': 1, 'Sales Order': 1 };
   var SALES = /^(invoice|sales receipt|credit memo|stmt charge)$/i, BUYS = /^(bill|check|credit card charge|credit card credit|item receipt|bill credit)$/i;
@@ -5606,9 +5611,10 @@
     /* ---- accounts ---- */
     var accounts = rowsOf(raw.accounts), byId = {};
     accounts.forEach(function (a) { byId[a.id] = a; });
+    var lc = raw.ledger.cols || LEDGER_COLS, L = {}; lc.forEach(function (c, i) { L[c] = i; });
     var ledger = raw.ledger.rows || [];
     var posted = {};   // account id → sum of its postings, cents
-    ledger.forEach(function (r) { posted[r[3]] = (posted[r[3]] || 0) + cents(r[7]); });
+    ledger.forEach(function (r) { posted[r[L.account_id]] = (posted[r[L.account_id]] || 0) + cents(r[L.amount]); });
     var unknownTypes = {};
     accounts.forEach(function (a) {
       var name = str(a.full_name).trim(); if (!name) return;
@@ -5629,20 +5635,48 @@
     var names = rowsOf(raw.names);
     names.forEach(function (n) {
       var nm = str(n.name).trim(); if (!nm) return;
-      var r = { NAME: nm, COMPANYNAME: str(n.company), EMAIL: str(n.email), PHONE1: str(n.phone), HIDDEN: n.active === false ? 'Y' : 'N' };
-      if (n.kind === 'Customer') m.customers.push(r);
-      else if (n.kind === 'Vendor') m.vendors.push(r);
+      var r = { NAME: nm, COMPANYNAME: str(n.company), FIRSTNAME: str(n.first_name), LASTNAME: str(n.last_name), CONT1: str(n.contact), EMAIL: str(n.email), PHONE1: str(n.phone),
+        PHONE2: str(n.alt_phone), FAXNUM: str(n.fax), TERMS: str(n.terms), LIMIT: n.credit_limit ? String(n.credit_limit) : '', HIDDEN: n.active === false ? 'Y' : 'N' };
+      if (n.kind === 'Customer') { addr(r, 'BADDR', n.address); addr(r, 'SADDR', n.ship_address); m.customers.push(r); }
+      else if (n.kind === 'Vendor') { addr(r, 'ADDR', n.address); r['1099'] = n.is_1099 ? 'Y' : 'N'; m.vendors.push(r); }
       else if (n.kind === 'Employee') m.employees.push(r);
       else m.others.push(r);
+    });
+
+    /* ---- classes and terms ---- */
+    // a class that QuickBooks has made inactive stays active when past lines use it: VaultBook posts no line to an inactive class
+    var usedClass = {}, reopened = [];
+    if (L.class !== undefined) ledger.forEach(function (r) { var c = str(r[L.class]).trim(); if (c) { var parts = c.split(':'); parts.forEach(function (_, i) { usedClass[parts.slice(0, i + 1).join(':').toLowerCase()] = 1; }); } });
+    rowsOf(raw.classes).forEach(function (c) {
+      var nm = str(c.full_name).trim(); if (!nm) return;
+      var hidden = c.active === false && !usedClass[nm.toLowerCase()];
+      if (c.active === false && !hidden) reopened.push(nm);
+      m.classes.push({ NAME: nm, HIDDEN: hidden ? 'Y' : 'N' });
+    });
+    if (reopened.length) m.warnings.push('Inactive class' + (reopened.length === 1 ? '' : 'es') + ' ' + reopened.slice(0, 8).join(', ') + (reopened.length > 8 ? ' and ' + (reopened.length - 8) + ' more' : '') + ' stay' + (reopened.length === 1 ? 's' : '') + ' active because past transactions use ' + (reopened.length === 1 ? 'it' : 'them') + '. Make ' + (reopened.length === 1 ? 'it' : 'them') + ' inactive in Lists › Classes after the import if you like.');
+    rowsOf(raw.terms).forEach(function (t) {
+      if (!str(t.name).trim()) return;
+      if (+t.due_day > 0) m.terms.push({ NAME: str(t.name), TERMSTYPE: '1', DAYOFMONTHDUE: String(t.due_day) });
+      else m.terms.push({ NAME: str(t.name), TERMSTYPE: '0', STDDUEDAYS: String(+t.due_days || 0), STDDISCDAYS: String(+t.discount_days || 0), DISCPER: str(t.discount_percent) });
+    });
+
+    /* ---- what each payment was applied to (QuickBooks' own links) ---- */
+    var linksOf = {}, linked = 0;
+    rowsOf(raw.links).forEach(function (k) {
+      if (k.relation !== 'applied_to' || !cents(k.amount)) return;
+      (linksOf[k.txn_id] = linksOf[k.txn_id] || []).push({ txnId: 'QBW ' + k.other_id, amount: Math.abs(cents(k.amount)) }); linked++;
     });
 
     /* ---- transactions: one per txn_id, its rows from the ledger ---- */
     var txns = rowsOf(raw.transactions), txById = {};
     txns.forEach(function (t) { txById[t.id] = t; });
     var groups = {}, order = [];
+    var rate = function (v) { return v === null || v === undefined || v === '' || /%$/.test(String(v)) ? null : cents(v); };
     ledger.forEach(function (r, i) {
-      var id = r[1]; if (!groups[id]) { groups[id] = []; order.push(id); }
-      groups[id].push({ date: r[0], kind: r[2], accountId: r[3], own: !!r[4], name: str(r[5]), item: str(r[6]), amount: cents(r[7]), seq: i });
+      var id = r[L.txn_id]; if (!groups[id]) { groups[id] = []; order.push(id); }
+      var q = L.qty === undefined ? null : r[L.qty];
+      groups[id].push({ date: r[L.date], kind: r[L.kind], accountId: r[L.account_id], own: !!r[L.own], name: str(r[L.name]), item: str(r[L.item]), amount: cents(r[L.amount]), seq: i,
+        memo: L.memo === undefined ? '' : str(r[L.memo]), cls: L.class === undefined ? '' : str(r[L.class]), qty: q === null || q === undefined || q === '' ? null : +q, price: L.rate === undefined ? null : rate(r[L.rate]) });
     });
     // the account each item posts to (most used), for invoicing in VaultBook
     var itemUse = {};
@@ -5663,7 +5697,7 @@
           else if (a.type === 'Cost of Goods Sold' || (BUYS.test(kind) && /Expense/.test(a.type))) use(l.item, 'cost', acct);
           if (a.type === 'Other Current Asset' && !/^undeposited funds$/i.test(acct.split(':').pop())) use(l.item, 'asset', acct);
         }
-        rows.push({ account: acct, amount: l.amount, name: l.name, memo: '', cls: '', item: l.item, qty: null, price: null, own: l.own });
+        rows.push({ account: acct, amount: l.amount, name: l.name, memo: l.memo, cls: l.cls, item: l.item, qty: isFinite(l.qty) ? l.qty : null, price: l.price, own: l.own });
       });
       if (!rows.length) { zero++; return; }
       // the line that carries the form's own account first (A/R, A/P, the bank), as QuickBooks prints it
@@ -5673,7 +5707,7 @@
       var date = day(t.date || lines[0].date), num = str(t.number);
       if (bal) { unbalanced++; m.warnings.push('QuickBooks ' + kind + ' ' + (num || date) + ' does not balance by ' + U.fmt(bal, { symbol: true }) + ' in the company file; check it in QuickBooks.'); }
       m.txns.push({ src: 'Company file', seq: seq, qbType: KIND[kind] || kind, qbTxnId: 'QBW ' + id, date: date, num: num, name: str(t.name), memo: str(t.memo),
-        dueDate: day(t.due_date), terms: '', adj: false, rows: rows });
+        dueDate: day(t.due_date), terms: str(t.terms), adj: false, rows: rows, links: linksOf[id] });
     });
     m.txns.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.seq - b.seq; });
 
@@ -5682,8 +5716,11 @@
     rowsOf(raw.items).forEach(function (it) {
       var nm = str(it.name).trim(); if (!nm) return;
       var u = itemUse[nm.toLowerCase()] || {}, code = itemCode(it.kind);
-      m.items.push({ NAME: nm, INVITEMTYPE: code, DESC: str(it.description), ACCNT: top(u.sales), COGSACCNT: top(u.cost), ASSETACCNT: code === 'INVENTORY' ? top(u.asset) : '',
-        PRICE: it.price === null || it.price === undefined || it.price === '' ? '' : String(it.price), COST: '', TAXABLE: 'N', HIDDEN: it.active === false ? 'Y' : 'N', PURCHASEDESC: '' });
+      // the item's own accounts from the file; for an item without them, the account its lines post to most
+      var pr = it.price === null || it.price === undefined || /%$/.test(String(it.price)) ? '' : String(it.price);
+      m.items.push({ NAME: nm, INVITEMTYPE: code, DESC: str(it.description), ACCNT: str(it.income_account) || top(u.sales), COGSACCNT: str(it.expense_account) || top(u.cost),
+        ASSETACCNT: code === 'INVENTORY' ? str(it.asset_account) || top(u.asset) : '', PRICE: pr, COST: it.cost ? String(it.cost) : '', TAXABLE: 'N', HIDDEN: it.active === false ? 'Y' : 'N',
+        PURCHASEDESC: str(it.purchase_description) });
     });
 
     /* ---- notes ---- */
@@ -5702,6 +5739,7 @@
     m.qbwCheck = { looked: looked, agreed: agreed, compared: counted.length, differ: differ.length };
     m.qbwInfo = { name: m.company.name, product: m.company.product, started: str(info.started), first: m.txns.length ? m.txns[0].date : '', last: m.txns.length ? m.txns[m.txns.length - 1].date : '' };
 
+    m.qbwLinks = linked;
     var cust = m.customers.length, vend = m.vendors.length;
     m.files.push({ name: fileName || 'Company file', kind: 'qbw', label: m.company.product + ': ' + m.accounts.length + ' accounts, ' + cust + ' customer' + (cust === 1 ? '' : 's') + ', ' + vend + ' vendor' + (vend === 1 ? '' : 's') + ', ' + m.items.length + ' item' + (m.items.length === 1 ? '' : 's') + ', ' + m.txns.length.toLocaleString('en-US') + ' transaction' + (m.txns.length === 1 ? '' : 's') });
     return m;

@@ -479,3 +479,10 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 314/314; qbw_ui 16/16; migrate_ui 38/38; qbd_ui 13/13; vaultbook_ui 45/45; e2e 192/192; build --check OK.
 - **Status:** NEEDS VERIFICATION (a real .qbw file).
 - **Next action:** see PROJECT_STATE "1.68.0 checkpoint".
+
+### 2026-12-10 — QBW — Memos, classes, addresses and payment links from the .qbw
+- **Change:** VaultBook's own .qbw reader built from source (`app/tools/qbw-wasm`, Rust over the qbw crate) replaces the converter's binary; adds line memos/classes/qty/rate, addresses, terms, item accounts and QuickBooks' payment links; inactive classes used by history stay active.
+- **Files:** `app/tools/qbw-wasm/*`, `app/js/vendor/qbw-reader.js`, `app/js/qbw.js`, tests `qbw.tests.js`, `dev/qbw_ui.py`, docs.
+- **Verification:** Node 314/314; qbw_ui 19/19; migrate_ui 38/38; build --check OK; clean wasm rebuild reproducible.
+- **Status:** NEEDS VERIFICATION (a real .qbw file).
+- **Next action:** see PROJECT_STATE "1.68.0 checkpoint".

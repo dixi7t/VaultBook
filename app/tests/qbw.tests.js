@@ -6,51 +6,60 @@
   function eq(a, b, msg) { if (a !== b) throw new Error((msg || 'Expected equal') + ': expected ' + JSON.stringify(b) + ', got ' + JSON.stringify(a)); }
   function ok(v, msg) { if (!v) throw new Error(msg || 'Assertion failed'); }
 
-  // A small company as the bundled .qbw reader answers (columnar tables; ledger amounts in dollars, debit +). Synthetic data.
+  // A small company as VaultBook's .qbw reader answers (app/tools/qbw-wasm: columnar tables, exact decimal strings, debit +). Synthetic data.
   function raw() {
-    var A = { cols: ['id', 'full_name', 'parent_id', 'depth', 'type', 'statement', 'number', 'description', 'active', 'currency', 'stored_balance'], rows: [
-      [1, 'Checking', null, 0, 'Bank', 'BS', '1000', 'Main account', true, 'USD', 1250],
-      [2, 'Accounts Receivable', null, 0, 'Accounts Receivable', 'BS', '1200', null, true, 'USD', 300],
-      [3, 'Undeposited Funds', null, 0, 'Other Current Asset', 'BS', '1499', null, true, 'USD', 0],
-      [4, 'Accounts Payable', null, 0, 'Accounts Payable', 'BS', '2000', null, true, 'USD', 0],
-      [5, 'Opening Balance Equity', null, 0, 'Equity', 'BS', '3000', null, true, 'USD', -1000],
-      [6, 'Retained Earnings', null, 0, 'Equity', 'BS', '3900', null, true, 'USD', 0],
-      [7, 'Sales', null, 0, 'Income', 'PL', '4000', null, true, 'USD', -800],
-      [8, 'Sales:Consulting', 7, 1, 'Income', 'PL', '4010', null, true, 'USD', -800],
-      [9, 'Office Supplies', null, 0, 'Expense', 'PL', '6400', null, true, 'USD', 250],
-      [10, 'Old Expense', null, 0, 'Expense', 'PL', '6900', null, false, 'USD', 0],
-      [11, 'Estimates', null, 0, 'Non-Posting', 'NP', null, null, true, 'USD', 0]] };
-    var N = { cols: ['id', 'name', 'kind', 'active', 'company', 'email', 'phone', 'since', 'stored_balance'], rows: [
-      [1, 'Acme Corp', 'Customer', true, 'Acme Corporation', 'ap@acme.example', '555-0100', '2026-01-01', 300],
-      [2, 'Office Depot', 'Vendor', true, 'Office Depot Inc', null, null, '2026-01-01', 0],
-      [3, 'Pat Lee', 'Employee', true, null, null, null, null, 0],
-      [4, 'Owner', 'Other', false, null, null, null, null, 0]] };
-    var I = { cols: ['id', 'name', 'kind', 'active', 'description', 'price'], rows: [[1, 'Consulting', 'Service', true, 'Consulting hours', 100]] };
-    var X = { cols: ['id', 'kind', 'date', 'number', 'name', 'account', 'memo', 'amount', 'total', 'due_date', 'open', 'paid', 'voided', 'posted'], rows: [
-      [101, 'General Journal', '2026-01-01', 'OB-1', null, 'Checking', 'Opening money', 1000, 1000, null, null, null, false, true],
-      [102, 'Invoice', '2026-02-01', '1001', 'Acme Corp', 'Accounts Receivable', 'January work', 500, 500, '2026-03-03', 0, true, false, true],
-      [103, 'Payment', '2026-02-10', 'ACH', 'Acme Corp', 'Undeposited Funds', null, 500, 500, null, null, null, false, true],
-      [104, 'Deposit', '2026-02-11', null, null, 'Checking', null, 500, 500, null, null, null, false, true],
-      [105, 'Bill', '2026-03-01', 'B-7', 'Office Depot', 'Accounts Payable', 'Paper', -200, 200, '2026-03-31', 0, true, false, true],
-      [106, 'Bill Pmt -Check', '2026-03-15', '2001', 'Office Depot', 'Checking', null, -200, 200, null, null, null, false, true],
-      [107, 'Check', '2026-03-20', '2002', 'Office Depot', 'Checking', 'Toner', -50, 50, null, null, null, false, true],
-      [108, 'Estimate', '2026-03-22', 'E-1', 'Acme Corp', 'Estimates', null, 300, 300, null, null, null, false, false],
-      [109, 'Check', '2026-03-25', '2003', 'Office Depot', 'Checking', 'VOID: wrong payee', 0, 0, null, null, null, true, true],
-      [110, 'Invoice', '2026-04-01', '1002', 'Acme Corp', 'Accounts Receivable', null, 300, 300, '2026-05-01', 300, false, false, true]] };
-    var L = { rows: [   // [date, txn_id, kind, account_id, own, name, item, amount, cleared]
-      ['2026-01-01', 101, 'General Journal', 1, true, null, null, 1000, 'R'], ['2026-01-01', 101, 'General Journal', 5, false, null, null, -1000, ''],
-      ['2026-02-01', 102, 'Invoice', 8, false, 'Acme Corp', 'Consulting', -500, ''], ['2026-02-01', 102, 'Invoice', 2, true, 'Acme Corp', null, 500, ''],
-      ['2026-02-10', 103, 'Payment', 3, true, 'Acme Corp', null, 500, ''], ['2026-02-10', 103, 'Payment', 2, false, 'Acme Corp', null, -500, ''],
-      ['2026-02-11', 104, 'Deposit', 1, true, null, null, 500, 'C'], ['2026-02-11', 104, 'Deposit', 3, false, 'Acme Corp', null, -500, ''],
-      ['2026-03-01', 105, 'Bill', 4, true, 'Office Depot', null, -200, ''], ['2026-03-01', 105, 'Bill', 9, false, 'Office Depot', null, 200, ''],
-      ['2026-03-15', 106, 'Bill Pmt -Check', 1, true, 'Office Depot', null, -200, ''], ['2026-03-15', 106, 'Bill Pmt -Check', 4, false, 'Office Depot', null, 200, ''],
-      ['2026-03-20', 107, 'Check', 1, true, 'Office Depot', null, -50, ''], ['2026-03-20', 107, 'Check', 9, false, null, null, 50, ''],
-      ['2026-03-22', 108, 'Estimate', 11, true, 'Acme Corp', 'Consulting', 300, ''],
-      ['2026-03-25', 109, 'Check', 1, true, 'Office Depot', null, 0, ''], ['2026-03-25', 109, 'Check', 9, false, null, null, 0, ''],
-      ['2026-04-01', 110, 'Invoice', 2, true, 'Acme Corp', null, 300, ''], ['2026-04-01', 110, 'Invoice', 8, false, 'Acme Corp', 'Consulting', -300, '']] };
-    return { info: { name: 'Riverside Consulting', legal_name: 'Riverside Consulting LLC', address_lines: ['1 River Rd', 'Austin, TX 78701'], phone: '555-0199', email: 'books@riverside.example',
-      started: '2026-01-01', version_year: 2024, version_update: 6, edition: 'Pro' }, fiscal_year_start_month: 7,
-      accounts: A, names: N, items: I, transactions: X, ledger: L, open_ar: { cols: ['date', 'kind', 'number', 'name', 'account', 'due_date', 'total', 'open'], rows: [] }, open_ap: { cols: [], rows: [] },
+    var A = { cols: ['id', 'full_name', 'parent_id', 'type', 'statement', 'number', 'description', 'active', 'stored_balance'], rows: [
+      [1, 'Checking', null, 'Bank', 'BS', '1000', 'Main account', true, '1250.00'],
+      [2, 'Accounts Receivable', null, 'Accounts Receivable', 'BS', '1200', null, true, '500.00'],
+      [3, 'Undeposited Funds', null, 'Other Current Asset', 'BS', '1499', null, true, '0.00'],
+      [4, 'Accounts Payable', null, 'Accounts Payable', 'BS', '2000', null, true, '0.00'],
+      [5, 'Opening Balance Equity', null, 'Equity', 'BS', '3000', null, true, '-1000.00'],
+      [6, 'Retained Earnings', null, 'Equity', 'BS', '3900', null, true, '0.00'],
+      [7, 'Sales', null, 'Income', 'PL', '4000', null, true, '0.00'],
+      [8, 'Sales:Consulting', 7, 'Income', 'PL', '4010', null, true, '-1000.00'],
+      [9, 'Office Supplies', null, 'Expense', 'PL', '6400', null, true, '250.00'],
+      [10, 'Old Expense', null, 'Expense', 'PL', '6900', null, false, '0.00'],
+      [11, 'Estimates', null, 'Non-Posting', 'NP', null, null, true, '0.00']] };
+    var N = { cols: ['id', 'name', 'kind', 'active', 'company', 'first_name', 'last_name', 'contact', 'email', 'phone', 'alt_phone', 'fax', 'address', 'ship_address', 'terms', 'credit_limit', 'is_1099', 'since', 'stored_balance'], rows: [
+      [1, 'Acme Corp', 'Customer', true, 'Acme Corporation', 'Jo', 'Diaz', 'Jo Diaz', 'ap@acme.example', '555-0100', null, '555-0101', ['Acme Corporation', '9 Elm St', 'Dallas, TX 75201'], ['Dock 4', 'Dallas, TX 75202'], 'Net 30', '5000.00', false, '2026-01-01', '500.00'],
+      [2, 'Office Depot', 'Vendor', true, 'Office Depot Inc', null, null, null, null, null, null, null, ['PO Box 1', 'Boca Raton, FL 33496'], [], 'Net 15', null, true, '2026-01-01', '0.00'],
+      [3, 'Pat Lee', 'Employee', true, null, null, null, null, null, null, null, null, [], [], null, null, false, null, null],
+      [4, 'Owner', 'Other', false, null, null, null, null, null, null, null, null, [], [], null, null, false, null, null]] };
+    var I = { cols: ['id', 'name', 'kind', 'active', 'description', 'price', 'income_account', 'purchase_description', 'cost', 'expense_account', 'asset_account'], rows: [
+      [1, 'Consulting', 'Service', true, 'Consulting hours', '100.00', 'Sales:Consulting', null, null, null, null],
+      [2, 'Paper', 'Non-inventory Part', true, 'Copy paper', '9.00', null, 'Copy paper (case)', '6.50', 'Office Supplies', null],
+      [3, 'TX Sales Tax', 'Sales Tax Item', true, 'Texas', '8.25%', null, null, null, null, null]] };
+    var C = { cols: ['id', 'full_name', 'active'], rows: [[1, 'Dallas', true], [2, 'Dallas:Retail', true], [3, 'Austin', false]] };
+    var TM = { cols: ['name', 'due_days', 'discount_days', 'discount_percent', 'due_day', 'active'], rows: [['Net 30', 30, 0, null, 0, true], ['Net 15', 15, 0, null, 0, true], ['10th of month', 0, 0, null, 10, true]] };
+    var X = { cols: ['id', 'kind', 'date', 'number', 'name', 'memo', 'total', 'due_date', 'terms', 'voided', 'posted'], rows: [
+      [101, 'General Journal', '2026-01-01', 'OB-1', null, 'Opening money', null, null, null, false, true],
+      [102, 'Invoice', '2026-02-01', '1001', 'Acme Corp', 'January work', '500.00', '2026-03-03', 'Net 30', false, true],
+      [111, 'Invoice', '2026-02-05', '1002', 'Acme Corp', 'Workshop', '500.00', '2026-03-07', 'Net 30', false, true],
+      [103, 'Payment', '2026-02-10', 'ACH', 'Acme Corp', null, '500.00', null, null, false, true],
+      [104, 'Deposit', '2026-02-11', null, null, null, '500.00', null, null, false, true],
+      [105, 'Bill', '2026-03-01', 'B-7', 'Office Depot', 'Paper', '200.00', '2026-03-16', 'Net 15', false, true],
+      [106, 'Bill Pmt -Check', '2026-03-15', '2001', 'Office Depot', null, '200.00', null, null, false, true],
+      [107, 'Check', '2026-03-20', '2002', 'Office Depot', 'Toner', '50.00', null, null, false, true],
+      [108, 'Estimate', '2026-03-22', 'E-1', 'Acme Corp', null, '300.00', null, null, false, false],
+      [109, 'Check', '2026-03-25', '2003', 'Office Depot', 'VOID: wrong payee', '0.00', null, null, true, true]] };
+    var LC = ['date', 'txn_id', 'kind', 'account_id', 'own', 'name', 'item', 'amount', 'cleared', 'memo', 'class', 'qty', 'rate'];
+    var L = { cols: LC, rows: [
+      ['2026-01-01', 101, 'General Journal', 1, true, null, null, '1000.00', 'R', 'Owner money in', null, null, null], ['2026-01-01', 101, 'General Journal', 5, false, null, null, '-1000.00', '', null, null, null, null],
+      ['2026-02-01', 102, 'Invoice', 2, true, 'Acme Corp', null, '500.00', '', null, null, null, null], ['2026-02-01', 102, 'Invoice', 8, false, 'Acme Corp', 'Consulting', '-500.00', '', 'Strategy sessions, January', 'Dallas:Retail', '5', '100.00'],
+      ['2026-02-05', 111, 'Invoice', 2, true, 'Acme Corp', null, '500.00', '', null, null, null, null], ['2026-02-05', 111, 'Invoice', 8, false, 'Acme Corp', 'Consulting', '-500.00', '', 'Workshop day', 'Dallas', '1', '500.00'],
+      ['2026-02-10', 103, 'Payment', 3, true, 'Acme Corp', null, '500.00', '', null, null, null, null], ['2026-02-10', 103, 'Payment', 2, false, 'Acme Corp', null, '-500.00', '', null, null, null, null],
+      ['2026-02-11', 104, 'Deposit', 1, true, null, null, '500.00', 'C', null, null, null, null], ['2026-02-11', 104, 'Deposit', 3, false, 'Acme Corp', null, '-500.00', '', null, null, null, null],
+      ['2026-03-01', 105, 'Bill', 4, true, 'Office Depot', null, '-200.00', '', null, null, null, null], ['2026-03-01', 105, 'Bill', 9, false, 'Office Depot', null, '200.00', '', 'Paper for Q1', 'Austin', null, null],
+      ['2026-03-15', 106, 'Bill Pmt -Check', 1, true, 'Office Depot', null, '-200.00', '', null, null, null, null], ['2026-03-15', 106, 'Bill Pmt -Check', 4, false, 'Office Depot', null, '200.00', '', null, null, null, null],
+      ['2026-03-20', 107, 'Check', 1, true, 'Office Depot', null, '-50.00', '', null, null, null, null], ['2026-03-20', 107, 'Check', 9, false, null, null, '50.00', '', 'Toner cartridges', null, null, null],
+      ['2026-03-22', 108, 'Estimate', 11, true, 'Acme Corp', 'Consulting', '300.00', '', null, null, null, null],
+      ['2026-03-25', 109, 'Check', 1, true, 'Office Depot', null, '0.00', '', null, null, null, null], ['2026-03-25', 109, 'Check', 9, false, null, null, '0.00', '', null, null, null, null]] };
+    // the payment paid invoice 1002, not the older 1001 of the same amount; the bill payment paid bill B-7
+    var K = { cols: ['txn_id', 'other_id', 'relation', 'amount'], rows: [[103, 111, 'applied_to', '500.00'], [106, 105, 'applied_to', '200.00']] };
+    return { format: 'vaultbook-qbw', version: 1,
+      info: { name: 'Riverside Consulting', legal_name: 'Riverside Consulting LLC', address_lines: ['1 River Rd', 'Austin, TX 78701'], phone: '555-0199', email: 'books@riverside.example',
+        started: '2026-01-01', version_year: 2024, version_update: 6, edition: 'Pro' }, fiscal_year_start_month: 7,
+      accounts: A, names: N, items: I, classes: C, terms: TM, transactions: X, ledger: L, links: K,
       check: { compared: [{ what: 'accounts with the balance QuickBooks keeps', looked_at: 11, agreed: 11 }, { what: 'yearly figures that QuickBooks worked out', looked_at: 3, agreed: 2 }], findings: [] } };
   }
 
@@ -62,13 +71,20 @@
     eq(a.Checking.ACCNTTYPE, 'BANK'); eq(a.Checking.ACCNUM, '1000'); eq(a.Checking.DESC, 'Main account'); eq(a['Sales:Consulting'].ACCNTTYPE, 'INC');
     eq(a['Old Expense'].HIDDEN, 'Y'); eq(a.Estimates.ACCNTTYPE, 'NONPOSTING');
     eq(a['Opening Balance Equity'].EXTRA, 'OPENBAL'); eq(a['Retained Earnings'].EXTRA, 'RETEARNINGS'); eq(a['Undeposited Funds'].EXTRA, 'UNDEPOSIT');
-    eq(a.Checking.OBAMOUNT, '1250.00', 'bank: sum of its postings'); eq(a['Accounts Receivable'].OBAMOUNT, '300.00'); eq(a['Opening Balance Equity'].OBAMOUNT, '-1000.00', 'credit −');
+    eq(a.Checking.OBAMOUNT, '1250.00', 'bank: sum of its postings'); eq(a['Accounts Receivable'].OBAMOUNT, '500.00'); eq(a['Opening Balance Equity'].OBAMOUNT, '-1000.00', 'credit −');
     eq(a['Retained Earnings'].OBAMOUNT, undefined, 'retained earnings comes from the years’ profit'); eq(a.Sales.OBAMOUNT, undefined, 'P&L accounts are not compared');
     eq(m.customers.length, 1); eq(m.customers[0].NAME, 'Acme Corp'); eq(m.customers[0].COMPANYNAME, 'Acme Corporation'); eq(m.customers[0].EMAIL, 'ap@acme.example');
     eq(m.vendors[0].NAME, 'Office Depot'); eq(m.employees[0].NAME, 'Pat Lee'); eq(m.others[0].NAME, 'Owner'); eq(m.others[0].HIDDEN, 'Y');
     eq(m.company.name, 'Riverside Consulting'); eq(m.company.legalName, 'Riverside Consulting LLC'); eq(m.company.address, '1 River Rd\nAustin, TX 78701'); eq(m.company.fiscalYearStartMonth, 7);
     ok(/QuickBooks Desktop 2024 R6 company file/.test(m.company.product), m.company.product); eq(m.source, 'QuickBooks Desktop company file (.qbw)');
-    eq(m.items[0].NAME, 'Consulting'); eq(m.items[0].INVITEMTYPE, 'SERV'); eq(m.items[0].ACCNT, 'Sales:Consulting', 'income account learned from the invoices'); eq(m.items[0].PRICE, '100');
+    var c = m.customers[0]; eq(c.BADDR2, '9 Elm St'); eq(c.BADDR3, 'Dallas, TX 75201'); eq(c.SADDR1, 'Dock 4'); eq(c.FIRSTNAME, 'Jo'); eq(c.CONT1, 'Jo Diaz'); eq(c.FAXNUM, '555-0101'); eq(c.TERMS, 'Net 30'); eq(c.LIMIT, '5000.00');
+    var v = m.vendors[0]; eq(v.ADDR1, 'PO Box 1'); eq(v['1099'], 'Y'); eq(v.TERMS, 'Net 15');
+    eq(m.items[0].NAME, 'Consulting'); eq(m.items[0].INVITEMTYPE, 'SERV'); eq(m.items[0].ACCNT, 'Sales:Consulting'); eq(m.items[0].PRICE, '100.00');
+    eq(m.items[1].INVITEMTYPE, 'PART', 'non-inventory part'); eq(m.items[1].COGSACCNT, 'Office Supplies'); eq(m.items[1].COST, '6.50'); eq(m.items[1].PURCHASEDESC, 'Copy paper (case)');
+    eq(m.items[2].INVITEMTYPE, 'STAX'); eq(m.items[2].PRICE, '', 'a percentage is not a price');
+    eq(m.classes.map(function (x) { return x.NAME + (x.HIDDEN === 'Y' ? '*' : ''); }).join(','), 'Dallas,Dallas:Retail,Austin', 'inactive Austin stays active: a bill uses it');
+    ok(m.warnings.some(function (w) { return /Inactive class Austin stays active/.test(w); }), 'and the user is told');
+    eq(m.terms[0].STDDUEDAYS, '30'); eq(m.terms[2].TERMSTYPE, '1'); eq(m.terms[2].DAYOFMONTHDUE, '10');
     eq(m.qbwCheck.differ, 0, 'yearly-figure notes are not reported as differences'); eq(m.qbwCheck.looked, 11); eq(m.qbwCheck.agreed, 11);
   });
 
@@ -81,8 +97,11 @@
     m.txns.forEach(function (t) { eq(U.sum(t.rows, function (r) { return r.amount; }), 0, t.qbType + ' ' + t.qbTxnId + ' balances'); });
     var inv = by['QBW 102']; eq(inv.qbType, 'Invoice'); eq(inv.num, '1001'); eq(inv.name, 'Acme Corp'); eq(inv.dueDate, '2026-03-03'); eq(inv.memo, 'January work');
     eq(inv.rows[0].account, 'Accounts Receivable', 'own line first'); eq(inv.rows[0].amount, 50000); eq(inv.rows[1].account, 'Sales:Consulting'); eq(inv.rows[1].amount, -50000); eq(inv.rows[1].item, 'Consulting');
+    eq(inv.rows[1].memo, 'Strategy sessions, January'); eq(inv.rows[1].cls, 'Dallas:Retail'); eq(inv.rows[1].qty, 5); eq(inv.rows[1].price, 10000); eq(inv.terms, 'Net 30');
+    eq(JSON.stringify(by['QBW 103'].links), JSON.stringify([{ txnId: 'QBW 111', amount: 50000 }]), 'payment says which invoice it paid');
+    eq(JSON.stringify(by['QBW 106'].links), JSON.stringify([{ txnId: 'QBW 105', amount: 20000 }])); eq(m.qbwLinks, 2);
     eq(by['QBW 106'].qbType, 'Bill Pmt -Check'); eq(by['QBW 107'].rows[0].amount, -5000);
-    eq(m.txns[0].date, '2026-01-01'); eq(m.txns[m.txns.length - 1].num, '1002', 'date order');
+    eq(m.txns[0].date, '2026-01-01'); eq(m.txns[m.txns.length - 1].num, '2002', 'date order');
   });
 
   test('QW-03 import into a new company: documents, payment applied, balances tie to the file, nothing left as an opening entry', function () {
@@ -93,7 +112,7 @@
       eq(model.source, 'QuickBooks Desktop company file (.qbw)'); eq(model.files[0].kind, 'qbw'); ok(/8 transactions/.test(model.files[0].label), model.files[0].label);
       p = Q.plan(model, b, {});
       eq(p.errors.length, 0, p.errors.join(' | '));
-      eq(p.preview.transactions, 8);
+      eq(p.preview.transactions, 8); eq(p.preview.applications.linked, 2, 'both payments applied by QuickBooks\u2019 own links');
       eq(p.preview.kinds.invoice, 2); eq(p.preview.kinds.payment, 1); eq(p.preview.kinds.deposit, 1); eq(p.preview.kinds.bill, 1); eq(p.preview.kinds.billPayment, 1); eq(p.preview.kinds.check, 1); eq(p.preview.kinds.journal, 1);
       ok(!p.preview.openingEntry, 'every balance is explained by the transactions');
       return b.importBundle(p.bundle);
@@ -102,9 +121,14 @@
       ok(cmp.ok, 'every account balance equals the company file: ' + JSON.stringify(cmp.rows.filter(function (r) { return !r.ok; })));
       ok(cmp.rows.length >= 4, 'balance-sheet accounts compared');
       var ck = b.accounts.find(function (a) { return a.name === 'Checking'; }); eq(b.accountBalance(ck.id), 125000, 'Checking 1,250.00');
-      eq(b.accountBalance(b.sys('AR').id), 30000, 'A/R 300.00');
+      eq(b.accountBalance(b.sys('AR').id), 50000, 'A/R 500.00');
       var i1 = b.transactions.find(function (t) { return t.type === 'invoice' && t.number === '1001'; }), i2 = b.transactions.find(function (t) { return t.type === 'invoice' && t.number === '1002'; });
-      eq(b.openBalanceAsOf(i1, '2026-12-31'), 0, 'invoice 1001 paid'); eq(b.openBalanceAsOf(i2, '2026-12-31'), 30000, 'invoice 1002 open');
+      eq(b.openBalanceAsOf(i2, '2026-12-31'), 0, 'invoice 1002 paid, as in QuickBooks'); eq(b.openBalanceAsOf(i1, '2026-12-31'), 50000, 'invoice 1001 still open (the older one of the same amount)');
+      var bill = b.transactions.find(function (t) { return t.type === 'bill'; }); eq(b.openBalanceAsOf(bill, '2026-12-31'), 0, 'bill paid');
+      eq(i1.lines[0].description, 'Strategy sessions, January', 'line memo'); ok(i1.lines[0].classId && b.classes.find(function (c) { return c.id === i1.lines[0].classId; }).name === 'Retail', 'line class (Dallas:Retail)');
+      eq(i1.lines[0].qty, 5); eq(i1.lines[0].rate, 10000);
+      var acme = b.contacts.find(function (c) { return c.name === 'Acme Corp'; }); ok(/9 Elm St/.test(acme.address) && /Dock 4/.test(acme.shipAddress), 'addresses: ' + acme.address + ' / ' + acme.shipAddress); eq(acme.terms, 30);
+      ok(b.contacts.find(function (c) { return c.name === 'Office Depot'; }).is1099, '1099 vendor');
       ok(/QuickBooks Invoice 1001/.test(i1.importRef) && /TxnID QBW 102/.test(i1.importRef), i1.importRef);
       var line = i1.lines[0]; ok(line.itemId && b.itemById[line.itemId].name === 'Consulting', 'item kept on the invoice line');
       ok(b.accounts.find(function (a) { return a.name === 'Consulting'; }).parentId, 'sub-account under Sales');
