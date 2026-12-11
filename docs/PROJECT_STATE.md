@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.77.0 on branch claude/project-thread-g9972a: Reclassify from any report or register; main is 1.76.0; PRs 15 and 16 open; data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.77.1: .qbw stale IndexedDB connection fix (PR 16, was 1.74.1) merged onto main 1.77.0; PR 15 open; data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -607,6 +607,16 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Status: PASS in automation; NEEDS VERIFICATION with real Google services (needs the user's OAuth client ID).
 - Blocker: OAuth client ID must be created by the user in Google Cloud (steps in docs/GOOGLE_DRIVE_BACKUP.md).
 - Next action: user creates the client ID, sets `G.CLIENT_ID` in app/js/gdrive.js (or pastes it in Settings), then connects, backs up and restores in a second browser.
+
+## 1.77.1 checkpoint (2026-12-11, first numbered 1.74.1) — fix "The database connection is closing" on .qbw drop
+- Branch: `claude/project-thread-mw7msz` (from main 17fec51).
+- Root cause (reproduced): `app/js/db.js` cached the registry connection (`registryDb`) forever and never checked whether the browser had closed it (no `onclose` handling). Once closed, every later `listCompanies`/`registerCompany`/`getSetting`/`setSetting` threw InvalidStateError "The database connection is closing." The .qbw drop creates a company and registers it, so it failed. Company adapters had the same weakness for the open company.
+- Fix: connections are flagged on `onclose`/`onversionchange`; the registry is reopened when gone (one shared opening), and registry calls retry once on InvalidStateError. `CompanyAdapter._withTx` reopens the company database and retries once on InvalidStateError, except after the adapter's own `close()` or a versionchange (another tab deleting/upgrading the company). A transaction that failed to start wrote nothing, so the retry cannot double-write.
+- Files: `app/js/db.js`, `app/js/schema.js` (1.74.1), `app/tests/dev/qbw_ui.py` (section 4), `app/CHANGELOG.txt`, rebuilt `app/index.html` + bundles.
+- Tests: `qbw_ui.py` 22/22 (new section 4 fails on 1.74.0 with the exact user error, passes with the fix); `run-node.js` 343/343; `e2e_playwright.py` 192/192; `migrate_ui.py` 39/39; `qbfrom_ui.py` 19/19; `gdrive_ui.py` 24/24.
+- Not verified: the user's own hosted-site browser state (why the browser closed the connection there). NEEDS VERIFICATION on https://dixi7t.github.io/VaultBook/app/ after merge.
+- Next action: after merge, reload the hosted app (the service worker serves the new build on the next open) and drop the .qbw again.
+- Renumbered 1.77.1 when main (1.77.0) was merged into the branch.
 
 ## 1.76.0 checkpoint (2026-12-11) — Total by, Sort by and Customize Report on every report
 - Branch `claude/project-thread-02utfr` on main 1.74.0 (17fec51). Numbered 1.76.0 because open PR 15 is 1.75.0.

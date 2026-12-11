@@ -1,6 +1,21 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.77.1  (2026-12-11)  Fix: "The database connection is closing" on .qbw drop
+---------------------------------------------------------------------------
+  * Fixed: dropping a QuickBooks company file (.qbw), and other actions,
+    could fail with "Failed to execute 'transaction' on 'IDBDatabase': The
+    database connection is closing." VaultBook kept its company-list
+    database connection for the whole session and never noticed when the
+    browser closed it (clearing site data, a storage error, a tab frozen
+    in the background, other VaultBook tabs or the installed app on the
+    same site). It now reopens a closed connection and tries once more.
+  * The open company's own connection is reopened the same way, so an
+    import or save after such a close still reaches the database. It is
+    not reopened when another tab is replacing or deleting that company,
+    or after the company was closed or locked on purpose.
+  * At startup VaultBook opened the company list twice; it now opens once.
+  * No data format change.
 1.77.0  (2026-12-11)  Reclassify from any report or register
 ---------------------------------------------------------------------------
   * New "Reclassify" button on every report that lists transactions

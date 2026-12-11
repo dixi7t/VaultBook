@@ -52,7 +52,11 @@
       };
       r.onsuccess = function () {
         var db = r.result;
-        db.onversionchange = function () { db.close(); if (root.OB.ui && OB.ui.onVersionChange) OB.ui.onVersionChange(); };
+        // 1.74.1: remember when a connection is gone, so the next call opens a live one instead of failing with
+        // "The database connection is closing." The browser can close a connection by itself (onclose: site data
+        // cleared, a storage error, the tab frozen or evicted); another tab can ask for it (onversionchange).
+        db.onversionchange = function () { db._vbClosed = true; db._vbVersionChange = true; db.close(); if (root.OB.ui && OB.ui.onVersionChange) OB.ui.onVersionChange(); };
+        db.onclose = function () { db._vbClosed = true; };
         resolve(db);
       };
       r.onerror = function () { reject(r.error || new Error('Could not open database ' + name)); };
@@ -60,36 +64,72 @@
     });
   }
 
-  var registryDb = null;
+  /** True when an IndexedDB call failed because its connection is closed or closing (the close event can arrive later). */
+  function connectionGone(e) { return !!e && e.name === 'InvalidStateError'; }
+  DB._connectionGone = connectionGone;
+
+  // The registry connection is kept for the whole session. It is reopened whenever it is gone, and one opening is
+  // shared by callers that ask at the same time (they used to open two connections at startup).
+  var registryDb = null, registryOpening = null;
   DB.registry = function () {
-    if (registryDb) return Promise.resolve(registryDb);
-    return open(REGISTRY, REGISTRY_VERSION, {
-      1: function (db) { db.createObjectStore('companies', { keyPath: 'id' }); db.createObjectStore('settings', { keyPath: 'key' }); }
-    }).then(function (db) { registryDb = db; return db; });
+    if (registryDb && !registryDb._vbClosed) return Promise.resolve(registryDb);
+    registryDb = null;
+    if (!registryOpening) {
+      registryOpening = open(REGISTRY, REGISTRY_VERSION, {
+        1: function (db) { db.createObjectStore('companies', { keyPath: 'id' }); db.createObjectStore('settings', { keyPath: 'key' }); }
+      }).then(function (db) { registryDb = db; registryOpening = null; return db; }, function (e) { registryOpening = null; throw e; });
+    }
+    return registryOpening;
   };
+  /** Run body(db) on a live registry connection. body starts its transaction synchronously; if the connection turns
+   *  out to be closing, it is reopened and body runs once more (nothing was written by the failed attempt). */
+  function onRegistry(body) {
+    return DB.registry().then(function (db) {
+      try { return body(db); } catch (e) {
+        if (!connectionGone(e)) throw e;
+        db._vbClosed = true;
+        return DB.registry().then(body);
+      }
+    });
+  }
+  function txDone(tx) { return new Promise(function (res, rej) { tx.oncomplete = function () { res(); }; tx.onerror = function () { rej(tx.error); }; tx.onabort = function () { rej(tx.error || new Error('Write aborted.')); }; }); }
   DB.listCompanies = function () {
-    return DB.registry().then(function (db) { return req2p(db.transaction('companies').objectStore('companies').getAll()); })
+    return onRegistry(function (db) { return req2p(db.transaction('companies').objectStore('companies').getAll()); })
       .then(function (list) { return list.filter(function (c) { return !c.deleted; }).sort(function (a, b) { return (b.lastOpened || '').localeCompare(a.lastOpened || ''); }); });
   };
   DB.registerCompany = function (entry) {
-    return DB.registry().then(function (db) {
+    return onRegistry(function (db) {
       var tx = db.transaction('companies', 'readwrite'); tx.objectStore('companies').put(entry);
-      return new Promise(function (res, rej) { tx.oncomplete = res; tx.onerror = function () { rej(tx.error); }; });
+      return txDone(tx);
     });
   };
   DB.getSetting = function (key) {
-    return DB.registry().then(function (db) { return req2p(db.transaction('settings').objectStore('settings').get(key)); }).then(function (r) { return r ? r.value : undefined; });
+    return onRegistry(function (db) { return req2p(db.transaction('settings').objectStore('settings').get(key)); }).then(function (r) { return r ? r.value : undefined; });
   };
   DB.setSetting = function (key, value) {
-    return DB.registry().then(function (db) {
+    return onRegistry(function (db) {
       var tx = db.transaction('settings', 'readwrite'); tx.objectStore('settings').put({ key: key, value: value });
-      return new Promise(function (res, rej) { tx.oncomplete = res; tx.onerror = function () { rej(tx.error); }; });
+      return txDone(tx);
     });
   };
   DB.dbName = function (companyId) { return 'OfflineBooksUS_' + companyId; };
 
   /** Adapter used by OB.Book: one atomic IndexedDB transaction per putMany. */
   function CompanyAdapter(db, companyId) { this.db = db; this.companyId = companyId; }
+  /** Start a transaction and run body(tx) on it synchronously. When the browser closed the connection under us
+   *  (not this adapter's own close(), and not another tab asking to upgrade or delete this company), reopen the
+   *  company database and run body once more. A transaction that could not start wrote nothing, so this is safe. */
+  CompanyAdapter.prototype._withTx = function (stores, mode, body) {
+    var self = this;
+    var run = function () { return body(self.db.transaction(stores, mode)); };
+    try { return run(); } catch (e) {
+      if (!connectionGone(e) || self._closed || self.db._vbVersionChange) return Promise.reject(e);
+      return open(DB.dbName(self.companyId), COMPANY_DB_VERSION, COMPANY_UPGRADES).then(function (db) {
+        if (self._closed) { db.close(); throw e; }   // closed on purpose while reopening (company switched or locked)
+        self.db = db; return run();
+      });
+    }
+  };
   /* When this.key (the company data key) is set, every record except 'meta' is stored
      AES-GCM encrypted as { id, enc }. Encryption happens before the IndexedDB transaction
      opens, because IndexedDB transactions auto-commit across awaits. */
@@ -100,33 +140,30 @@
       return OB.sec.encryptJson(key, o.value, o.store + '/' + o.value.id).then(function (e) { return { store: o.store, value: { id: o.value.id, enc: e } }; });
     }));
     return prep.then(function (ready) {
-      return new Promise(function (resolve, reject) {
-        var stores = [];
-        ready.forEach(function (o) { if (stores.indexOf(o.store) < 0) stores.push(o.store); });
-        var tx;
-        try { tx = self.db.transaction(stores, 'readwrite'); } catch (e) { reject(e); return; }
+      var stores = [];
+      ready.forEach(function (o) { if (stores.indexOf(o.store) < 0) stores.push(o.store); });
+      return self._withTx(stores, 'readwrite', function (tx) { return new Promise(function (resolve, reject) {
         tx.oncomplete = function () { resolve(); };
         tx.onerror = function () { reject(tx.error || new Error('Write failed')); };
         tx.onabort = function () { reject(tx.error || new Error('Write aborted (storage may be full).')); };
         try { ready.forEach(function (o) { if (o.del !== undefined) tx.objectStore(o.store).delete(o.del); else tx.objectStore(o.store).put(o.value); }); }
         catch (e) { try { tx.abort(); } catch (x) { /* ignore */ } reject(e); }
-      });
+      }); });
     });
   };
   CompanyAdapter.prototype.getSecurity = function () {
-    var db = this.db;
-    if (!db.objectStoreNames.contains('meta')) return Promise.resolve(null);
-    return req2p(db.transaction('meta').objectStore('meta').get('security')).then(function (r) { return r || null; });
+    if (!this.db.objectStoreNames.contains('meta')) return Promise.resolve(null);
+    return this._withTx('meta', 'readonly', function (tx) { return req2p(tx.objectStore('meta').get('security')); }).then(function (r) { return r || null; });
   };
   CompanyAdapter.prototype.loadAll = function () {
-    var db = this.db, key = this.key;
+    var key = this.key;
     var stores = ['company'].concat(OB.STORES);
-    return new Promise(function (resolve, reject) {
-      var tx = db.transaction(stores, 'readonly'), out = {};
+    return this._withTx(stores, 'readonly', function (tx) { return new Promise(function (resolve, reject) {
+      var out = {};
       stores.forEach(function (s) { tx.objectStore(s).getAll().onsuccess = function (e) { out[s] = e.target.result; }; });
       tx.oncomplete = function () { resolve(out); };
       tx.onerror = function () { reject(tx.error); };
-    }).then(function (raw) {
+    }); }).then(function (raw) {
       var jobs = [];
       stores.forEach(function (s) {
         raw[s].forEach(function (r, i) {
@@ -138,7 +175,7 @@
       return Promise.all(jobs).then(function () { raw.company = raw.company && raw.company[0]; return raw; });
     });
   };
-  CompanyAdapter.prototype.close = function () { try { this.db.close(); } catch (e) { /* ignore */ } };
+  CompanyAdapter.prototype.close = function () { this._closed = true; try { this.db.close(); } catch (e) { /* ignore */ } };
   OB.CompanyAdapter = CompanyAdapter;
 
   DB.openCompanyAdapter = function (companyId, key) {
@@ -298,7 +335,7 @@
   };
 
   DB.deleteCompany = function (companyId) {
-    return DB.registry().then(function (db) {
+    return onRegistry(function (db) {
       var tx = db.transaction('companies', 'readwrite'); tx.objectStore('companies').delete(companyId);
       return new Promise(function (res) { tx.oncomplete = res; });
     }).then(function () {
