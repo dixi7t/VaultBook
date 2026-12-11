@@ -356,7 +356,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.78.0';
+  S.APP_VERSION = '1.78.1';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -28537,8 +28537,24 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   };
 
   /* ---------- review: before and after, then one atomic change ---------- */
+  /** One row for the right-click menu (1.78.1): the line a report or register row shows, or the transaction's single
+   *  category line. Returns { txnId, acc, si, side } when it can be reclassified, else null. */
+  P.rowFor = (t, tr) => {
+    const b = UI.book;
+    if (!b || !t || t.status !== 'posted' || !b.reclassKeyForRow) return null;
+    const mine = tr && tr.dataset && tr.dataset.rk === t.id;
+    const acc = mine ? tr.dataset.racc || '' : '', si = mine ? tr.dataset.rsi || '' : '';
+    const a = acc && b.accById[acc], side = a && (a.type === 'bank' || a.type === 'cc') ? 'other' : 'row';   // as the register does
+    return b.reclassKeyForRow(t.id, acc, si, side).key ? { txnId: t.id, acc, si, side } : null;
+  };
+  /** Reclassify one row from the right-click menu: the same review and atomic change as the Reclassify button. */
+  P.one = (r, source) => {
+    const b = UI.book; if (!b || !r) return Promise.resolve();
+    return review(b, null, { picked: [{ id: r.txnId + '|' + r.acc + '|' + r.si, txnId: r.txnId, acc: r.acc, si: r.si }], side: r.side, source: source || 'Right-click menu' });
+  };
+
   function review(b, rows, o) {
-    const picked = [...st.sel.values()];
+    const picked = o.picked || [...st.sel.values()];
     if (!picked.length) return;
     const useClass = b.feature('classes') || (b.classes || []).length > 0;
     const anyAcc = picked.some((r) => r.acc);
@@ -28600,7 +28616,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
         <p class="muted small">Only the lines shown change; the other side of each transaction (for example the bank deposit) stays as it is. Closed-period, reconciled and bank-matched entries are skipped. You can undo this afterwards.</p>`;
     };
     return UI.modal({
-      title: 'Reclassify ' + picked.length + ' selected row' + (picked.length === 1 ? '' : 's'), wide: true, cls: 'rcp-modal', html,
+      title: o.picked ? 'Reclassify ' + (() => { const t = b.txById[picked[0].txnId]; return UI.typeLabel(t.type) + (t.number ? ' ' + t.number : '') + ' · ' + U.fmtDate(t.date); })() : 'Reclassify ' + picked.length + ' selected row' + (picked.length === 1 ? '' : 's'), wide: true, cls: 'rcp-modal', html,
       onMount: (m) => {
         m.addEventListener('change', (e) => {
           if (e.target.name === 'rcp-side') side = e.target.value;
@@ -28618,6 +28634,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       if (!v) return;
       return b.reclassify(v.keys, v.change, v.note, { source: o.source || '' }).then((res) => {
         const text = `Reclassified ${res.lines} line${res.lines === 1 ? '' : 's'} in ${res.txns} transaction${res.txns === 1 ? '' : 's'}.` + (res.blocked.length ? ' ' + res.blocked.length + ' skipped.' : '');
+        if (o.picked) { UI.toast(text + ' Undo it from Reclassify › History.'); UI.render(); return; }
         st.sel.clear(); st.anchor = ''; st.undo = { batchId: res.batchId, text };
         UI.toast(text);
         UI.render();   // the report runs again with the change
@@ -29225,7 +29242,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       const tr = el.closest('tr');
       if (tr) { const ids = [...new Set([...tr.querySelectorAll('a[href^="#/txn/"]')].map((a) => idFromHref(a.getAttribute('href'))).filter(Boolean))]; if (ids.length === 1) id = ids[0]; }
     }
-    if (id && b.txById[id]) return { t: b.txById[id], onForm: false };
+    if (id && b.txById[id]) return { t: b.txById[id], onForm: false, tr: el.closest('tr') };
     // the open form (not its fields), when nothing more specific was hit
     const r = UI.current || {};
     if (r.name === 'txn' && r.id && r.id !== 'new' && b.txById[r.id] && el.closest('#main')) return { t: b.txById[r.id], onForm: true };
@@ -29233,7 +29250,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   }
 
   /** Items for one transaction: [label, fn, cls?] with null for a divider. Conditions mirror the form's own buttons. */
-  function itemsFor(t, onForm) {
+  function itemsFor(t, onForm, tr) {
     const b = UI.book, A = UI.txnActions || {}, def = S.TXN_TYPES[t.type] || {}, label = UI.typeLabel(t.type), word = label.toLowerCase();
     const posted = t.status === 'posted', isVoid = t.status === 'void';
     const cd = b.company.closingDate, closed = !!(cd && t.date <= cd);
@@ -29264,6 +29281,9 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     const more = [];
     if (posted || isVoid) more.push(['Duplicate', go('#/txn/new?type=' + t.type + '&copy=' + encodeURIComponent(t.id))]);
     if (posted && (!def.applies || t.type === 'invoice') && A.recurring) more.push(['Make recurring…', () => A.recurring(t)]);
+    // 1.78.1: move this line to another account, class or name (the Reclassify review, with Undo in its History)
+    const rc = UI.reclassPick && UI.reclassPick.rowFor(t, onForm ? null : tr);
+    if (rc) more.push(['Reclassify…', () => UI.reclassPick.one(rc, (UI.current && UI.current.name) === 'txn' ? 'Right-click on ' + label + (t.number ? ' ' + t.number : '') : 'Right-click in ' + ((document.querySelector('#main h1') || {}).textContent || 'a list'))]);
     if (more.length) items.push(null, ...more);
     items.push(null);
     if (t.type !== 'journal' && A.journal) items.push(['Transaction journal (debits and credits)', () => A.journal(t)]);
@@ -29305,7 +29325,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   function close() { document.querySelectorAll('.ctx-menu').forEach((n) => { if (n._done) n._done(); else n.remove(); }); }
   function show(x, y, hit, back) {
     close();
-    const t = hit.t, list = itemsFor(t, hit.onForm);
+    const t = hit.t, list = itemsFor(t, hit.onForm, hit.tr);
     if (!list.length) return false;
     const m = document.createElement('div');
     m.className = 'ctx-menu mb-menu'; m.setAttribute('role', 'menu'); m.setAttribute('data-overlay', '');   // ui-keys: Esc and the row cursor leave it alone m.dataset.testid = 'ctx-menu';

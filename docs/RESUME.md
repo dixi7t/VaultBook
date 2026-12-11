@@ -548,3 +548,6 @@ Next: the user loads the demo company from the start screen (Alt+L) and reviews 
 ### 2026-12-11 — Fix stale IndexedDB connection on .qbw drop (1.77.1, first 1.74.1)
 - `db.js` now reopens a registry or company connection the browser closed, instead of failing with "The database connection is closing." Regression check: `app/tests/dev/qbw_ui.py` section 4. Details in `docs/PROJECT_STATE.md` 1.77.1 checkpoint.
 - Next: verify on the hosted site after merge.
+
+### 2026-12-11 — RCL — Reclassify in the right-click menu (1.78.1)
+- Right-click a row > Reclassify… opens the Reclassify review for that line. See PROJECT_STATE "1.78.1 checkpoint".

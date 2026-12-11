@@ -1,6 +1,17 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.78.1  (2026-12-11)  Reclassify in the right-click menu
+---------------------------------------------------------------------------
+  * New: right-click a transaction row in a report, register or list (or
+    the open form) and choose Reclassify... to move that one line to another
+    account, class or name. It opens the same before/after review as the
+    Reclassify button; closed-period, reconciled and bank-matched lines are
+    still skipped, and the change can be undone from Reclassify > History.
+  * In a bank or credit card register the category side is changed by
+    default, as with the Reclassify button there.
+  * No data format change.
+
 1.78.0  (2026-12-11)  Right-click menu on any transaction
 ---------------------------------------------------------------------------
   * New: right-click a transaction anywhere it is listed (Transactions
