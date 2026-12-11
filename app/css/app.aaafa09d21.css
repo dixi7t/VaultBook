@@ -888,6 +888,22 @@ table.lines-table.qbi-lines col.c-item { width: 30%; }
 .plain-link { color: inherit; }
 .field-static { margin: 0; padding: .45rem 0; color: var(--text-2); }   /* a fixed value shown as text, not a greyed-out box */
 
+/* Bulk delete on the Transactions list (1.72) */
+table.data th.sel-col, table.data td.sel-col { width: 2.25rem; text-align: center; cursor: default; }
+table.data td.sel-col input, table.data th.sel-col input { width: 1rem; height: 1rem; margin: 0; cursor: pointer; accent-color: var(--accent); }
+table.data tr.selected td { background: var(--accent-soft); }
+table.data tr.bd-pending td { opacity: .45; text-decoration: line-through; }
+.bd-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; margin: 0 0 .75rem; padding: .5rem .75rem; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--accent-soft); }
+.bd-bar[hidden] { display: none; }
+.bd-bar .bd-count { font-variant-numeric: tabular-nums; }
+.bd-bar .bd-keys { margin-left: auto; }
+.bd-modal .bd-types { margin: .25rem 0 .9rem; }
+.bd-modal .bd-skip ul { max-height: 11rem; overflow: auto; }
+.bd-modal .bd-fcount { font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.toast.bd-undo { display: flex; align-items: center; gap: .6rem; }
+.toast.bd-undo .bd-undo-msg { flex: 1; font-variant-numeric: tabular-nums; }
+#toasts .toast.bd-undo .btn.ghost { color: var(--on-sidebar); text-decoration: underline; }
+
 /* == css/theme.css == */
 /* OfflineBooks US 2.0 — premium visual layer ("Executive Precision").
    Loaded after app.css: overrides tokens and refines every component. Visual only. */

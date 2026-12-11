@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.70.0 side panels open by default + company setting, branch claude/project-thread-3kqjmg, data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.72.0 bulk delete on the Transactions list, branch claude/project-thread-arly5e, data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -566,6 +566,14 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 3. Run the axe audit with axe-core 4.10.2 where npm is reachable; add `#/designer` and the export dialogs.
 4. Consider compressing statement/designer Excel exports with `X.buildAsync`.
 5. FR-007 scope; earlier queue: QA-002, CONTACT-001, MIG-005, ENTRY-002, AUD-004.
+
+## 1.72.0 checkpoint (2026-12-11) — bulk delete (void many) on the Transactions list
+- Branch `claude/project-thread-arly5e` on 1.70.0 (43f2c9a). PR 8 (1.71.0 toolbar) is open separately; whichever merges second rebuilds the bundles.
+- Change: checkbox column, Shift+click range, page and "Select all N matching" selection (kept across pages, reset by a new filter), list keys (Space, Shift+Space, Ctrl+A, Delete, Esc via `UI.keys.escLocal`), "Delete by filter…" dialog, review (count, total, by type, skipped + reasons, reason field, typed DELETE at 25+, void-as-of for closed periods), 10-second Undo before any write. Engine `Book.voidPreview` and queued `Book.voidMany` (DEC-057). Create a Copy now offered on voided transactions. Palette: "Delete transactions in bulk".
+- Files: `app/js/ui-bulk.js` (new), `app/js/ledger.js`, `app/js/ui-pages.js`, `app/js/ui-forms.js`, `app/js/ui-palette.js`, `app/css/app.css`, `app/index.src.html`, `app/js/schema.js`, `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`, tests `app/tests/bulkdelete.tests.js` (new), `app/tests/dev/bulkdelete_ui.py` (new).
+- Tests: Node 332/332 (BD-01…06); bulkdelete_ui 21/21; e2e 192/192; txdetail_ui 24/24; tally_ui 32/32; vaultbook_ui 45/45; invoice_ui 17/17; panels_ui 13/13; menubar_ui 17/17; axe (wcag2a/aa) on the list, review and filter dialogs: 0 violations. find_ui "amount > 100,000" fails the same way on the unchanged base.
+- Status: PASS in automation; NEEDS VERIFICATION by the user on their real company.
+- Next action: user reviews the PR. Possible follow-ups: the same selection on registers and customer/vendor lists (make inactive), and bank feed bulk actions already exist.
 
 ## 1.70.0 checkpoint (2026-12-11) — side panels open by default, company setting
 - Branch `claude/project-thread-3kqjmg` on 1.69.0 (d7da160).
