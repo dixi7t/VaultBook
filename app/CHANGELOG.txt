@@ -1,6 +1,26 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.78.0  (2026-12-11)  Right-click menu on any transaction
+---------------------------------------------------------------------------
+  * New: right-click a transaction anywhere it is listed (Transactions
+    list, account registers, report rows such as Transaction Detail,
+    linked transactions) or on the open transaction form, and a menu shows
+    what can be done with that entry. Keyboard: Shift+F10 or the menu key
+    on a focused row; arrows, Home/End, a letter to jump, Enter, Esc.
+  * Every entry: Open, Duplicate, Make recurring, Transaction journal,
+    Audit history, Delete and Void (only where the form allows them).
+    Delete goes through the same review and 10-second Undo as bulk delete,
+    so closed-period and reconciled entries stay protected.
+  * By type: invoice Print, Download PDF, Email, Receive payment and Write
+    off; sales receipt and credit memo Print and PDF; estimate Print,
+    Convert to invoice, Mark closed / Reopen; purchase order Convert to
+    bill; bill Pay bill; check / bill payment / expense from a bank Print
+    check; journal entry Reverse; customer payment Record bounced payment.
+  * Email opens a ready message to the customer's email address in your
+    email program (download the PDF and attach it).
+  * The browser's own menu stays in text fields, over selected text and
+    with Ctrl or Shift held while right-clicking.
 1.77.1  (2026-12-11)  Fix: "The database connection is closing" on .qbw drop
 ---------------------------------------------------------------------------
   * Fixed: dropping a QuickBooks company file (.qbw), and other actions,

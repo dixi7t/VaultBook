@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.77.1: .qbw stale IndexedDB connection fix (PR 16, was 1.74.1) merged onto main 1.77.0; PR 15 open; data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.78.0: right-click menu (PR 15, was 1.75.0) merged onto main 1.77.1; data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -636,3 +636,12 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: Node 354/354; reclass_pick_ui 14/14 on the demo company (Walmart deposits on an income account: Shift+click, group, containing, review, only the income line moves and the bank balance is unchanged, audit names the report, Undo, bank register other side, closed period skipped); e2e 191/192, the one failure is a manifest CORS console error under this container's Chromium (same on main, see PR); build-site --check up to date.
 - Status: PASS in automation; NEEDS VERIFICATION by the user.
 - Next action: user reviews the PR; after PR 15 merges, add "Reclassify" to the right-click menu (call `UI.reclassPick` with the clicked row).
+
+## 1.78.0 checkpoint (2026-12-11) — right-click menu on any transaction
+- Branch `claude/project-thread-gqbkv7` on main 1.74.0 (17fec51).
+- Change: new `app/js/ui-ctxmenu.js`. A document-level `contextmenu` handler finds the transaction under the pointer (row `data-href="#/txn/…"`, `data-tx`, a `#/txn/` link, or a row with exactly one such link; else the open form `#/txn/<id>`) and shows a fixed `.ctx-menu` (role=menu, `data-overlay` so ui-keys leaves Esc and the row cursor alone). Shift+F10 / ContextMenu key on a focused element do the same. Native menu kept in text fields, over a selection, and with Ctrl/Shift/Alt/Meta held. Items reuse existing actions only: `ui-forms.js` now exports `UI.txnActions` (void, reverse, recurring, bounce, convert, journal, history; convert and journal extracted from the form click handler unchanged); Delete = `UI.bulk.review([id])`; Write off = `UI.writeOff`; Print/PDF open `#/print/<id>` and run its Print / Download PDF once (`UI._autoPrint` / `UI._autoPdf`); Email = a message dialog with a mailto link to the customer. Conditions mirror the form's More menu and toolbar. No engine, schema or data change.
+- Files: `app/js/ui-ctxmenu.js` (new), `app/js/ui-forms.js`, `app/css/studio.css`, `app/index.src.html`, `app/js/schema.js` (1.75.0), `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`, `app/tests/dev/ctxmenu_ui.py` (new), rebuilt `app/index.html` + bundles.
+- Tests: ctxmenu_ui 26/26 (CM-01…26); Node 343/343; e2e 192/192; bulkdelete_ui 21/21; invoice_ui 17/17; sales_ui 14/14; menubar_ui 17/17; toolbar_ui 17/17; txdetail_ui 24/24; build-site --check up to date. axe NOT RUN for the open menu.
+- Status: PASS in automation; NEEDS VERIFICATION by the user on their real company.
+- Next action: user reviews the PR. Possible follow-ups: right-click on customers, vendors, items and accounts.
+- Renumbered 1.78.0 when main (1.77.1) was merged into the branch.

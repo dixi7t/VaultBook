@@ -535,6 +535,13 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Status:** NEEDS VERIFICATION (user check on a real company).
 - **Next action:** right-click menu hook after PR 15 merges.
 
+### 2026-12-11 — UI — Right-click menu on any transaction (1.78.0, first 1.75.0)
+- **Change:** right-click (or Shift+F10 / menu key) on a transaction row in lists, registers and reports, or on the open form, shows that entry's actions: More-menu items, Delete (bulk review + Undo), Void, and type-specific Print / PDF / Email / Receive payment / Pay bill / Convert / Print check / Reverse / Bounced.
+- **Files:** `app/js/ui-ctxmenu.js` (new), `app/js/ui-forms.js` (`UI.txnActions`, `doConvert`, `showJournal`, print page auto Print/PDF), `app/css/studio.css`, `app/index.src.html`, `app/js/schema.js`, `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`, `app/tests/dev/ctxmenu_ui.py` (new).
+- **Verification:** ctxmenu_ui 26/26; Node 343/343; e2e 192/192; bulkdelete_ui 21/21; invoice_ui 17/17; sales_ui 14/14; menubar_ui 17/17; toolbar_ui 17/17; txdetail_ui 24/24; build --check OK.
+- **Status:** NEEDS VERIFICATION (user check on real company).
+- **Next action:** see PROJECT_STATE "1.78.0 checkpoint".
+
 ## Resume after 1.71.0
 Next: the user loads the demo company from the start screen (Alt+L) and reviews it; tweak demo content on request (see PROJECT_STATE "1.71.0 checkpoint").
 

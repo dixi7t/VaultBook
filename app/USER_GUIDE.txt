@@ -206,6 +206,15 @@ the count, total and anything that will be skipped and why; you then have
 10 seconds to Undo. Deleted transactions are voided, not erased: find them
 under Status: Voided, and re-enter one with Create a Copy.
 
+RIGHT-CLICK A TRANSACTION
+Right-click a transaction in any list, register or report row, or on the open
+form, to see what you can do with it: open, print, download the PDF, email,
+receive payment (invoice), pay bill (bill), convert to invoice (estimate),
+duplicate, make recurring, see the journal and audit history, delete or void.
+On the keyboard, press Shift+F10 or the menu key on a row. Delete uses the
+same review and Undo as deleting many. In text fields, and with Ctrl held,
+you get the browser's own menu.
+
 VOID AS OF A LATER DATE
 A transaction in a closed or reconciled period can be voided "as of" a date
 in an open period: the original stays in its period as reported and a
