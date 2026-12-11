@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.76.0 on branch claude/project-thread-02utfr: Total by / Sort by / Customize Report on every report; main is 1.74.0; PR 15 holds 1.75.0; data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.77.0 on branch claude/project-thread-g9972a: Reclassify from any report or register; main is 1.76.0; PRs 15 and 16 open; data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -617,3 +617,12 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Risks: amounts are read back from screen text (see DEC-059); reports without a row list (statement-style CPA reports) get Sort By only or nothing.
 - Status: PASS in automation; NEEDS VERIFICATION by the user.
 - Next action: user reviews the PR; if PR 15 merges first, merge main and keep 1.76.0.
+
+## 1.77.0 checkpoint (2026-12-11) — Reclassify from any report or register
+- Branch `claude/project-thread-g9972a` on main 1.76.0 (bab4ec6). PR 15 (right-click menu, 1.75.0) and PR 16 (1.74.1) are still open, so there is no right-click hook yet.
+- Change: Reclassify button on every report with transaction rows and on registers; tick boxes, Shift+click, group boxes, "Select rows containing"; review with account / class / name and before-after per line; Undo in the bar; report refreshes. Engine: `Book.reclassKeyForRow`, name change, per-line detail, source in the audit summary. DEC-060.
+- Files: new `app/js/ui-reclass-pick.js`, `app/tests/dev/reclass_pick_ui.py`; changed `app/js/reclass.js`, `app/js/ui-reclass.js` (history exported), `app/js/ui-reports.js` (button, bind, row attributes on GL, Transaction Detail, Journal), `app/js/ui-pages.js` (register), `app/css/studio.css`, `app/index.src.html` (+ rebuilt index.html and bundles), `app/js/schema.js` (1.77.0), `app/tests/tally.tests.js` (TP-06), CHANGELOG, USER_GUIDE, DECISIONS, RESUME.
+- No schema change (DATA_VERSION 8).
+- Tests: Node 354/354; reclass_pick_ui 14/14 on the demo company (Walmart deposits on an income account: Shift+click, group, containing, review, only the income line moves and the bank balance is unchanged, audit names the report, Undo, bank register other side, closed period skipped); e2e 191/192, the one failure is a manifest CORS console error under this container's Chromium (same on main, see PR); build-site --check up to date.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user reviews the PR; after PR 15 merges, add "Reclassify" to the right-click menu (call `UI.reclassPick` with the clicked row).

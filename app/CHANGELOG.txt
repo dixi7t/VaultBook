@@ -1,6 +1,28 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.77.0  (2026-12-11)  Reclassify from any report or register
+---------------------------------------------------------------------------
+  * New "Reclassify" button on every report that lists transactions
+    (General Ledger, Transaction Detail by Account, Journal, the detail and
+    list reports) and on every account register. Pressed, each row gets a
+    tick box: Shift+click ticks a range, the box on a group heading (Total
+    by payee, customer, month...) or on its Total line ticks the whole
+    group, and "Select rows containing" ticks every row with a word in it
+    (for example Walmart).
+  * Reclassify N... opens a review: the new account, class and/or
+    customer:job / name, and every line before and after, with the reason
+    for any line that will be skipped. Only the selected line changes; the
+    other side (for example the bank line of a deposit) stays as it is. In
+    a bank or card register the line that changes is the other side (the
+    category); a switch in the review picks either side anywhere.
+  * Same rules as Accountant > Reclassify and bulk delete: closed-period,
+    reconciled and bank-matched entries, A/R and A/P lines and product
+    lines are skipped and say why. One atomic change, recorded in the audit
+    trail (with the report it came from) and in Reclassify history; Undo
+    sits in the bar right after, and History has Undo for earlier ones.
+  * The report runs again after the change.
+
 1.76.0  (2026-12-11)  Total by, Sort by and Customize Report on every report
 ---------------------------------------------------------------------------
   * New on every report (Reports Center): Total By (Total only, Day, Week,

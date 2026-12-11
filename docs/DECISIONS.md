@@ -556,6 +556,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: all Reports Center reports, statements, Transactions list, registers, Customers, Vendors. DATA_VERSION stays 8.
 - Verification needed: user review on a real company.
 
+### DEC-060 — Reclassify from any report or register uses the existing reclassify engine
+- Date: 2026-12-11
+- Status: Accepted (user asked to select rows in the Sales ledger, e.g. Walmart deposits, and reclass them in place, from any ledger or report)
+- Context: `app/js/reclass.js` (Accountant > Reclassify) already moves lines between accounts and classes atomically with history, undo and the closed-period / reconciled / bank-match / A/R-A/P rules. Reports only showed rows.
+- Decision: no second engine. Report and register rows carry `data-rk` / `data-racc` / `data-rsi` (transaction, account, split index; `UI.rk`), and `Book.reclassKeyForRow` turns a row into the engine's line key, either the row's own line or the single line on the other side. `app/js/ui-reclass-pick.js` adds the tick boxes, Shift+click, group and "containing" selection, the before/after review and Undo to every report (`routes.report`) and register. The engine gains a name (customer:job) change (line contactId, or the header name on account-headed documents; never A/R or A/P lines, payments, refunds or transfers), per-line before/after detail, and the source report in the audit summary.
+- Alternatives considered: a separate bulk-edit path per report (rejected: duplicates the rules); editing the bank side when the user ticks a bank-register row (rejected: the user means the category; the review can still switch).
+- Risks: rows without the data attributes resolve only when the transaction has one category line; otherwise they are skipped with a reason. Selection reads the screen rows, so a row hidden by a filter is not selected.
+- Impact on requirements/tasks: all Reports Center reports with transaction rows, account registers. DATA_VERSION stays 8 (history records gain optional contactId and source).
+- Verification needed: user review on a real company. Right-click menu hook waits for PR 15.
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded

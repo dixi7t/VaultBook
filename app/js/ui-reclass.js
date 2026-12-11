@@ -168,6 +168,7 @@
 
   function cents(v) { const s = String(v || '').replace(/[$,\s]/g, ''); return s && isFinite(+s) ? U.toCents(s) : ''; }
 
+  UI.reclassHistory = (b) => history(b);   // also the History button of Reclassify on reports (1.77)
   function history(b) {
     const list = b.reclassBatches();
     return UI.modal({ title: 'Reclassify history', wide: true,
