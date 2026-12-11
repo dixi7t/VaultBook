@@ -523,3 +523,7 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Next action:** see PROJECT_STATE "1.72.0 checkpoint".
 ## Resume after 1.71.0
 Next: the user loads the demo company from the start screen (Alt+L) and reviews it; tweak demo content on request (see PROJECT_STATE "1.71.0 checkpoint").
+
+### 2026-12-11 — Fix stale IndexedDB connection on .qbw drop (1.74.1)
+- `db.js` now reopens a registry or company connection the browser closed, instead of failing with "The database connection is closing." Regression check: `app/tests/dev/qbw_ui.py` section 4. Details in `docs/PROJECT_STATE.md` 1.74.1 checkpoint.
+- Next: verify on the hosted site after merge.
