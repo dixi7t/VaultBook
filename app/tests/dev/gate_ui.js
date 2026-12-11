@@ -16,7 +16,7 @@ const assert = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 
     await p.screenshot({ path: `/tmp/gate-desk-${scheme}.png` });
     if (scheme === 'light') {
       await p.keyboard.type('9999'); await p.keyboard.press('Enter'); await p.waitForTimeout(600);
-      assert(/not correct/.test(await p.textContent('#vbg-msg')) && (await p.inputValue('#vbg-in')) === '', 'wrong passcode shows an error and clears the field');
+      assert(/Incorrect passcode/.test(await p.textContent('#vbg-msg')) && (await p.inputValue('#vbg-in')) === '', 'wrong passcode shows an error and clears the field');
       await p.screenshot({ path: '/tmp/gate-desk-wrong.png' });
       for (let i = 0; i < 4; i++) { await p.keyboard.type('9999'); await p.keyboard.press('Enter'); await p.waitForTimeout(550); }
       assert(/Try again in/.test(await p.textContent('#vbg-msg')) && await p.isDisabled('#vbg-in'), 'five wrong tries pause sign-in');

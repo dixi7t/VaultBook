@@ -54,47 +54,33 @@ html.vb-locked, html.vb-locked body { background: var(--g-bg); overflow: hidden;
   --d-accent: #3fb0a8; --d-accent-hover: #5cc4bd; --d-on-accent: #062120; --d-field: #0b1516; --d-danger: #ff8a7a; --d-danger-soft: #3a1714; --d-ring: rgba(79, 193, 185, .35); }
 html.vb-locked:has(.vbg-desk), html.vb-locked:has(.vbg-desk) body { background: var(--d-bg); }
 
-.vbg.vbg-desk { flex-direction: column; gap: 18px; padding: 32px 24px; color: var(--d-text);
+.vbg.vbg-desk { padding: 32px 24px; color: var(--d-text);
   background: radial-gradient(1200px 600px at 15% 0%, var(--d-bg-2), transparent 70%), var(--d-bg);
   font-family: "Segoe UI", "SF Pro Text", -apple-system, system-ui, "Helvetica Neue", Arial, sans-serif; -webkit-user-select: auto; user-select: auto; }
-.vbd-card { display: grid; grid-template-columns: 300px 400px; max-width: 100%; background: var(--d-card); border-radius: 8px; overflow: hidden;
+.vbd-card { width: 340px; max-width: 100%; display: flex; flex-direction: column; padding: 32px 32px 28px; background: var(--d-card); border-radius: 8px;
   box-shadow: 0 24px 60px -20px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .04); }
-.vbd-brand { padding: 36px 30px; background: linear-gradient(160deg, var(--d-bg-2), var(--d-bg)); color: var(--d-on-brand); display: flex; flex-direction: column;
-  border-right: 1px solid rgba(255, 255, 255, .06); }
-.vbd-logo { display: flex; align-items: center; gap: 12px; }
-.vbd-mark { width: 40px; height: 40px; border-radius: 6px; display: grid; place-items: center; background: #0a2627; color: var(--d-hot);
-  font-weight: 700; font-size: 16px; letter-spacing: .03em; box-shadow: inset 0 0 0 1px rgba(244, 201, 93, .35); }
-.vbd-name { font-size: 20px; font-weight: 600; letter-spacing: .01em; }
-.vbd-tag { margin: 22px 0 0; font-size: 14px; line-height: 1.5; color: var(--d-on-brand-dim); }
-.vbd-points { list-style: none; margin: auto 0 0; padding: 28px 0 0; display: grid; gap: 10px; font-size: 13px; color: var(--d-on-brand); }
-.vbd-points li { position: relative; padding-left: 18px; line-height: 1.4; }
-.vbd-points li::before { content: ""; position: absolute; left: 0; top: .5em; width: 7px; height: 7px; border-radius: 1px; background: var(--d-hot); }
-.vbd-form { padding: 36px 36px 30px; display: flex; flex-direction: column; }
-.vbd-badge { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; border-radius: 999px;
-  background: color-mix(in srgb, var(--d-accent) 12%, transparent); color: var(--d-accent); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
-.vbd-badge svg { width: 14px; height: 14px; }
-.vbd-t { margin: 16px 0 0; font-size: 22px; line-height: 1.25; font-weight: 600; color: var(--d-text); }
-.vbd-s { margin: 6px 0 22px; font-size: 14px; color: var(--d-text-2); }
-.vbd-label { font-size: 13px; font-weight: 600; color: var(--d-text); margin-bottom: 6px; }
+.vbd-logo { display: flex; align-items: center; gap: 10px; }
+.vbd-mark { width: 32px; height: 32px; border-radius: 6px; display: grid; place-items: center; background: #0a2627; color: var(--d-hot);
+  font-weight: 700; font-size: 13px; letter-spacing: .03em; }
+.vbd-name { font-size: 17px; font-weight: 600; color: var(--d-text); }
+.vbd-t { display: flex; align-items: center; gap: 8px; margin: 28px 0 14px; font-size: 14px; font-weight: 500; color: var(--d-text-2); }
+.vbd-t svg { width: 14px; height: 14px; color: var(--d-text-2); }
 .vbd-field { display: flex; align-items: stretch; border: 1px solid var(--d-line); border-radius: 4px; background: var(--d-field); transition: border-color .15s, box-shadow .15s; }
 .vbd-field:focus-within { border-color: var(--d-accent); box-shadow: 0 0 0 3px var(--d-ring); }
 .vbd-field input { flex: 1; min-width: 0; height: 42px; padding: 0 12px; border: 0; background: transparent; color: var(--d-text); outline: none;
   font: inherit; font-size: 18px; letter-spacing: .3em; font-variant-numeric: tabular-nums; }
 .vbd-field input:disabled { opacity: .55; cursor: not-allowed; }
-.vbd-show { border: 0; border-left: 1px solid var(--d-line); background: transparent; color: var(--d-text-2); font: inherit; font-size: 13px; padding: 0 14px; cursor: pointer; }
-.vbd-show:hover:not(:disabled) { color: var(--d-accent); }
-.vbd-show:focus-visible, .vbd-go:focus-visible { outline: 2px solid var(--d-accent); outline-offset: 2px; }
-.vbd-msg { min-height: 20px; margin: 8px 0 14px; font-size: 13px; line-height: 1.45; color: var(--d-text-2); }
+.vbd-msg { min-height: 18px; margin: 8px 0 12px; font-size: 13px; line-height: 1.45; color: var(--d-text-2); }
 .vbd-bad .vbd-field, .vbg-desk.vbg-wait .vbd-field { border-color: var(--d-danger); }
 .vbd-bad .vbd-field:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--d-danger) 25%, transparent); }
 .vbd-bad .vbd-msg, .vbg-desk.vbg-wait .vbd-msg { color: var(--d-danger); }
 .vbd-go { height: 42px; border: 0; border-radius: 4px; background: var(--d-accent); color: var(--d-on-accent); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; transition: background .15s; }
 .vbd-go:hover:not(:disabled) { background: var(--d-accent-hover); }
 .vbd-go:disabled { opacity: .5; cursor: not-allowed; }
-.vbd-help { margin: 18px 0 0; padding-top: 16px; border-top: 1px solid var(--d-line); font-size: 12.5px; line-height: 1.5; color: var(--d-text-2); }
-.vbd-foot { margin: 0; max-width: 700px; text-align: center; font-size: 12px; color: var(--d-on-brand-dim); }
 .vbg-desk.vbg-shake .vbd-field { animation: vbg-shake .42s cubic-bezier(.36, .07, .19, .97); }
 .vbg-desk.vbg-out { transform: none; }
-@media (max-width: 760px) { .vbd-card { grid-template-columns: minmax(0, 420px); } .vbd-brand { display: none; } .vbd-form { padding: 28px 24px 24px; } }
+
 @media (prefers-reduced-motion: reduce) { .vbg-desk.vbg-shake .vbd-field { animation: none; } }
 .vbg-desk .vbd-field input, .vbg-desk .vbd-field input:focus, .vbg-desk .vbd-field input:focus-visible { outline: none; box-shadow: none; border: 0; background: transparent; }
+.vbg-desk .vbd-field input::placeholder { letter-spacing: normal; font-size: 15px; color: var(--d-text-2); opacity: .8; }
+.vbg-desk .vbd-show, .vbg-desk .vbd-show:disabled { margin: 0; border: 0; border-left: 1px solid var(--d-line); border-radius: 0; background: transparent; box-shadow: none; color: var(--d-text-2); font-family: inherit; font-size: 13px; padding: 0 14px; }
