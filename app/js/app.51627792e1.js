@@ -8,7 +8,7 @@
   'use strict';
   var OB = root.OB = root.OB || {};
   var KEY = 'OfflineBooksUS.prefs.v1';
-  var DEFAULTS = { theme: 'system', density: 'comfortable', sidebarCollapsed: true, tables: {} };
+  var DEFAULTS = { theme: 'system', density: 'comfortable', sidebarCollapsed: false, tables: {} };
   var mem = null, persistent = true;
 
   function load() {
@@ -356,7 +356,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.69.0';
+  S.APP_VERSION = '1.70.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -1163,6 +1163,8 @@
     if (input.calendar !== undefined) { var kj = JSON.stringify(input.calendar || {}); if (kj.length > 200000) return Promise.reject(LedgerError('Too many calendar notes.')); c.calendar = JSON.parse(kj); }   // calendar to-dos, filed marks, pay dates (1.50)
     if (input.statementLook !== undefined) c.statementLook = OB.reportModel ? OB.reportModel.lookOf(input.statementLook) : String(input.statementLook);
     if (input.lastBackupAt !== undefined) c.lastBackupAt = input.lastBackupAt;
+    // which side panels show when the company opens (1.70): both, left menu only, right key panel only, or none
+    if (input.panels !== undefined) c.panels = ['both', 'left', 'right', 'none'].indexOf(input.panels) >= 0 ? input.panels : 'both';
     if (input.customerMessages !== undefined) c.customerMessages = (input.customerMessages || []).map(function (m) { return String(m).trim().slice(0, 200); }).filter(function (m, i, a) { return m && a.indexOf(m) === i; }).slice(0, 50);
     if (input.logo !== undefined) {
       // optional invoice logo: an image data URL (PNG, JPEG, GIF, WebP), at most ~1 MB; '' removes it
@@ -15712,6 +15714,7 @@
     return OB.db.loadCompany(id, key).then((book) => {
       if (UI.book && UI.book.adapter && UI.book.adapter.close) UI.book.adapter.close();
       UI.book = book;
+      UI.applyPanelDefaults(book, id);
       OB.db.setSetting('lastCompany', id).catch(() => {});
       if (book.migratedFrom) UI.toast('Company data upgraded from format v' + book.migratedFrom + '.');
       if (UI._setLastActivity) UI._setLastActivity(Date.now());
@@ -15725,6 +15728,7 @@
     if (UI.book && UI.book.adapter) { UI.book.adapter.key = null; if (UI.book.adapter.close) UI.book.adapter.close(); }
     if (UI.book) UI.book.dek = null;
     UI.book = null;
+    panelTab('');   // the next company opened starts with its own side-panel default
     OB.db.setSetting('lastCompany', '').catch(() => {});
     location.hash = '#/';
     UI.render();
@@ -15787,6 +15791,23 @@
     const b = document.getElementById('nav-toggle');
     b.setAttribute('aria-expanded', String(!collapsed));
     const l = collapsed ? 'Show sidebar' : 'Hide sidebar'; b.setAttribute('aria-label', l); b.title = l;
+  };
+  /* 1.70: which side panels (left menu, right function-key panel) show when a company opens; a company setting.
+     Applied once per company per browser tab, so a reload keeps whatever was shown or hidden during the session. */
+  UI.PANEL_DEFAULTS = [['both', 'Both side panels'], ['left', 'Left menu only'], ['right', 'Right function-key panel only'], ['none', 'Neither (both hidden)']];
+  UI.panelDefault = (book) => { const v = book && book.company && book.company.panels; return UI.PANEL_DEFAULTS.some(([k]) => k === v) ? v : 'both'; };
+  const PANEL_TAB_KEY = 'VaultBook.panelsAppliedFor';
+  const panelTab = (v) => { try { if (v === undefined) return sessionStorage.getItem(PANEL_TAB_KEY); if (v) sessionStorage.setItem(PANEL_TAB_KEY, v); else sessionStorage.removeItem(PANEL_TAB_KEY); } catch (e) { /* storage blocked: defaults apply on every open */ } return null; };
+  UI.applyPanelDefaults = (book, id, force) => {
+    if (!book || !book.company) return;
+    id = String(id || '');
+    if (!force && id && panelTab() === id) return;
+    const d = UI.panelDefault(book);
+    UI.setSidebar(!(d === 'both' || d === 'left'));
+    // touch screens keep their own choice: the function-key panel is for keyboards
+    const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    if (!coarse || force) { OB.prefs.set('fkeys', d === 'both' || d === 'right'); if (UI.applyFkeys) UI.applyFkeys(); }
+    if (id) panelTab(id);
   };
   // paper is white: always print with the light palette
   window.addEventListener('beforeprint', () => { UI._printTheme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = 'light'; });
@@ -24065,10 +24086,12 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       <label class="field"><span>First month of fiscal year</span><select name="fiscalYearStartMonth">${UI.MONTHS.map((mn, i) => `<option value="${i + 1}"${c.fiscalYearStartMonth === i + 1 ? ' selected' : ''}>${mn}</option>`).join('')}</select></label>
       <label class="field"><span>Default payment terms (days)</span><input name="defaultTerms" type="number" min="0" max="365" value="${esc(c.defaultTerms)}"></label>
       <label class="field"><span>Statement layout (Balance Sheet, Profit and Loss)</span><select name="statementLook" data-testid="co-look">${OB.reportModel.LOOKS.map(([k, l], i) => `<option value="${k}"${(c.statementLook || 'classic') === k ? ' selected' : ''}>${i + 1} ${l}</option>`).join('')}</select></label>
+      <label class="field"><span>Side panels when this company opens</span><select name="panels" data-testid="co-panels">${UI.PANEL_DEFAULTS.map(([k, l]) => `<option value="${k}"${UI.panelDefault(b) === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="field"><span>Currency</span><input value="USD" disabled></label>
       <label class="field"><span>Close the books through (optional)</span><input name="closingDate" type="date" value="${esc(c.closingDate)}"></label>
       ${c.closingPasswordHash ? '<label class="field"><span>Closing date password <span class="muted">(needed to change the date)</span></span><input name="closingPassword" type="password" autocomplete="off" data-testid="closing-pw"></label>' : '<span></span>'}
       <p class="muted span2">When a closing date is set, transactions on or before it cannot be added, changed or voided — useful after filing taxes.</p>
+      <p class="muted span2">The left menu and the right function-key panel start this way each time the company is opened. You can still show or hide either one at any time with the sidebar button (${UI.isMac ? '⌘' : 'Ctrl'} \\), the arrow on the key panel, or the View menu.</p>
       <p class="muted span2">Class tracking, budgets and 1099 contractors are switched on or off in <a href="#/settings?tab=features">Settings → Features</a>.</p>
       <div class="span2"><button class="btn primary" type="submit" data-key="s">Save settings</button></div></form>
     <section class="card logo-card" data-testid="logo-card"><h2>Invoice logo <span class="muted small">(optional)</span></h2>
@@ -24092,8 +24115,15 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       b.saveCompany(v).then(() => { UI.toast(v.newClosingPassword ? 'Closing date password saved.' : 'Closing date password removed.'); company(el); }, UI.error);
     });
     const form = el.querySelector('#co');
+    let panelsBefore = UI.panelDefault(b);
     const submit = () => UI.runSave(form.querySelector('button[type=submit]'), () => b.saveCompany(Object.fromEntries(new FormData(form).entries())), 'Settings saved')
-      .then((ok) => { if (ok) { tracker.reset(); document.getElementById('company-name').textContent = b.company.name; } return ok; });
+      .then((ok) => {
+        if (ok) {
+          tracker.reset(); document.getElementById('company-name').textContent = b.company.name;
+          if (UI.panelDefault(b) !== panelsBefore) { panelsBefore = UI.panelDefault(b); UI.applyPanelDefaults(b, b.adapter && b.adapter.companyId, true); }   // show the new choice now
+        }
+        return ok;
+      });
     const tracker = UI.trackForm(form, { save: submit });
     form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
     const saveLogo = (logo, msg) => b.saveCompany({ logo }).then(() => { UI.toast(msg); company(el); }, UI.error);

@@ -403,6 +403,8 @@
     if (input.calendar !== undefined) { var kj = JSON.stringify(input.calendar || {}); if (kj.length > 200000) return Promise.reject(LedgerError('Too many calendar notes.')); c.calendar = JSON.parse(kj); }   // calendar to-dos, filed marks, pay dates (1.50)
     if (input.statementLook !== undefined) c.statementLook = OB.reportModel ? OB.reportModel.lookOf(input.statementLook) : String(input.statementLook);
     if (input.lastBackupAt !== undefined) c.lastBackupAt = input.lastBackupAt;
+    // which side panels show when the company opens (1.70): both, left menu only, right key panel only, or none
+    if (input.panels !== undefined) c.panels = ['both', 'left', 'right', 'none'].indexOf(input.panels) >= 0 ? input.panels : 'both';
     if (input.customerMessages !== undefined) c.customerMessages = (input.customerMessages || []).map(function (m) { return String(m).trim().slice(0, 200); }).filter(function (m, i, a) { return m && a.indexOf(m) === i; }).slice(0, 50);
     if (input.logo !== undefined) {
       // optional invoice logo: an image data URL (PNG, JPEG, GIF, WebP), at most ~1 MB; '' removes it

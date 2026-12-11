@@ -525,6 +525,7 @@
     return OB.db.loadCompany(id, key).then((book) => {
       if (UI.book && UI.book.adapter && UI.book.adapter.close) UI.book.adapter.close();
       UI.book = book;
+      UI.applyPanelDefaults(book, id);
       OB.db.setSetting('lastCompany', id).catch(() => {});
       if (book.migratedFrom) UI.toast('Company data upgraded from format v' + book.migratedFrom + '.');
       if (UI._setLastActivity) UI._setLastActivity(Date.now());
@@ -538,6 +539,7 @@
     if (UI.book && UI.book.adapter) { UI.book.adapter.key = null; if (UI.book.adapter.close) UI.book.adapter.close(); }
     if (UI.book) UI.book.dek = null;
     UI.book = null;
+    panelTab('');   // the next company opened starts with its own side-panel default
     OB.db.setSetting('lastCompany', '').catch(() => {});
     location.hash = '#/';
     UI.render();
@@ -600,6 +602,23 @@
     const b = document.getElementById('nav-toggle');
     b.setAttribute('aria-expanded', String(!collapsed));
     const l = collapsed ? 'Show sidebar' : 'Hide sidebar'; b.setAttribute('aria-label', l); b.title = l;
+  };
+  /* 1.70: which side panels (left menu, right function-key panel) show when a company opens; a company setting.
+     Applied once per company per browser tab, so a reload keeps whatever was shown or hidden during the session. */
+  UI.PANEL_DEFAULTS = [['both', 'Both side panels'], ['left', 'Left menu only'], ['right', 'Right function-key panel only'], ['none', 'Neither (both hidden)']];
+  UI.panelDefault = (book) => { const v = book && book.company && book.company.panels; return UI.PANEL_DEFAULTS.some(([k]) => k === v) ? v : 'both'; };
+  const PANEL_TAB_KEY = 'VaultBook.panelsAppliedFor';
+  const panelTab = (v) => { try { if (v === undefined) return sessionStorage.getItem(PANEL_TAB_KEY); if (v) sessionStorage.setItem(PANEL_TAB_KEY, v); else sessionStorage.removeItem(PANEL_TAB_KEY); } catch (e) { /* storage blocked: defaults apply on every open */ } return null; };
+  UI.applyPanelDefaults = (book, id, force) => {
+    if (!book || !book.company) return;
+    id = String(id || '');
+    if (!force && id && panelTab() === id) return;
+    const d = UI.panelDefault(book);
+    UI.setSidebar(!(d === 'both' || d === 'left'));
+    // touch screens keep their own choice: the function-key panel is for keyboards
+    const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    if (!coarse || force) { OB.prefs.set('fkeys', d === 'both' || d === 'right'); if (UI.applyFkeys) UI.applyFkeys(); }
+    if (id) panelTab(id);
   };
   // paper is white: always print with the light palette
   window.addEventListener('beforeprint', () => { UI._printTheme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = 'light'; });

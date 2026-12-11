@@ -1,6 +1,22 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.70.0  (2026-12-11)  Side panels open by default, with a company setting
+---------------------------------------------------------------------------
+  * The left menu (Gateway, Dashboard, Banking ...) and the right
+    function-key panel (This screen / Create / Company) are now both open
+    when a company is opened.
+  * New company setting: Settings > Company > "Side panels when this
+    company opens" chooses Both side panels, Left menu only, Right
+    function-key panel only, or Neither. Saving a new choice applies it
+    straight away.
+  * Either panel can still be shown or hidden at any time (sidebar button
+    or Ctrl+\, the arrow on the key panel, the View menu, or F12). What you
+    choose during a session is kept when the page reloads; the company
+    setting applies again the next time the company is opened.
+  * On touch screens the function-key panel keeps its own setting, since
+    it is meant for keyboards.
+
 1.69.0  (2026-12-11)  Reports Center: reports by business area, 25 new reports
 -------------------------------------------------------------------------------
   * New: Display > Reports is now a Reports Center. Reports are grouped by

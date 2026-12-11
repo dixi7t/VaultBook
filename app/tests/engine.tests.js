@@ -720,6 +720,16 @@
     });
   });
 
+  test('Side-panel default (1.70): unset means both; only both/left/right/none are stored; other saves leave it alone', function () {
+    return newBook().then(function (b) {
+      ok(b.company.panels === undefined, 'new companies have no stored choice (the app treats it as both)');
+      return b.saveCompany({ panels: 'left' }).then(function () { eq(b.company.panels, 'left'); return b.saveCompany({ panels: 'none' }); })
+        .then(function () { eq(b.company.panels, 'none'); return b.saveCompany({ panels: 'right' }); })
+        .then(function () { eq(b.company.panels, 'right'); return b.saveCompany({ panels: '<script>' }); })
+        .then(function () { eq(b.company.panels, 'both', 'an unknown value falls back to both'); return b.saveCompany({ name: 'Renamed' }); })
+        .then(function () { eq(b.company.panels, 'both', 'other saves leave the choice alone'); });
+    });
+  });
   test('Company logo: optional, image data URLs only, size-limited, removable', function () {
     return newBook().then(function (b) {
       ok(!b.company.logo, 'no logo by default');

@@ -34,10 +34,12 @@
       <label class="field"><span>First month of fiscal year</span><select name="fiscalYearStartMonth">${UI.MONTHS.map((mn, i) => `<option value="${i + 1}"${c.fiscalYearStartMonth === i + 1 ? ' selected' : ''}>${mn}</option>`).join('')}</select></label>
       <label class="field"><span>Default payment terms (days)</span><input name="defaultTerms" type="number" min="0" max="365" value="${esc(c.defaultTerms)}"></label>
       <label class="field"><span>Statement layout (Balance Sheet, Profit and Loss)</span><select name="statementLook" data-testid="co-look">${OB.reportModel.LOOKS.map(([k, l], i) => `<option value="${k}"${(c.statementLook || 'classic') === k ? ' selected' : ''}>${i + 1} ${l}</option>`).join('')}</select></label>
+      <label class="field"><span>Side panels when this company opens</span><select name="panels" data-testid="co-panels">${UI.PANEL_DEFAULTS.map(([k, l]) => `<option value="${k}"${UI.panelDefault(b) === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="field"><span>Currency</span><input value="USD" disabled></label>
       <label class="field"><span>Close the books through (optional)</span><input name="closingDate" type="date" value="${esc(c.closingDate)}"></label>
       ${c.closingPasswordHash ? '<label class="field"><span>Closing date password <span class="muted">(needed to change the date)</span></span><input name="closingPassword" type="password" autocomplete="off" data-testid="closing-pw"></label>' : '<span></span>'}
       <p class="muted span2">When a closing date is set, transactions on or before it cannot be added, changed or voided — useful after filing taxes.</p>
+      <p class="muted span2">The left menu and the right function-key panel start this way each time the company is opened. You can still show or hide either one at any time with the sidebar button (${UI.isMac ? '⌘' : 'Ctrl'} \\), the arrow on the key panel, or the View menu.</p>
       <p class="muted span2">Class tracking, budgets and 1099 contractors are switched on or off in <a href="#/settings?tab=features">Settings → Features</a>.</p>
       <div class="span2"><button class="btn primary" type="submit" data-key="s">Save settings</button></div></form>
     <section class="card logo-card" data-testid="logo-card"><h2>Invoice logo <span class="muted small">(optional)</span></h2>
@@ -61,8 +63,15 @@
       b.saveCompany(v).then(() => { UI.toast(v.newClosingPassword ? 'Closing date password saved.' : 'Closing date password removed.'); company(el); }, UI.error);
     });
     const form = el.querySelector('#co');
+    let panelsBefore = UI.panelDefault(b);
     const submit = () => UI.runSave(form.querySelector('button[type=submit]'), () => b.saveCompany(Object.fromEntries(new FormData(form).entries())), 'Settings saved')
-      .then((ok) => { if (ok) { tracker.reset(); document.getElementById('company-name').textContent = b.company.name; } return ok; });
+      .then((ok) => {
+        if (ok) {
+          tracker.reset(); document.getElementById('company-name').textContent = b.company.name;
+          if (UI.panelDefault(b) !== panelsBefore) { panelsBefore = UI.panelDefault(b); UI.applyPanelDefaults(b, b.adapter && b.adapter.companyId, true); }   // show the new choice now
+        }
+        return ok;
+      });
     const tracker = UI.trackForm(form, { save: submit });
     form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
     const saveLogo = (logo, msg) => b.saveCompany({ logo }).then(() => { UI.toast(msg); company(el); }, UI.error);
