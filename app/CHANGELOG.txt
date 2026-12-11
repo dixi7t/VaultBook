@@ -1,6 +1,28 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.71.0  (2026-12-11)  Demo company: explore every feature with one click
+---------------------------------------------------------------------------
+  * New on the start screen: "Load demo company" (Alt+L). It creates
+    Brightline Home Systems (Demo), a separate company with books from
+    January of last year to today, posted through the normal engine and
+    checks (about 1,900 transactions, a few seconds to build).
+  * The demo covers customers and jobs, a price level, inventory with
+    purchase orders and reorder points, estimates, a sales order,
+    invoices, sales receipts, payments and deposits, credit memos and a
+    refund, bills, a vendor credit, checks, card charges, semi-monthly
+    payroll and tax deposits, sales tax for three agencies, a vehicle
+    loan, prepaid insurance, fixed assets with depreciation, amortization
+    and a sale, billable costs, a customer retainer, a bad debt, a bounced
+    payment, a finance charge, classes, budgets (one by class), monthly
+    reconciliations, bank and card feed lines to review, rules, recurring
+    templates, memorized reports, EBITDA mapping, adjustments and a
+    forecast, and last year closed.
+  * If the demo is already in the list, VaultBook offers to open it or load
+    a fresh copy. Your own companies are never touched. Delete the demo
+    from the companies list when you are done.
+  * "Add sample data to explore" on the new-company form is unchanged.
+
 1.70.0  (2026-12-11)  Side panels open by default, with a company setting
 ---------------------------------------------------------------------------
   * The left menu (Gateway, Dashboard, Banking ...) and the right

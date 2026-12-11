@@ -500,3 +500,6 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 326/326; panels_ui 13/13; e2e 192/192; menubar_ui 17/17. calendar/close/qbupdate dev suites fail the same way on the 1.69.0 base.
 - **Status:** NEEDS VERIFICATION (user check on real company).
 - **Next action:** see PROJECT_STATE "1.70.0 checkpoint".
+
+## Resume after 1.71.0
+Next: the user loads the demo company from the start screen (Alt+L) and reviews it; tweak demo content on request (see PROJECT_STATE "1.71.0 checkpoint").

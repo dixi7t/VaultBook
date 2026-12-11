@@ -22,7 +22,7 @@
             ${list.length ? `<ul class="company-list">${list.map((c) => `<li><button class="company-open" data-id="${esc(c.id)}"><strong>${esc(c.name)}${c.protected ? ' <span class="badge" title="Password protected">🔒 Protected</span>' : ''}</strong><span class="muted">Last opened ${c.lastOpened ? esc(new Date(c.lastOpened).toLocaleString()) : '—'}</span></button>
               <button class="btn ghost small" data-del="${esc(c.id)}" data-name="${esc(c.name)}" title="Delete company">Delete</button></li>`).join('')}</ul>`
               : '<p class="muted">No companies yet. Create one to start bookkeeping, or restore a backup file.</p>'}
-            ${list.length ? '<p class="co-keys muted small"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>Enter</kbd> open · type a name to jump · <kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore · <kbd>Alt+Q</kbd> from QuickBooks files · <kbd>Del</kbd> delete</p>' : '<p class="co-keys muted small"><kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore a backup · <kbd>Alt+Q</kbd> create from QuickBooks files</p>'}
+            ${list.length ? '<p class="co-keys muted small"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>Enter</kbd> open · type a name to jump · <kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore · <kbd>Alt+Q</kbd> from QuickBooks files · <kbd>Alt+L</kbd> demo company · <kbd>Del</kbd> delete</p>' : '<p class="co-keys muted small"><kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore a backup · <kbd>Alt+Q</kbd> create from QuickBooks files · <kbd>Alt+L</kbd> load the demo company</p>'}
             <div class="row gap">
               <label class="btn">Restore from backup… <kbd>Alt+R</kbd><input type="file" id="restore-file" accept=".json,application/json" hidden></label>
               <label class="btn" title="Choose all the files a client sent from QuickBooks: VaultBook names the company from them and shows what it will import">Create from QuickBooks files… <kbd>Alt+Q</kbd><input type="file" id="qb-newco" data-testid="qb-newco" multiple accept=".qbw,.QBW,.xlsx,.xlsm,.xls,.csv,.iif,.txt,.pdf,.json,.XLSX,.XLS,.CSV,.IIF,.TXT,.PDF,.JSON" hidden></label>
@@ -47,6 +47,15 @@
               <label class="check"><input type="checkbox" name="qb" data-testid="newco-qb"> Bring in my books from QuickBooks next</label></div>
             </form>
             <p class="muted small">A standard US small-business chart of accounts is created. You can edit it any time.</p>
+            <div class="demo-offer" data-testid="demo-offer">
+              <h3>Explore with a demo company</h3>
+              <p class="muted small">Loads <strong>${esc(OB.demo.NAME)}</strong>, a smart-home installer with books from January ${new Date().getFullYear() - 1} to today:
+                customers and jobs, inventory, invoices and payments, bills, payroll, sales tax, bank and card feed lines to review, reconciliations,
+                fixed assets, budgets, classes, 1099 vendors, a closed year and EBITDA, so every screen and report has something to show.
+                It is a separate company. Your own books are not touched, and you can delete it any time.</p>
+              <div class="row gap"><button class="btn" type="button" id="load-demo" data-testid="load-demo">Load demo company <kbd>Alt+L</kbd></button>
+              <span id="demo-progress" class="muted small" role="status" aria-live="polite"></span></div>
+            </div>
           </section>
         </div>
         <section class="card note">
@@ -72,6 +81,7 @@
       const nf = el.querySelector('#newco');
       nf.addEventListener('change', (e) => { const o = { sample: 'qb', qb: 'sample' }[e.target.name]; if (o && e.target.checked) nf.querySelector(`[name="${o}"]`).checked = false; });
       el.querySelector('#restore-file').addEventListener('change', (e) => UI.restoreFlow(e.target.files[0], null));
+      el.querySelector('#load-demo').addEventListener('click', (e) => loadDemo(e.currentTarget, list));
       el.querySelector('#qb-newco').addEventListener('change', (e) => {
         const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
         UI.toast('Reading ' + files.length + ' file' + (files.length === 1 ? '' : 's') + '…');
@@ -90,6 +100,32 @@
       if (first) requestAnimationFrame(() => { if (first.isConnected && !document.querySelector('.modal-backdrop')) first.focus(); });
     }).catch(UI.error);
   };
+  /** Create the demo company (a new company of its own) and fill it through the normal engine, then open it. */
+  function loadDemo(btn, list) {
+    const out = document.getElementById('demo-progress');
+    const have = list.filter((c) => c.name === OB.demo.NAME);
+    const ask = have.length ? UI.modal({ title: 'Demo company already here', html: `<p><strong>${esc(OB.demo.NAME)}</strong> is already in your companies list. Open it, or load a fresh copy as another company?</p>`,
+      actions: [{ label: 'Cancel', value: null }, { label: 'Load a fresh copy', value: 'new' }, { label: 'Open it', value: 'open', primary: true }] }) : Promise.resolve('new');
+    return ask.then((how) => {
+      if (how === 'open') return UI.openCompany(have[0].id);
+      if (how !== 'new') return null;
+      let id = '';
+      return UI.busy(btn, () => {
+        btn.textContent = 'Loading demo…';
+        if (out) out.textContent = 'Creating the company…';
+        return OB.db.createCompany(OB.demo.companyOptions()).then((book) => {
+          id = book.company.id;
+          return OB.demo.populate(book, { onProgress: (done, total) => { if (out) out.textContent = `Building the books: ${Math.round(done / total * 100)}%`; } });
+        }).then((res) => {
+          if (out) out.textContent = '';
+          OB.db.requestPersistence();
+          UI.toast(`Demo company ready: ${res.transactions.toLocaleString()} transactions.` + (res.warnings.length ? ` ${res.warnings.length} step${res.warnings.length === 1 ? ' was' : 's were'} skipped.` : ''));
+          if (res.warnings.length && window.console) console.warn('Demo company: skipped steps', res.warnings);
+          return UI.openCompany(id);
+        });
+      }).catch((e) => { if (out) out.textContent = id ? 'The demo stopped part way. You can delete it from the list and try again.' : ''; UI.error(e); if (id && !UI.book) setTimeout(() => UI.render(), 1500); });
+    }).catch(UI.error);
+  }
   function deleteCompany(id, name) {
     UI.modal({
       title: 'Delete company',
