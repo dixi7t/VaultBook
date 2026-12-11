@@ -18,10 +18,10 @@
   /** Menus: [{ caption, items: [{ label, hot?, run|sub, key? }] }] — `hot` = preferred letter. */
   function menus() {
     const b = UI.book;
-    const reportGroups = {};
-    Object.keys(UI.REPORTS).forEach((k) => { const d = UI.REPORTS[k]; if (d.hidden || (d.feature && !b.feature(d.feature))) return; (reportGroups[d.group] = reportGroups[d.group] || []).push(k); });
+    const live = UI.reportEntries().filter((e) => e.status !== 'planned');
+    const rcItems = (id) => live.filter((e) => e.section === id);
     const banks = b.sortedAccounts((a) => (a.type === 'bank' || a.type === 'cc') && a.active);
-    return {
+    const M = {
       root: { title: 'Gateway of VaultBook', sections: [
         { caption: 'Masters', items: [
           { label: 'Create', hot: 'c', sub: 'create', hint: 'new accounts, customers, items' },
@@ -97,9 +97,14 @@
           { label: 'General Ledger', hot: 'g', run: go('#/report/gl') },
           { label: 'Journal', hot: 'j', run: go('#/report/journal') }] },
         banks.length ? { caption: 'Account registers', items: banks.slice(0, 9).map((a) => ({ label: b.accountLabel(a.id), run: go('#/register/' + encodeURIComponent(a.id)) })) } : null] },
-      reports: { title: 'Display More Reports', sections: Object.keys(reportGroups).map((g) => ({ caption: g, items: reportGroups[g].map((k) => ({ label: UI.REPORTS[k].title, run: go(UI.reportHref(k)) })) }))
-        .concat((b.reports || []).length ? [{ caption: 'My reports', items: b.reports.slice(0, 12).map((x) => ({ label: x.name, run: go(UI.savedReportHref(x)) })) }] : []) }
+      reports: { title: 'Display More Reports', sections: [
+        { caption: 'Reports by area', items: OB.reportCatalog.SECTIONS.filter((sx) => rcItems(sx.id).length).map((sx) => ({ label: sx.title, sub: 'rc_' + sx.id, hint: rcItems(sx.id).length + ' reports' })) },
+        { caption: 'Find', items: [{ label: 'Reports Center (search, favorites)', hot: 'z', run: go('#/reports') }].concat(UI.reportFavs().length ? [{ label: 'Favorites', sub: 'rc_fav' }] : []) }]
+        .concat((b.reports || []).length ? [{ caption: 'My reports', items: b.reports.filter((x) => !x.deleted).slice(0, 12).map((x) => ({ label: x.name, run: go(UI.savedReportHref(x)) })) }] : []) }
     };
+    OB.reportCatalog.SECTIONS.forEach((sx) => { M['rc_' + sx.id] = { title: sx.title, sections: [{ caption: sx.title, items: rcItems(sx.id).map((e) => ({ label: e.title, run: go(UI.reportEntryHref(e)) })) }] }; });
+    M.rc_fav = { title: 'Favorites', sections: [{ caption: 'Favorites', items: UI.reportFavs().map((id) => UI.reportEntries().find((e) => e.id === id)).filter(Boolean).map((e) => ({ label: e.title, run: go(UI.reportEntryHref(e)) })) }] };
+    return M;
   }
   function txnItem(t) { return { label: UI.typeLabel(t), run: go('#/txn/new?type=' + t), key: TXN_KEY[t] }; }
 
@@ -154,10 +159,10 @@
     el.innerHTML = `<div class="page gateway-page"><h1 class="sr-only">Gateway of VaultBook</h1><div class="gateway" data-testid="gateway">
       ${infoPanel(b)}
       <div class="gw-menu-wrap"><nav class="gw-menu" aria-label="${esc(menu.title)}" data-menu="${key}">
-        <div class="gw-title">${key === 'root' ? '' : '<span class="gw-crumb">Gateway ›</span> '}${esc(menu.title)}</div>
+        <div class="gw-title">${key === 'root' ? '' : '<span class="gw-crumb">Gateway ›' + (/^rc_/.test(key) ? ' Display More Reports ›' : '') + '</span> '}${esc(menu.title)}</div>
         <div role="menu" aria-label="${esc(menu.title)}">${menu.sections.map((s) => `<div class="gw-sec" role="group" aria-label="${esc(s.caption)}"><div class="gw-cap">${esc(s.caption)}</div>
           ${s.items.map((it) => { const i = flat.indexOf(it); return `<button type="button" role="menuitem" class="gw-item" data-i="${i}" tabindex="-1"${it.hotKey ? ` aria-keyshortcuts="${esc(it.hotKey.toUpperCase())}"` : ''}><span class="gw-l">${labelHtml(it)}${it.hint ? ` <span class="gw-hint">${esc(it.hint)}</span>` : ''}${it.sub ? ' <span class="gw-more" aria-hidden="true">›</span>' : ''}</span>${it.key ? `<kbd>${esc(UI.keys ? UI.keys.display(it.key) : it.key)}</kbd>` : ''}</button>`; }).join('')}</div>`).join('')}
-        </div>${key !== 'root' ? '<button type="button" class="gw-back" data-back>Esc · Back to Gateway</button>' : ''}</nav></div>
+        </div>${key !== 'root' ? `<button type="button" class="gw-back" data-back>Esc · Back to ${/^rc_/.test(key) ? 'Display More Reports' : 'Gateway'}</button>` : ''}</nav></div>
     </div></div>`;
     const items = [...el.querySelectorAll('.gw-item')];
     const select = (i, focus) => {
@@ -198,7 +203,7 @@
   /** Esc on the Gateway: from a sub-menu return to the top level. Returns true when it handled the key. */
   UI.gatewayBack = () => {
     const r = UI.parseHash(); if (r.name !== 'gateway' || !r.params.m) return false;
-    UI.go('#/gateway'); return true;
+    UI.go(/^rc_/.test(r.params.m) ? '#/gateway?m=reports' : '#/gateway'); return true;
   };
   window.addEventListener('keydown', (e) => { if (UI._gatewayKeys) UI._gatewayKeys(e); }, true);
 })();

@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-10 (app 1.68.0 QuickBooks Desktop company file (.qbw) import on branch claude/project-thread-xm4f34, data format 8)
+- Last update: 2026-12-11 (app 1.69.0 Reports Center by business area and 25 new reports on branch claude/project-thread-rfgtcv, data format 8)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -398,6 +398,16 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 ## 1.65.0 checkpoint (2026-11-27) — Citi card statements
 - The user attached a Citi Costco Anywhere Visa Business statement and asked for support in VaultBook and Statement Studio. The general reader found 116 of 118 lines, glued words, pulled the rewards panel and footer into descriptions and could not reconcile.
 - A Citi-only reader (readCitiCard) runs before the general reader and returns null for any other statement. On the client statement: 118 of 118 lines, both totals match. Fixture is made up (tests/fixtures/statements/citi-card-sample.pdf).
+
+## 1.69.0 checkpoint (2026-12-11) — Reports Center by business area, CPA reports
+- Branch `claude/project-thread-rfgtcv`. Request: CPAs found Display > Reports unorganized; audit against a friend's 115-report catalog, build a shared report engine, reorganize navigation (by business area, no "CPA/Tax" heading, per the user), add the feasible missing reports, and have an independent reviewer check the work.
+- Files: new `app/js/report-catalog.js` (14 areas, 115 entries + other VaultBook reports, search, counts), `app/js/cpa-reports.js` (engine: TB variants, equity, retained earnings, direct cash flow, Schedule L/M-1/M-2, book-to-tax, 1099 recon, banking, review and fixed-asset reports, ratios), `app/js/ui-cpareports.js` (26 report screens); changed `ui-reports.js` (Reports Center, favorites, recent, Save view), `ui-gateway.js` (area submenus), `ui-builder.js` (`?preset=`), `ui-business.js` (Schedule L mapping on Tax lines), `css/reports.css`, `index.src.html`, `schema.js` (1.69.0), tests (`reports.tests.js` RC-01…11, `dev/reportcenter_ui.js`; dev suites updated for the new navigation), docs (`REPORTS_CATALOG_AUDIT.md`, DEC-056), CHANGELOG, USER_GUIDE.
+- No schema change: favorites/recent are prefs; Schedule L codes are `L:<line>` values in `company.taxLines`.
+- Independent reviewer (subagent) found M-2 ≠ Schedule L when Opening Balance Equity was used, an unexplained direct-vs-indirect section difference, disposal-year depreciation, no Schedule L mapping UI, #64 overstated, and minor items; all fixed and re-tested.
+- Verification (2026-12-11): `node app/tests/run-node.js` 325 passed, 0 failed; `reportcenter_ui.js` 42/42; `e2e_playwright.py` 192/192; `ebitda_ui.js` 47/47; `mis_ui` 22/22; `migrate_ui` 39/39; `tally_ui` 32/32; `designer_ui` 40/40; `build-site.py --check` OK. Earlier in the session: workbook_ui 18, menubar_ui 17, txdetail_ui 24, taxreports_ui 11, reportiif_ui 13, studio_ui 40, projects_ui 14 (all pass). axe NOT RUN.
+- Status: NEEDS VERIFICATION (CPA review of Schedule L/M-1/M-2 and book-to-tax on a real company).
+- Planned (not built, reasons in the app): 9 OCI, 10 notes, 52 restricted cash, 64 product profitability, 86 tax adjustment register, 96 three-statement forecast, 99 break-even, 101–107 consolidation / FX.
+- Exact next action: user reviews the PR; then pick the next planned report (tax adjustment register needs a versioned schema change per AGENTS rule 14).
 
 ## 1.68.0 checkpoint (2026-12-10) — open a QuickBooks Desktop company file (.qbw)
 - Branch `claude/project-thread-xm4f34`. Request: take only the .qbw-reading capability of a stand-alone "QBW Converter" page and make it part of VaultBook (drop a .qbw, get the whole company, start working). The converter's own viewer, charts and Excel/CSV/IIF exports were NOT brought over.

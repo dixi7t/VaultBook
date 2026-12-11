@@ -486,3 +486,10 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 314/314; qbw_ui 19/19; migrate_ui 38/38; build --check OK; clean wasm rebuild reproducible.
 - **Status:** NEEDS VERIFICATION (a real .qbw file).
 - **Next action:** see PROJECT_STATE "1.68.0 checkpoint".
+
+### 2026-12-11 — RC — Reports Center by business area, 25 new reports (1.69.0)
+- **Change:** Display > Reports grouped into 14 business areas with search, favorites, recent and saved views; 115-report catalog mapped to reports, views or planned items; new CPA/tax/review reports.
+- **Files:** `app/js/report-catalog.js`, `app/js/cpa-reports.js`, `app/js/ui-cpareports.js`, `app/js/ui-reports.js`, `app/js/ui-gateway.js`, `app/js/ui-builder.js`, `app/js/ui-business.js`, tests, `docs/REPORTS_CATALOG_AUDIT.md`.
+- **Verification:** Node 325/325; reportcenter_ui 42/42; e2e 192/192; build --check OK.
+- **Status:** NEEDS VERIFICATION (CPA review on a real company).
+- **Next action:** see PROJECT_STATE "1.69.0 checkpoint".

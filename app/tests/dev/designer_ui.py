@@ -45,7 +45,7 @@ async def main():
 
         # ---- Reports page, reconciliation, MTD/QTD ----
         await go('#/reports')
-        links = await ev("[...document.querySelectorAll('.report-links a')].map(a => a.getAttribute('href'))")
+        links = await ev("""[...document.querySelectorAll('.rc-cat')].flatMap(c => { c.click(); return [...document.querySelectorAll('.report-links a')].map(a => a.getAttribute('href')); })""")
         check('#/designer' in links and '#/report/recon' in links, 'Reports lists the Statement designer and Report Reconciliation')
         await go('#/report/recon'); await pg.wait_for_selector('article.report table')
         t = await pg.inner_text('article.report')
@@ -148,7 +148,7 @@ async def main():
         saved_rows = await ev("document.querySelectorAll('#dz-list li[data-i]').length")
         await pg.reload(); await pg.wait_for_selector('#dz-list li[data-i]', timeout=15000)
         check(await ev("document.querySelectorAll('#dz-list li[data-i]').length") == saved_rows and await pg.input_value('#dz-name') == 'Board pack P&L', 'Saved design survives a reload', saved_rows)
-        await go('#/reports'); await pg.wait_for_selector('.my-reports')
+        await go('#/reports?cat=mine'); await pg.wait_for_selector('.my-reports')
         check('Board pack P&L' in await pg.inner_text('.my-reports') and 'Statement designer' in await pg.inner_text('.my-reports'), 'Saved design is listed in My reports')
         await go(h); await pg.wait_for_selector('#dz-table table.sb-table')
 

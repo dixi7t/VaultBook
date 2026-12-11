@@ -516,6 +516,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: docs/EBITDA.md; app/js/ebitda.js.
 - Verification needed: backup/restore round trip (Node EB-11 PASS); encrypted company round trip in the browser (phase 5).
 
+### DEC-056 — Reports Center by business area; the 115-report catalog is views of existing reports
+- Date: 2026-12-11
+- Status: Accepted (user asked for Display > Reports grouped by business area, with no "CPA/Tax" heading)
+- Context: CPAs found the report list unorganized. A friend supplied a 115-report catalog. Many entries are the same report with other options.
+- Decision: `app/js/report-catalog.js` lists every catalog entry once, in one of 14 business areas. Each entry points to a report key with options, a Custom report builder preset, a page, a twin entry ("same as"), or a planned reason. New reports use the existing `R.entries` path (`app/js/cpa-reports.js`) and the `UI.REPORTS` frame. Favorites and recent reports are prefs keyed by company id. Schedule L mapping is stored in `company.taxLines` as `L:<line>` codes beside the existing tax codes: no schema change, DATA_VERSION stays 8.
+- Alternatives considered: a separate "CPA/Tax" section (rejected by the user); a separate calculation per catalog entry (rejected: duplicates numbers that must tie).
+- Risks: Schedule L/M-1/M-2 rely on the account-type rule when an account is unmapped (listed in Tax Mapping Exceptions); the direct cash flow method shows a banner when a section differs from the indirect method; book-to-tax depreciation warns on disposal years.
+- Impact on requirements/tasks: docs/REPORTS_CATALOG_AUDIT.md; planned entries 9, 10, 52, 64, 86, 96, 99, 101–107.
+- Verification needed: a CPA reviews Schedule L/M-1/M-2 on a real file; e2e/axe on a full machine.
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded

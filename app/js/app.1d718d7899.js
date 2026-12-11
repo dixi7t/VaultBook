@@ -356,7 +356,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.68.0';
+  S.APP_VERSION = '1.69.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -13822,6 +13822,988 @@
 })(typeof window !== 'undefined' ? window : globalThis);
 
 ;
+/* == js/report-catalog.js == */
+/* VaultBook — Reports Center catalog (1.69.0).
+ * The report inventory (115 numbered catalog reports, plus VaultBook's other reports) grouped by business area and mapped onto the
+ * report types that actually produce them. Many catalog entries are saved views of one report type (same engine,
+ * different filters or columns), so they are listed with what they are based on. Entries that need a module VaultBook
+ * does not have yet are listed as "planned" with the reason, never as working reports.
+ *
+ * Target kinds:
+ *   r: report key in UI.REPORTS (p: URL parameters for a view of it)
+ *   b: builder preset key (BUILDER below) — a transaction-line view in the Custom report builder
+ *   href: another VaultBook screen
+ *   defer: reason it is not available yet
+ * Pure data and helpers: no DOM, loaded by the app and by the Node tests.
+ */
+(function (root) {
+  'use strict';
+  var OB = root.OB = root.OB || {};
+
+  var SECTIONS = [
+    { id: 'fs', title: 'Financial Statements', desc: 'Profit and loss, balance sheet, cash flows and equity.' },
+    { id: 'gl', title: 'Accounts & Ledger', desc: 'Trial balances, general ledger, journal, audit trail and checks on the books.' },
+    { id: 'sales', title: 'Sales & Customers', desc: 'Invoices, receivables aging, collections, customer balances and sales.' },
+    { id: 'purch', title: 'Purchases & Vendors', desc: 'Bills, payables aging, vendor balances and vendor payments.' },
+    { id: 'exp', title: 'Expenses', desc: 'Spending by account, vendor, department and location.' },
+    { id: 'bank', title: 'Banking & Cash', desc: 'Cash position, reconciliation, uncleared items and cash journals.' },
+    { id: 'profit', title: 'Profitability', desc: 'Margins, EBITDA and profit by customer, item or class.' },
+    { id: 'assets', title: 'Fixed Assets', desc: 'Asset register, depreciation, rollforward and capital spending.' },
+    { id: 'inv', title: 'Inventory', desc: 'Valuation, stock, movement and cost of goods sold.' },
+    { id: 'stax', title: 'Sales Tax', desc: 'Sales tax liability and returns by agency.' },
+    { id: 'ptax', title: 'Payroll & 1099', desc: 'Payroll expense and liabilities, 1099 contractors.' },
+    { id: 'itax', title: 'Income Tax', desc: 'Tax lines, Schedule L, M-1, M-2 and book-to-tax differences.' },
+    { id: 'plan', title: 'Budgets & Planning', desc: 'Budgets, trends, comparisons, forecasts, ratios and working capital.' },
+    { id: 'lists', title: 'Lists', desc: 'Chart of accounts, customers, vendors and products.' }
+  ];
+
+  var CASH_IN = ['payment', 'salesReceipt', 'deposit', 'vendorRefund'], CASH_OUT = ['check', 'expense', 'billPayment', 'customerRefund'];
+  /** Custom report builder views used by catalog entries (R.builder configurations). */
+  var BUILDER = {
+    jeRegister: { title: 'Journal Entry Register', txnTypes: ['journal'], columns: ['date', 'number', 'account', 'memo', 'debit', 'credit'], groupBy: '', sortBy: 'date' },
+    custPayments: { title: 'Customer Payment History', accountTypes: ['bank', 'oca'], txnTypes: ['payment', 'salesReceipt'], groupBy: 'name', columns: ['date', 'type', 'number', 'account', 'memo', 'debit'] },
+    badDebt: { title: 'Bad Debt and Write-Off Report', accountTypes: ['expense', 'oe', 'income'], text: 'bad debt', groupBy: 'name', columns: ['date', 'type', 'number', 'account', 'memo', 'amount'] },
+    vendPayments: { title: 'Vendor Payment History', accountTypes: ['bank', 'cc'], txnTypes: ['billPayment', 'check', 'expense'], groupBy: 'name', columns: ['date', 'type', 'number', 'account', 'memo', 'credit'] },
+    bankRegister: { title: 'Bank Transaction Register', accountTypes: ['bank'], groupBy: 'account', columns: ['date', 'type', 'number', 'name', 'memo', 'debit', 'credit', 'balance', 'cleared'] },
+    cashDisb: { title: 'Cash Disbursements Journal', accountTypes: ['bank'], txnTypes: CASH_OUT, columns: ['date', 'type', 'number', 'name', 'account', 'memo', 'split', 'credit'] },
+    cashReceipts: { title: 'Cash Receipts Journal', accountTypes: ['bank', 'oca'], txnTypes: CASH_IN, text: '', columns: ['date', 'type', 'number', 'name', 'account', 'memo', 'split', 'debit'] },
+    expSummary: { title: 'Expense Summary', accountTypes: ['cogs', 'expense', 'oe'], groupBy: 'account', summary: true },
+    expByCategory: { title: 'Expense by Category', accountTypes: ['cogs', 'expense', 'oe'], groupBy: 'account', columns: ['date', 'type', 'number', 'name', 'memo', 'amount'] },
+    capex: { title: 'Capital Expenditure Report', accountTypes: ['fixed', 'oa'], txnTypes: ['bill', 'check', 'expense', 'journal', 'transfer'], groupBy: 'account', columns: ['date', 'type', 'number', 'name', 'memo', 'debit', 'credit'] },
+    invMovement: { title: 'Inventory Movement', text: 'inventory asset', accountTypes: ['oca'], groupBy: 'month', columns: ['date', 'type', 'number', 'name', 'memo', 'debit', 'credit', 'balance'] },
+    invAdjust: { title: 'Inventory Adjustment Report', txnTypes: ['invAdjust'], columns: ['date', 'number', 'account', 'memo', 'debit', 'credit'] },
+    cogs: { title: 'Cost of Goods Sold Detail', accountTypes: ['cogs'], groupBy: 'account', columns: ['date', 'type', 'number', 'name', 'memo', 'amount'] },
+    payrollExp: { title: 'Payroll Expense Summary', accountTypes: ['expense', 'cogs'], text: 'payroll', groupBy: 'account', summary: true },
+    payrollLiab: { title: 'Payroll Liabilities Activity', accountTypes: ['ocl'], text: 'payroll', groupBy: 'account', columns: ['date', 'type', 'number', 'name', 'memo', 'debit', 'credit', 'balance'] }
+  };
+
+  var D = function (n, title, section, target, note) { return { n: n, title: title, section: section, target: target, note: note || '' }; };
+  var NEEDS = {
+    consol: 'Needs multi-company consolidation. Each VaultBook company is a separate, encrypted book; there is no consolidation module yet.',
+    fx: 'Needs foreign-currency support. VaultBook books are in US dollars only.',
+    notes: 'Needs a financial-statement notes editor (narrative disclosures). Report comments on the P&L and balance sheet are available meanwhile.',
+    oci: 'VaultBook has no other-comprehensive-income account type, so comprehensive income would equal net income. Planned with an OCI equity class.',
+    restricted: 'Needs a "restricted" flag on bank accounts.',
+    taxadj: 'Needs a stored register of manual book-to-tax adjustments (a schema change that needs a versioned migration and backup/restore checks).',
+    payrollTax: 'Needs a payroll tax engine. VaultBook records payroll from pay stubs but does not compute payroll tax liabilities by agency.',
+    breakeven: 'Needs fixed / variable cost tagging on expense accounts.',
+    threeStmt: 'Needs a forecasting module that projects the balance sheet and cash flow, not only profit and loss.'
+  };
+
+  var ENTRIES = [
+    // A. Core financial statements
+    D(1, 'Profit & Loss Statement', 'fs', { r: 'pnl' }),
+    D(2, 'Comparative Profit & Loss', 'fs', { r: 'pnl', p: { cmp: 'py,chg,pchg' } }),
+    D(3, 'Balance Sheet', 'fs', { r: 'bs' }),
+    D(4, 'Comparative Balance Sheet', 'fs', { r: 'bs', p: { cmp: 'py,chg,pchg' } }),
+    D(5, 'Statement of Cash Flows – Direct Method', 'fs', { r: 'cfdirect' }),
+    D(6, 'Statement of Cash Flows – Indirect Method', 'fs', { r: 'cf' }),
+    D(7, 'Statement of Changes in Equity', 'fs', { r: 'equity' }),
+    D(8, 'Statement of Retained Earnings', 'fs', { r: 'retained' }),
+    D(9, 'Statement of Comprehensive Income', 'fs', { defer: NEEDS.oci }),
+    D(10, 'Financial Statement Notes', 'fs', { defer: NEEDS.notes }),
+    // B. General ledger
+    D(11, 'Trial Balance', 'gl', { r: 'tb' }),
+    D(12, 'Comparative Trial Balance', 'gl', { r: 'tbcmp' }),
+    D(13, 'Adjusted Trial Balance', 'gl', { r: 'adjtb' }),
+    D(14, 'Post-Closing Trial Balance', 'gl', { r: 'pctb' }),
+    D(15, 'General Ledger', 'gl', { r: 'gl' }),
+    D(16, 'General Journal', 'gl', { r: 'journal' }),
+    D(17, 'Journal Entry Register', 'gl', { b: 'jeRegister' }),
+    D(18, 'Account Activity', 'gl', { r: 'gl', p: { range: 'fyToDate' } }, 'Pick an account on the General Ledger, or a line on any statement, to see its activity.'),
+    D(19, 'Chart of Accounts', 'lists', { r: 'acctlist' }),
+    D(20, 'Suspense Account Report', 'gl', { r: 'suspense' }),
+    D(21, 'Unposted Journal Entries', 'gl', { same: 22 }, 'VaultBook posts journal entries when they are saved, so there is no unposted state; scheduled entries not yet created are on the recurring list.'),
+    D(22, 'Recurring Journal Entry Report', 'gl', { href: '#/recurring' }),
+    // C. Receivables
+    D(23, 'AR Aging Summary', 'sales', { r: 'araging' }),
+    D(24, 'AR Aging Detail', 'sales', { r: 'araging', p: { detail: '1' } }),
+    D(25, 'Customer Balance Summary', 'sales', { r: 'custbal' }),
+    D(26, 'Customer Balance Detail (transaction statement)', 'sales', { r: 'custdetail' }, 'To print a statement for one customer, open the customer and choose Statement.'),
+    D(27, 'Open Invoice Report', 'sales', { r: 'openinv' }),
+    D(28, 'Overdue Invoice Report', 'sales', { r: 'collections' }),
+    D(29, 'Customer Payment History', 'sales', { b: 'custPayments' }),
+    D(30, 'Sales by Customer', 'sales', { r: 'salescust' }),
+    D(31, 'Sales by Product/Service', 'sales', { r: 'salesitem' }),
+    D(32, 'Bad Debt and Write-Off Report', 'sales', { b: 'badDebt' }, 'Lines posted to accounts named “bad debt”.'),
+    // D. Payables
+    D(33, 'AP Aging Summary', 'purch', { r: 'apaging' }),
+    D(34, 'AP Aging Detail', 'purch', { r: 'apaging', p: { detail: '1' } }),
+    D(35, 'Vendor Balance Summary', 'purch', { r: 'vendbal' }),
+    D(36, 'Vendor Balance Detail (transaction statement)', 'purch', { r: 'venddetail' }),
+    D(37, 'Open Bills Report', 'purch', { same: 41 }),
+    D(38, 'Overdue Bills Report', 'purch', { same: 34 }, 'Bills past due are in the aging columns after “Current”.'),
+    D(39, 'Vendor Payment History', 'purch', { b: 'vendPayments' }),
+    D(40, 'Expenses by Vendor', 'exp', { r: 'expvendor' }),
+    D(41, 'Unpaid Bills', 'purch', { r: 'unpaidbills' }),
+    D(42, 'Duplicate Vendor Payment Detection', 'purch', { r: 'dupes', p: { scope: 'vendor' } }),
+    // E. Banking
+    D(43, 'Cash Position Report', 'bank', { r: 'cashpos' }),
+    D(44, 'Bank Reconciliation Report', 'bank', { href: '#/reconcile' }, 'Open an account’s reconciliation history and pick a statement for its report.'),
+    D(45, 'Outstanding Checks', 'bank', { r: 'outstanding', p: { show: 'checks' } }),
+    D(46, 'Deposits in Transit', 'bank', { r: 'outstanding', p: { show: 'deposits' } }),
+    D(47, 'Bank Transaction Register', 'bank', { b: 'bankRegister' }),
+    D(48, 'Cash Disbursement Report', 'bank', { b: 'cashDisb' }),
+    D(49, 'Cash Receipt Report', 'bank', { b: 'cashReceipts' }),
+    D(50, 'Daily Cash Summary', 'bank', { r: 'dailycash' }),
+    D(51, 'Cash Flow Forecast', 'bank', { r: 'forecast' }),
+    D(52, 'Restricted Cash Report', 'bank', { defer: NEEDS.restricted }),
+    // F. Expenses & profitability
+    D(53, 'Expense Summary', 'exp', { b: 'expSummary' }),
+    D(54, 'Expense Detail', 'exp', { r: 'expdetail' }),
+    D(55, 'Expense by Category', 'exp', { b: 'expByCategory' }),
+    D(56, 'Expense by Vendor', 'exp', { r: 'expvendor' }),
+    D(57, 'Expense by Department', 'exp', { r: 'pnl', p: { by: 'class' }, feature: 'classes' }, 'Profit and loss with one column per class; departments and locations are tracked as classes. The expense section is the expense by department.'),
+    D(58, 'Expense by Location', 'exp', { same: 57 }),
+    D(59, 'Gross Profit Analysis', 'profit', { r: 'pnl', p: { cmp: 'inc' } }),
+    D(60, 'Operating Margin Analysis', 'profit', { r: 'pnl', p: { cmp: 'inc,py' } }),
+    D(61, 'EBITDA Report', 'profit', { r: 'ebitda' }),
+    D(62, 'Adjusted EBITDA', 'profit', { r: 'ebitdaadj' }),
+    D(63, 'Customer Profitability', 'profit', { r: 'pnl', p: { by: 'customer' } }),
+    D(64, 'Product/Service Profitability', 'profit', { defer: 'Needs cost per item on sales lines: cost of goods sold is posted by account, not by item (except inventory items). Sales by Product/Service shows quantity, amount and average price meanwhile.' }),
+    D(65, 'Cost Center Profitability', 'profit', { r: 'pnl', p: { by: 'class' }, feature: 'classes' }),
+    // G. Fixed assets and inventory
+    D(66, 'Fixed Asset Register', 'assets', { r: 'fixedassets' }),
+    D(67, 'Depreciation Schedule', 'assets', { r: 'depsched' }),
+    D(68, 'Accumulated Depreciation', 'assets', { same: 66 }),
+    D(69, 'Asset Disposal Report', 'assets', { r: 'rollforward', p: { only: 'disposals' } }),
+    D(70, 'Asset Rollforward', 'assets', { r: 'rollforward' }),
+    D(71, 'Capital Expenditure Report', 'assets', { b: 'capex' }),
+    D(72, 'Inventory Valuation', 'inv', { r: 'invval' }),
+    D(73, 'Inventory Movement', 'inv', { b: 'invMovement' }),
+    D(74, 'Inventory Adjustment', 'inv', { b: 'invAdjust' }),
+    D(75, 'Cost of Goods Sold', 'inv', { b: 'cogs' }),
+    // H. Tax and compliance
+    D(76, 'Sales Tax Liability', 'stax', { r: 'salestax' }),
+    D(77, 'Sales Tax by Jurisdiction', 'stax', { r: 'taxagency' }),
+    D(78, '1099 Vendor Summary', 'ptax', { r: 't1099', feature: '1099' }),
+    D(79, '1099-NEC Reconciliation', 'ptax', { r: 'recon1099', feature: '1099' }),
+    D(80, 'Payroll Tax Liability', 'ptax', { b: 'payrollLiab' }, 'Activity in payroll liability accounts. ' + NEEDS.payrollTax),
+    D(81, 'Payroll Expense Summary', 'ptax', { b: 'payrollExp' }),
+    D(82, 'Book-to-Tax Reconciliation', 'itax', { r: 'booktax' }),
+    D(83, 'Schedule L Mapping', 'itax', { r: 'schl' }),
+    D(84, 'Schedule M-1 Workpaper', 'itax', { r: 'm1' }),
+    D(85, 'Schedule M-2 Workpaper', 'itax', { r: 'm2' }),
+    D(86, 'Tax Adjustment Register', 'itax', { defer: NEEDS.taxadj }),
+    // I. Management and FP&A
+    D(87, 'Budget vs. Actual', 'plan', { r: 'bva', feature: 'budgets' }),
+    D(88, 'Budget Variance Analysis', 'plan', { r: 'bva', p: { by: 'month' }, feature: 'budgets' }, 'Amount over budget and % of budget, month by month.'),
+    D(89, 'Monthly Financial Trends', 'plan', { r: 'pnl', p: { by: 'month' } }),
+    D(90, 'Year-over-Year Comparison', 'plan', { r: 'pnl', p: { cmp: 'py,chg,pchg' } }),
+    D(91, 'Month-over-Month Comparison', 'plan', { r: 'pnl', p: { range: 'lastMonth', cmp: 'pp,chg,pchg' } }),
+    D(92, 'Rolling 12-Month Financials', 'plan', { r: 'pnl', p: { range: 'last12', by: 'month' } }),
+    D(93, 'Departmental P&L', 'plan', { r: 'pnl', p: { by: 'class' }, feature: 'classes' }),
+    D(94, 'Forecast vs. Actual', 'plan', { same: 87 }, 'Enter the forecast as a budget, then compare it with actuals.'),
+    D(95, 'Scenario Comparison', 'plan', { href: '#/ebitda?tab=scenarios' }),
+    D(96, 'Three-Statement Forecast', 'plan', { defer: NEEDS.threeStmt }),
+    D(97, 'Working Capital Analysis', 'plan', { r: 'workcap' }),
+    D(98, 'Financial Ratios', 'plan', { r: 'ratios' }),
+    D(99, 'Break-Even Analysis', 'plan', { defer: NEEDS.breakeven }),
+    D(100, 'Management KPI Dashboard', 'plan', { href: '#/snapshot' }),
+    // J. Consolidation and CPA review
+    D(101, 'Consolidated P&L', 'fs', { defer: NEEDS.consol }),
+    D(102, 'Consolidated Balance Sheet', 'fs', { defer: NEEDS.consol }),
+    D(103, 'Consolidated Cash Flow', 'fs', { defer: NEEDS.consol }),
+    D(104, 'Intercompany Balance Report', 'fs', { defer: NEEDS.consol }),
+    D(105, 'Intercompany Elimination Report', 'fs', { defer: NEEDS.consol }),
+    D(106, 'Foreign Currency Translation', 'fs', { defer: NEEDS.fx }),
+    D(107, 'Entity Comparison', 'fs', { defer: NEEDS.consol }),
+    D(108, 'Account Mapping Exceptions', 'itax', { r: 'mapexc' }),
+    D(109, 'Unusual Transaction Report', 'gl', { r: 'unusual' }),
+    D(110, 'Duplicate Transaction Report', 'gl', { r: 'dupes' }),
+    D(111, 'Negative Balance Report', 'gl', { r: 'negbal' }),
+    D(112, 'Missing Documentation Report', 'gl', { r: 'missingdocs' }),
+    D(113, 'Unreconciled Account Report', 'bank', { r: 'unrec' }),
+    D(114, 'Period-End Close Checklist', 'gl', { href: '#/close' }),
+    D(115, 'Audit Trail Report', 'gl', { r: 'audittrail' }),
+    // Other VaultBook reports (kept, not in the numbered catalog)
+    D(0, 'Report Reconciliation (statements tie to the ledger)', 'gl', { r: 'recon' }),
+    D(0, 'Voided/Changed Transactions', 'gl', { r: 'changed' }),
+    D(0, 'Transaction Detail by Account', 'gl', { r: 'txdetail' }),
+    D(0, 'Transaction List by Date', 'gl', { r: 'txlist' }),
+    D(0, 'Sales Register', 'sales', { r: 'salesreg' }),
+    D(0, 'Purchase Register', 'purch', { r: 'purchreg' }),
+    D(0, 'Cash/Bank Book', 'bank', { r: 'bankbook' }),
+    D(0, 'Unbilled Costs by Job', 'sales', { r: 'unbilled' }),
+    D(0, 'Invoice Payment Days', 'sales', { r: 'paydays' }),
+    D(0, 'Customer Contact List', 'lists', { r: 'custlist' }),
+    D(0, 'Vendor Contact List', 'lists', { r: 'vendlist' }),
+    D(0, '1099 Transaction Detail', 'ptax', { r: 'd1099', feature: '1099' }),
+    D(0, 'Income Tax Summary', 'itax', { r: 'taxsum' }),
+    D(0, 'Deposit Detail', 'bank', { r: 'depdetail' }),
+    D(0, 'Check Detail', 'bank', { r: 'checkdetail' }),
+    D(0, 'Missing Checks', 'bank', { r: 'missingchecks' }),
+    D(0, 'Inventory Stock Status', 'inv', { r: 'stock' }),
+    D(0, 'Product/Service List', 'lists', { r: 'itemlist' }),
+    D(0, 'EBITDA dashboard', 'profit', { r: 'ebitdahome' }, 'Non-GAAP measure.'),
+    D(0, 'EBITDA Reconciliation from Net Income', 'profit', { r: 'ebitdarecon' }, 'Non-GAAP measure.'),
+    D(0, 'EBITDA Margin', 'profit', { r: 'ebitdamargin' }, 'Non-GAAP measure.'),
+    D(0, 'EBITDA Year over Year', 'profit', { r: 'ebitdayoy' }, 'Non-GAAP measure.'),
+    D(0, 'Trailing Twelve Months (TTM) EBITDA', 'profit', { r: 'ebitdattm' }, 'Non-GAAP measure.'),
+    D(0, 'EBITDA Bridge', 'profit', { r: 'ebitdabridge' }, 'Non-GAAP measure.'),
+    D(0, 'Budget vs. Actual EBITDA', 'profit', { r: 'ebitdabva', feature: 'budgets' }, 'Non-GAAP measure.'),
+    D(0, 'EBITDA by Class', 'profit', { r: 'ebitdaclass', feature: 'classes' }, 'Non-GAAP measure.'),
+    D(0, 'EBITDA Forecast and Pro Forma', 'profit', { r: 'ebitdascn' }, 'Non-GAAP measure.'),
+    D(0, 'Profit and Loss by Job', 'profit', { r: 'pnljob' }),
+    D(0, 'Budget Overview', 'plan', { r: 'budovr', feature: 'budgets' }),
+    D(0, 'Profit and Loss as % of Total Income', 'profit', { r: 'pnlpct' }),
+    D(0, 'Statement designer (custom statements)', 'fs', { r: 'designer' }),
+    D(0, 'Custom report builder', 'gl', { r: 'builder' })
+  ];
+  ENTRIES.forEach(function (e, i) {
+    e.id = e.n ? 'c' + e.n : 'x' + i;
+    var t = e.target;
+    e.status = t.defer ? 'planned' : t.same ? 'same' : t.href || t.b || (t.p && Object.keys(t.p).length) ? 'view' : 'report';
+    e.feature = t.feature || '';
+    e.aka = [];
+  });
+  // a catalog entry that is the same report as another is shown once, under the other's name, and found by both names
+  ENTRIES.forEach(function (e) { if (e.target.same) { var o = ENTRIES.filter(function (x) { return x.n === e.target.same; })[0]; o.aka.push(e.title); e.section = o.section; e.feature = o.feature; } });
+
+  var qs = function (o) { return Object.keys(o).filter(function (k) { return o[k] !== undefined && o[k] !== ''; }).map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(o[k]); }).join('&'); };
+  var Cat = OB.reportCatalog = {
+    SECTIONS: SECTIONS, ENTRIES: ENTRIES, BUILDER: BUILDER, NEEDS: NEEDS,
+    section: function (id) { return SECTIONS.filter(function (s) { return s.id === id; })[0] || null; },
+    byId: function (id) { return ENTRIES.filter(function (e) { return e.id === id; })[0] || null; },
+    /** Where an entry opens. reportHref(key) resolves a plain report key (aliases, screens). */
+    href: function (e, reportHref) {
+      var t = e.target;
+      if (t.defer) return '';
+      if (t.same) return Cat.href(ENTRIES.filter(function (x) { return x.n === t.same; })[0], reportHref);
+      if (t.href) return t.href;
+      if (t.b) return '#/builder?' + qs({ preset: t.b });
+      if (t.p) return '#/report/' + t.r + '?' + qs(t.p);
+      return reportHref ? reportHref(t.r) : '#/report/' + t.r;
+    },
+    /** "Based on" label for a view: the report type it uses. */
+    basedOn: function (e, reports) {
+      var t = e.target;
+      if (t.b) return 'Custom report builder view';
+      if (t.href) return 'VaultBook screen';
+      if (t.p && reports && reports[t.r]) return 'View of ' + reports[t.r].title;
+      return '';
+    },
+    counts: function () {
+      var c = { total: 0, numbered: 0, report: 0, view: 0, planned: 0, same: 0 };
+      ENTRIES.forEach(function (e) { c.total++; if (e.n) { c.numbered++; c[e.status]++; } });
+      return c;
+    },
+    /** Case-insensitive search over title, note, section and number. */
+    search: function (q, list) {
+      q = String(q || '').toLowerCase().trim(); list = list || ENTRIES.filter(function (e) { return e.status !== 'same'; });
+      if (!q) return list.slice();
+      var words = q.split(/\s+/);
+      return list.filter(function (e) {
+        var s = Cat.section(e.section), hay = (e.title + ' ' + e.aka.join(' ') + ' ' + e.note + ' ' + (s ? s.title : '') + ' ' + (e.n ? '#' + e.n : '')).toLowerCase();
+        return words.every(function (w) { return hay.indexOf(w) >= 0; });
+      });
+    }
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+;
+/* == js/cpa-reports.js == */
+/* VaultBook — CPA report engine (1.69.0).
+ * Statements, trial-balance variants, tax workpapers and review reports for accountants.
+ * Every figure comes from the one calculation path (R.entries / R.trialBalance / R.netIncome / R.cashFlow,
+ * DEC-013); nothing here writes to the books. Amounts are integer cents.
+ */
+(function (root) {
+  'use strict';
+  var OB = root.OB, U = OB.util, S = OB.schema, R = OB.reports, Book = OB.Book;
+
+  var cashAcc = function (book, a) { var u = book.sys('UNDEP'); return !!(S.TYPE[a.type].cash || (u && a.id === u.id)); };
+  var at = function (ent, id, to) { return R.rawSum(ent[id], null, to); };
+  var inRange = function (ent, id, from, to) { return R.rawSum(ent[id], from, to); };
+  var DIST_RE = /draw|distribut|dividend/i;
+  var fyStart = function (book, d) { return U.fiscalYearStart(d, book.company.fiscalYearStartMonth || 1); };
+
+  /* ---------- Trial balance variants ---------- */
+
+  /** Comparative trial balance: net balance (debit +) at two dates and the change. */
+  R.tbCompare = function (book, opts) {
+    var basis = R.basis(book, opts), a = R.trialBalance(book, { asOf: opts.asOf, basis: basis }), b = R.trialBalance(book, { asOf: opts.asOf2, basis: basis });
+    var by = {};
+    var put = function (r, k) { var row = by[r.accountId] = by[r.accountId] || { accountId: r.accountId, label: r.label, type: r.type, cur: 0, prior: 0 }; row[k] = r.debit - r.credit; };
+    a.rows.forEach(function (r) { put(r, 'cur'); }); b.rows.forEach(function (r) { put(r, 'prior'); });
+    var rows = book.sortedAccounts().filter(function (x) { return by[x.id]; }).map(function (x) { var r = by[x.id]; r.change = r.cur - r.prior; return r; });
+    return { basis: basis, asOf: opts.asOf, asOf2: opts.asOf2, rows: rows,
+      cur: { debit: a.totalDebit, credit: a.totalCredit, balanced: a.balanced }, prior: { debit: b.totalDebit, credit: b.totalCredit, balanced: b.balanced } };
+  };
+
+  /**
+   * Adjusted trial balance worksheet: unadjusted + adjustments = adjusted (the trial balance).
+   * Adjustments are the posted journal entries dated from opts.from (never before the fiscal year start) to asOf,
+   * optionally only those whose number or memo contains opts.text (e.g. "AJE").
+   */
+  R.adjustedTB = function (book, opts) {
+    var basis = R.basis(book, opts), asOf = opts.asOf, fys = fyStart(book, asOf);
+    var from = opts.from && opts.from > fys ? opts.from : fys;
+    var q = String(opts.text || '').toLowerCase().trim();
+    var jes = book.posted().filter(function (t) { return t.type === 'journal' && t.date >= from && t.date <= asOf && (!q || ((t.number || '') + ' ' + (t.memo || '')).toLowerCase().indexOf(q) >= 0); })
+      .sort(function (x, y) { return x.date < y.date ? -1 : x.date > y.date ? 1 : 0; });
+    var ids = {}; jes.forEach(function (t) { ids[t.id] = 1; });
+    var ent = R.entries(book, basis), tb = R.trialBalance(book, { asOf: asOf, basis: basis }), adj = {}, adjTotal = {};
+    Object.keys(ent).forEach(function (accId) { (ent[accId] || []).forEach(function (e) { if (ids[e.t.id] && e.t.date >= from && e.t.date <= asOf) { adj[accId] = (adj[accId] || 0) + e.s.amount; adjTotal[e.t.id] = (adjTotal[e.t.id] || 0) + (e.s.amount > 0 ? e.s.amount : 0); } }); });
+    var tbBy = {}; tb.rows.forEach(function (r) { tbBy[r.accountId] = r.debit - r.credit; });
+    var rows = [];
+    book.sortedAccounts().forEach(function (a) {
+      var adjd = tbBy[a.id] || 0, ad = adj[a.id] || 0, un = adjd - ad;
+      if (!adjd && !ad && !un) return;
+      rows.push({ accountId: a.id, label: book.accountLabel(a.id), type: a.type, unadjusted: un, adjustment: ad, adjusted: adjd });
+    });
+    var dr = function (k) { return U.sum(rows, function (r) { return r[k] > 0 ? r[k] : 0; }); }, cr = function (k) { return U.sum(rows, function (r) { return r[k] < 0 ? -r[k] : 0; }); };
+    var totals = {}; ['unadjusted', 'adjustment', 'adjusted'].forEach(function (k) { totals[k] = { debit: dr(k), credit: cr(k) }; });
+    return { basis: basis, from: from, asOf: asOf, text: q, rows: rows, totals: totals,
+      balanced: ['unadjusted', 'adjustment', 'adjusted'].every(function (k) { return totals[k].debit === totals[k].credit; }),
+      entries: jes.map(function (t) { return { t: t, date: t.date, number: t.number || '', memo: t.memo || '', amount: adjTotal[t.id] || 0 }; }) };
+  };
+
+  /** Post-closing trial balance: balance-sheet accounts only, as if income and expenses were closed to Retained Earnings on asOf. */
+  R.postClosingTB = function (book, opts) {
+    var basis = R.basis(book, opts), tb = R.trialBalance(book, { asOf: opts.asOf, basis: basis }), re = book.sys('RE');
+    var close = 0, by = {};
+    tb.rows.forEach(function (r) { if (S.isPL(r.type)) close += r.debit - r.credit; else by[r.accountId] = r.debit - r.credit; });
+    var reId = re ? re.id : '__re';
+    by[reId] = (by[reId] || 0) + close;
+    var rows = [];
+    book.sortedAccounts().forEach(function (a) { if (by[a.id]) rows.push({ accountId: a.id, label: book.accountLabel(a.id), type: a.type, debit: by[a.id] > 0 ? by[a.id] : 0, credit: by[a.id] < 0 ? -by[a.id] : 0 }); });
+    if (!re && by.__re) rows.push({ accountId: '', label: 'Retained Earnings', type: 'equity', debit: by.__re > 0 ? by.__re : 0, credit: by.__re < 0 ? -by.__re : 0 });
+    var td = U.sum(rows, function (r) { return r.debit; }), tc = U.sum(rows, function (r) { return r.credit; });
+    return { basis: basis, asOf: opts.asOf, rows: rows, closedToRE: -close, retainedEarningsId: re ? re.id : '', totalDebit: td, totalCredit: tc, balanced: td === tc };
+  };
+
+  /* ---------- Equity ---------- */
+
+  /**
+   * Statement of changes in equity for [from, to]: each equity account's beginning balance, increases (credits),
+   * decreases (debits) and ending balance; Retained Earnings also carries all earlier profit (as the balance sheet
+   * shows it) and the period's net income. Totals tie to the balance sheet's total equity at both dates.
+   */
+  R.equityChanges = function (book, opts) {
+    var basis = R.basis(book, opts), from = opts.from, to = opts.to, before = U.addDays(from, -1), ent = R.entries(book, basis), re = book.sys('RE');
+    var ni = R.netIncome(book, basis, from, to), niBefore = R.netIncome(book, basis, null, before), niTo = R.netIncome(book, basis, null, to);
+    var rows = [];
+    book.sortedAccounts(function (a) { return a.type === 'equity'; }).forEach(function (a) {
+      var list = ent[a.id] || [], inc = 0, dec = 0;
+      list.forEach(function (e) { if (e.t.date >= from && e.t.date <= to) { if (e.s.amount < 0) inc -= e.s.amount; else dec += e.s.amount; } });
+      var isRE = re && a.id === re.id;
+      var r = { accountId: a.id, label: book.accountLabel(a.id), retained: !!isRE, distribution: DIST_RE.test(a.name), begin: -at(ent, a.id, before) + (isRE ? niBefore : 0), netIncome: isRE ? ni : 0, increases: inc, decreases: dec, end: -at(ent, a.id, to) + (isRE ? niTo : 0) };
+      if (r.begin || r.netIncome || r.increases || r.decreases || r.end) rows.push(r);
+    });
+    if (!re && (niBefore || ni || niTo)) rows.push({ accountId: '', label: 'Retained Earnings', retained: true, distribution: false, begin: niBefore, netIncome: ni, increases: 0, decreases: 0, end: niTo });
+    var tot = function (k) { return U.sum(rows, function (r) { return r[k]; }); };
+    var totals = { begin: tot('begin'), netIncome: tot('netIncome'), increases: tot('increases'), decreases: tot('decreases'), end: tot('end') };
+    totals.rollsForward = totals.begin + totals.netIncome + totals.increases - totals.decreases === totals.end;
+    return { basis: basis, from: from, to: to, netIncome: ni, rows: rows, totals: totals };
+  };
+
+  /** Statement of retained earnings (from the equity engine), with distributions kept in separate accounts shown as a memo. */
+  R.retainedEarnings = function (book, opts) {
+    var eq = R.equityChanges(book, opts), re = eq.rows.filter(function (r) { return r.retained; })[0] || { begin: 0, netIncome: eq.netIncome, increases: 0, decreases: 0, end: 0 };
+    var dist = eq.rows.filter(function (r) { return r.distribution; });
+    return { basis: eq.basis, from: eq.from, to: eq.to, accountId: re.accountId || '', begin: re.begin, netIncome: re.netIncome, otherIncreases: re.increases, otherDecreases: re.decreases, end: re.end,
+      rollsForward: re.begin + re.netIncome + re.increases - re.decreases === re.end,
+      distributions: dist.map(function (r) { return { accountId: r.accountId, label: r.label, period: r.decreases - r.increases, balance: r.end }; }) };
+  };
+
+  /* ---------- Cash flow: direct method ---------- */
+  var DIRECT_LINES = [['customers', 'Cash received from customers'], ['otherIncome', 'Other income received (interest and other)'], ['suppliers', 'Cash paid to suppliers and employees'],
+    ['liabilities', 'Sales tax, payroll and other operating liabilities paid'], ['interest', 'Interest paid'], ['incomeTax', 'Income taxes paid'], ['otherOp', 'Other operating cash flows']];
+  R.DIRECT_LINES = DIRECT_LINES;
+  /**
+   * Statement of cash flows, direct method. Each transaction that moves cash (bank accounts and Undeposited Funds)
+   * is split by the accounts on its other side, so the lines add up exactly to the change in cash. The indirect
+   * method (R.cashFlow) supplies the required reconciliation of net income to operating cash.
+   */
+  R.cashFlowDirect = function (book, opts) {
+    var basis = R.basis(book, opts), from = opts.from, to = opts.to, ent = R.entries(book, basis);
+    var accum = {};
+    (book.company.fixedAssets || []).forEach(function (fa) { if (fa.accumAccountId) accum[fa.accumAccountId] = 1; });
+    book.accounts.forEach(function (a) { if (/accumulated\s+(depreciation|amortization)/i.test(a.name)) accum[a.id] = 1; });
+    var byTxn = {};
+    book.accounts.forEach(function (a) { (ent[a.id] || []).forEach(function (e) { if (e.t.date < from || e.t.date > to) return; (byTxn[e.t.id] = byTxn[e.t.id] || { t: e.t, cash: 0, other: [] }); if (cashAcc(book, a)) byTxn[e.t.id].cash += e.s.amount; else byTxn[e.t.id].other.push({ a: a, amount: e.s.amount }); }); });
+    var op = {}, inv = {}, fin = {}, nonCash = [];
+    DIRECT_LINES.forEach(function (l) { op[l[0]] = 0; });
+    var put = function (sec, a, amt) { var k = a.id; sec[k] = sec[k] || { accountId: a.id, label: book.accountLabel(a.id), amount: 0 }; sec[k].amount += amt; };
+    Object.keys(byTxn).forEach(function (id) {
+      var x = byTxn[id];
+      if (!x.cash) {
+        var hits = x.other.filter(function (o) { var s = sectionOf(o.a); return s === 'investing' || s === 'financing'; });
+        if (hits.length && x.other.some(function (o) { return sectionOf(o.a) !== sectionOf(hits[0].a); })) nonCash.push({ t: x.t, amount: U.sum(x.other.filter(function (o) { return o.amount > 0; }), function (o) { return o.amount; }) });
+        return;
+      }
+      if (x.t.type === 'journal' && x.t.disposal) { inv.__proceeds = inv.__proceeds || { accountId: '', label: 'Proceeds from sale of fixed assets', amount: 0 }; inv.__proceeds.amount += x.cash; return; }
+      x.other.forEach(function (o) {
+        var effect = -o.amount, a = o.a, sec = sectionOf(a);
+        if (sec === 'investing') return put(inv, a, effect);
+        if (sec === 'financing') return put(fin, a, effect);
+        op[opLine(a)] += effect;
+      });
+    });
+    function sectionOf(a) {
+      if (a.cashFlow) return a.cashFlow;
+      if (S.isPL(a.type) || accum[a.id]) return 'operating';
+      if (['ar', 'oca', 'ap', 'cc', 'ocl'].indexOf(a.type) >= 0) return 'operating';
+      if (a.type === 'fixed' || a.type === 'oa') return 'investing';
+      return 'financing';
+    }
+    function opLine(a) {
+      var n = a.name.toLowerCase();
+      if (a.type === 'income' || a.type === 'ar') return 'customers';
+      if (a.type === 'oi') return 'otherIncome';
+      if ((a.type === 'expense' || a.type === 'oe') && /interest/.test(n)) return 'interest';
+      if ((a.type === 'expense' || a.type === 'oe') && /income tax/.test(n) && !/payroll/.test(n)) return 'incomeTax';
+      if (a.type === 'cogs' || a.type === 'expense' || a.type === 'oe' || a.type === 'ap' || a.type === 'cc') return 'suppliers';
+      if (a.type === 'ocl') return 'liabilities';
+      return 'otherOp';
+    }
+    var list = function (o) { return Object.keys(o).map(function (k) { return o[k]; }).filter(function (r) { return r.amount; }); };
+    var operating = DIRECT_LINES.map(function (l) { return { key: l[0], label: l[1], amount: op[l[0]] }; }).filter(function (r) { return r.amount; });
+    var investing = list(inv), financing = list(fin), sum = function (a) { return U.sum(a, function (r) { return r.amount; }); };
+    var ind = R.cashFlow(book, { from: from, to: to, basis: basis });
+    var netOp = sum(operating), netInv = sum(investing), netFin = sum(financing);
+    return { title: 'Statement of Cash Flows (Direct Method)', basis: basis, from: from, to: to, operating: operating, investing: investing, financing: financing,
+      netOperating: netOp, netInvesting: netInv, netFinancing: netFin, netChange: netOp + netInv + netFin, cashBegin: ind.cashBegin, cashEnd: ind.cashEnd,
+      reconciles: ind.cashBegin + netOp + netInv + netFin === ind.cashEnd, indirect: ind, nonCash: nonCash.sort(function (a, b) { return a.t.date < b.t.date ? -1 : 1; }) };
+  };
+
+  /* ---------- Balance-sheet figures by account type (for ratios and working capital) ---------- */
+  function bsFigures(book, basis, asOf) {
+    var tb = R.trialBalance(book, { asOf: asOf, basis: basis }), f = { asOf: asOf, by: {}, accounts: [] }, inv = book.sys('INV');
+    S.ACCOUNT_TYPES.forEach(function (t) { f.by[t.id] = 0; });
+    var nat = function (r) { var raw = r.debit - r.credit; return S.TYPE[r.type].normal === 'D' ? raw : -raw; };
+    tb.rows.forEach(function (r) { f.by[r.type] += nat(r); if (S.isBS(r.type)) f.accounts.push({ accountId: r.accountId, label: r.label, type: r.type, amount: nat(r) }); });
+    var undep = book.sys('UNDEP');
+    f.cash = f.by.bank + (undep ? U.sum(f.accounts.filter(function (x) { return x.accountId === undep.id; }), function (x) { return x.amount; }) : 0);
+    f.inventory = U.sum(f.accounts.filter(function (x) { return (inv && x.accountId === inv.id) || (x.type === 'oca' && /inventor/i.test(x.label)); }), function (x) { return x.amount; });
+    f.currentAssets = f.by.bank + f.by.ar + f.by.oca;
+    f.currentLiabilities = f.by.ap + f.by.cc + f.by.ocl;
+    f.totalAssets = f.currentAssets + f.by.fixed + f.by.oa;
+    f.totalLiabilities = f.currentLiabilities + f.by.ltl;
+    f.equity = f.totalAssets - f.totalLiabilities;
+    return f;
+  }
+  function plFigures(book, basis, from, to) {
+    var ent = R.entries(book, basis), f = { from: from, to: to, revenue: 0, cogs: 0, expense: 0, oi: 0, oe: 0, interest: 0, depreciation: 0, incomeTax: 0 };
+    book.accounts.forEach(function (a) {
+      if (!S.isPL(a.type)) return;
+      var raw = inRange(ent, a.id, from, to), v = S.TYPE[a.type].normal === 'D' ? raw : -raw, n = a.name.toLowerCase();
+      f[a.type === 'income' ? 'revenue' : a.type] += v;
+      if ((a.type === 'expense' || a.type === 'oe') && /interest/.test(n)) f.interest += v;
+      if ((a.type === 'expense' || a.type === 'oe') && /depreciat|amortiz/.test(n)) f.depreciation += v;
+      if ((a.type === 'expense' || a.type === 'oe') && /income tax/.test(n) && !/payroll/.test(n)) f.incomeTax += v;
+    });
+    f.grossProfit = f.revenue - f.cogs;
+    f.operatingIncome = f.grossProfit - f.expense;
+    f.netIncome = f.operatingIncome + f.oi - f.oe;
+    f.ebit = f.netIncome + f.interest + f.incomeTax;
+    f.days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+    return f;
+  }
+  R.bsFigures = bsFigures; R.plFigures = plFigures;
+
+  var ratio = function (n, d) { return d ? Math.round(n / d * 100) / 100 : null; };
+  var pctOf = function (n, d) { return d ? Math.round(n / d * 1000) / 10 : null; };
+  var daysOf = function (n, d, days) { return d > 0 ? Math.round(n / d * days * 10) / 10 : null; };
+  function ratioSet(bs, pl) {
+    return [
+      { group: 'Liquidity', key: 'current', label: 'Current ratio', unit: 'x', value: ratio(bs.currentAssets, bs.currentLiabilities), formula: 'Current assets ÷ current liabilities' },
+      { group: 'Liquidity', key: 'quick', label: 'Quick ratio', unit: 'x', value: ratio(bs.cash + bs.by.ar, bs.currentLiabilities), formula: '(Cash + accounts receivable) ÷ current liabilities' },
+      { group: 'Liquidity', key: 'cash', label: 'Cash ratio', unit: 'x', value: ratio(bs.cash, bs.currentLiabilities), formula: 'Cash ÷ current liabilities' },
+      { group: 'Liquidity', key: 'wc', label: 'Working capital', unit: '$', value: bs.currentAssets - bs.currentLiabilities, formula: 'Current assets − current liabilities' },
+      { group: 'Leverage', key: 'de', label: 'Debt to equity', unit: 'x', value: bs.equity > 0 ? ratio(bs.totalLiabilities, bs.equity) : null, formula: 'Total liabilities ÷ total equity (n/m when equity is zero or negative)' },
+      { group: 'Leverage', key: 'debt', label: 'Debt ratio', unit: '%', value: pctOf(bs.totalLiabilities, bs.totalAssets), formula: 'Total liabilities ÷ total assets' },
+      { group: 'Leverage', key: 'icov', label: 'Interest coverage', unit: 'x', value: pl.interest > 0 ? ratio(pl.ebit, pl.interest) : null, formula: 'EBIT ÷ interest expense (accounts named “interest”)' },
+      { group: 'Profitability', key: 'gm', label: 'Gross margin', unit: '%', value: pctOf(pl.grossProfit, pl.revenue), formula: '(Income − cost of goods sold) ÷ income' },
+      { group: 'Profitability', key: 'om', label: 'Operating margin', unit: '%', value: pctOf(pl.operatingIncome, pl.revenue), formula: 'Net operating income ÷ income' },
+      { group: 'Profitability', key: 'nm', label: 'Net margin', unit: '%', value: pctOf(pl.netIncome, pl.revenue), formula: 'Net income ÷ income' },
+      { group: 'Profitability', key: 'roa', label: 'Return on assets', unit: '%', value: pctOf(pl.netIncome, bs.totalAssets), formula: 'Net income for the period ÷ total assets at the end' },
+      { group: 'Profitability', key: 'roe', label: 'Return on equity', unit: '%', value: bs.equity > 0 ? pctOf(pl.netIncome, bs.equity) : null, formula: 'Net income for the period ÷ total equity at the end' },
+      { group: 'Efficiency', key: 'dso', label: 'Days sales outstanding', unit: 'days', value: daysOf(bs.by.ar, pl.revenue, pl.days), formula: 'Accounts receivable ÷ income × days in the period' },
+      { group: 'Efficiency', key: 'dpo', label: 'Days payable outstanding', unit: 'days', value: daysOf(bs.by.ap, pl.cogs + pl.expense, pl.days), formula: 'Accounts payable ÷ (cost of goods sold + expenses) × days in the period' },
+      { group: 'Efficiency', key: 'dio', label: 'Days inventory on hand', unit: 'days', value: bs.inventory ? daysOf(bs.inventory, pl.cogs, pl.days) : null, formula: 'Inventory ÷ cost of goods sold × days in the period' },
+      { group: 'Efficiency', key: 'at', label: 'Asset turnover', unit: 'x', value: ratio(pl.revenue, bs.totalAssets), formula: 'Income ÷ total assets' }
+    ];
+  }
+  /** Financial ratios at asOf for the 12 months (or opts.from) ending asOf, with the same date a year earlier. */
+  R.ratios = function (book, opts) {
+    var basis = R.basis(book, opts), asOf = opts.asOf, from = opts.from || U.addDays(U.addMonths(asOf, -12), 1);
+    var asOf2 = U.addMonths(asOf, -12), from2 = U.addMonths(from, -12);
+    var cur = { bs: bsFigures(book, basis, asOf), pl: plFigures(book, basis, from, asOf) }, prior = { bs: bsFigures(book, basis, asOf2), pl: plFigures(book, basis, from2, asOf2) };
+    var a = ratioSet(cur.bs, cur.pl), b = ratioSet(prior.bs, prior.pl);
+    a.forEach(function (r, i) { r.prior = b[i].value; });
+    return { basis: basis, asOf: asOf, from: from, asOf2: asOf2, from2: from2, ratios: a, cur: cur, prior: prior };
+  };
+  /** Working capital: current asset and liability accounts at two dates, net working capital and the cash conversion cycle. */
+  R.workingCapital = function (book, opts) {
+    var basis = R.basis(book, opts), asOf = opts.asOf, asOf2 = opts.asOf2 || U.addMonths(asOf, -12);
+    var A = bsFigures(book, basis, asOf), B = bsFigures(book, basis, asOf2);
+    var CA = ['bank', 'ar', 'oca'], CL = ['ap', 'cc', 'ocl'], by = {};
+    var put = function (f, k) { f.accounts.forEach(function (x) { if (CA.indexOf(x.type) < 0 && CL.indexOf(x.type) < 0) return; var r = by[x.accountId] = by[x.accountId] || { accountId: x.accountId, label: x.label, type: x.type, cur: 0, prior: 0 }; r[k] = x.amount; }); };
+    put(A, 'cur'); put(B, 'prior');
+    var rows = book.sortedAccounts().filter(function (a) { return by[a.id]; }).map(function (a) { var r = by[a.id]; r.change = r.cur - r.prior; r.current = CA.indexOf(r.type) >= 0 ? 'asset' : 'liability'; return r; });
+    var plA = plFigures(book, basis, U.addDays(U.addMonths(asOf, -12), 1), asOf), plB = plFigures(book, basis, U.addDays(U.addMonths(asOf2, -12), 1), asOf2);
+    var cycle = function (bs, pl) { var dso = daysOf(bs.by.ar, pl.revenue, pl.days), dpo = daysOf(bs.by.ap, pl.cogs + pl.expense, pl.days), dio = bs.inventory ? daysOf(bs.inventory, pl.cogs, pl.days) : 0;
+      return { dso: dso, dio: dio, dpo: dpo, ccc: dso === null || dpo === null || dio === null ? null : Math.round((dso + dio - dpo) * 10) / 10 }; };
+    return { basis: basis, asOf: asOf, asOf2: asOf2, rows: rows,
+      cur: { ca: A.currentAssets, cl: A.currentLiabilities, nwc: A.currentAssets - A.currentLiabilities, ratio: ratio(A.currentAssets, A.currentLiabilities), cycle: cycle(A, plA) },
+      prior: { ca: B.currentAssets, cl: B.currentLiabilities, nwc: B.currentAssets - B.currentLiabilities, ratio: ratio(B.currentAssets, B.currentLiabilities), cycle: cycle(B, plB) } };
+  };
+
+  /* ---------- Tax workpapers ---------- */
+  // Line numbers follow the 2025 forms; check them against the year's form before filing (as Book.TAX_FORMS).
+  var SCHL = [
+    ['cash', 'Cash', 'A'], ['ar', 'Trade notes and accounts receivable', 'A'], ['allow', 'Less allowance for bad debts', 'A'], ['inv', 'Inventories', 'A'], ['govt', 'U.S. government obligations', 'A'],
+    ['exempt', 'Tax-exempt securities', 'A'], ['oca', 'Other current assets', 'A'], ['loansTo', 'Loans to shareholders / partners', 'A'], ['mortg', 'Mortgage and real estate loans', 'A'], ['invest', 'Other investments', 'A'],
+    ['bldg', 'Buildings and other depreciable assets', 'A'], ['accum', 'Less accumulated depreciation', 'A'], ['deplete', 'Depletable assets (net)', 'A'], ['land', 'Land', 'A'],
+    ['intang', 'Intangible assets (amortizable only)', 'A'], ['amort', 'Less accumulated amortization', 'A'], ['oa', 'Other assets', 'A'],
+    ['ap', 'Accounts payable', 'L'], ['shortDebt', 'Mortgages, notes, bonds payable in less than 1 year', 'L'], ['ocl', 'Other current liabilities', 'L'], ['loansFrom', 'Loans from shareholders / partners', 'L'],
+    ['longDebt', 'Mortgages, notes, bonds payable in 1 year or more', 'L'], ['ol', 'Other liabilities', 'L'],
+    ['stock', 'Capital stock', 'E'], ['apic', 'Additional paid-in capital', 'E'], ['re', 'Retained earnings', 'E'], ['adjEq', 'Adjustments to shareholders’ equity', 'E'], ['treasury', 'Less cost of treasury stock', 'E'],
+    ['capital', 'Partners’ capital accounts', 'E']];
+  R.SCHEDULE_L = SCHL;
+  var SCHL_NO = {
+    '1120S': { cash: '1', ar: '2a', allow: '2b', inv: '3', govt: '4', exempt: '5', oca: '6', loansTo: '7', mortg: '8', invest: '9', bldg: '10a', accum: '10b', deplete: '11', land: '12', intang: '13a', amort: '13b', oa: '14', totalA: '15',
+      ap: '16', shortDebt: '17', ocl: '18', loansFrom: '19', longDebt: '20', ol: '21', stock: '22', apic: '23', re: '24', adjEq: '25', treasury: '26', totalLE: '27' },
+    '1120': { cash: '1', ar: '2a', allow: '2b', inv: '3', govt: '4', exempt: '5', oca: '6', loansTo: '7', mortg: '8', invest: '9', bldg: '10a', accum: '10b', deplete: '11', land: '12', intang: '13a', amort: '13b', oa: '14', totalA: '15',
+      ap: '16', shortDebt: '17', ocl: '18', loansFrom: '19', longDebt: '20', ol: '21', stock: '22', apic: '23', re: '25', adjEq: '26', treasury: '27', totalLE: '28' },
+    '1065': { cash: '1', ar: '2a', allow: '2b', inv: '3', govt: '4', exempt: '5', oca: '6', loansTo: '7a', mortg: '7b', invest: '8', bldg: '9a', accum: '9b', deplete: '10', land: '11', intang: '12a', amort: '12b', oa: '13', totalA: '14',
+      ap: '15', shortDebt: '16', ocl: '17', loansFrom: '19a', longDebt: '19b', ol: '20', capital: '21', totalLE: '22' }
+  };
+  var OWNER = /shareholder|stockholder|officer|owner|partner|member/;
+  /** Schedule L line for a balance-sheet account: a mapping saved as tax line "L:<key>" wins, otherwise a rule from type and name. */
+  R.scheduleLLine = function (book, a, form) {
+    var saved = (book.company.taxLines || {})[a.id];
+    if (saved && /^L:/.test(saved) && SCHL.some(function (l) { return l[0] === saved.slice(2); })) return { key: saved.slice(2), how: 'mapped' };
+    var n = a.name.toLowerCase(), re = book.sys('RE'), obe = book.sys('OBE'), undep = book.sys('UNDEP'), k;
+    var partnership = form === '1065' || form === '1040C';
+    switch (a.type) {
+      case 'bank': k = 'cash'; break;
+      case 'ar': k = 'ar'; break;
+      case 'oca': k = undep && a.id === undep.id ? 'cash' : /allowance|doubtful/.test(n) ? 'allow' : /inventor/.test(n) ? 'inv' : /loan|note|advance/.test(n) && OWNER.test(n) ? 'loansTo' : /treasury|u\.?s\.? gov/.test(n) ? 'govt' : 'oca'; break;
+      case 'fixed': k = /accum.*amort/.test(n) ? 'amort' : /accum/.test(n) ? 'accum' : /^land\b|\bland$/.test(n) ? 'land' : /goodwill|intangible|patent|trademark|copyright/.test(n) ? 'intang' : 'bldg'; break;
+      case 'oa': k = /accum.*amort/.test(n) ? 'amort' : /goodwill|intangible|patent|trademark|copyright|organization|start.?up/.test(n) ? 'intang' : /loan|note|advance/.test(n) && OWNER.test(n) ? 'loansTo' : /investment|securit/.test(n) ? 'invest' : 'oa'; break;
+      case 'ap': k = 'ap'; break;
+      case 'cc': k = 'ocl'; break;
+      case 'ocl': k = OWNER.test(n) && /loan|note|advance|due to/.test(n) ? 'loansFrom' : /note|loan|line of credit|mortgage|current portion/.test(n) ? 'shortDebt' : 'ocl'; break;
+      case 'ltl': k = OWNER.test(n) ? 'loansFrom' : /note|loan|mortgage|bond/.test(n) ? 'longDebt' : 'ol'; break;
+      case 'equity':
+        if (partnership) { k = 'capital'; break; }
+        k = re && a.id === re.id ? 're' : DIST_RE.test(n) ? 're' : /treasury/.test(n) ? 'treasury' : /paid.?in|apic|contribut|investment/.test(n) ? 'apic' : /stock/.test(n) ? 'stock' : obe && a.id === obe.id ? 're' : 'adjEq'; break;
+      default: k = '';
+    }
+    return { key: k, how: 'auto' };
+  };
+  /** Schedule L (balance sheets per books) at the beginning (day before the fiscal year starts) and end of the tax year ending asOf. */
+  R.scheduleL = function (book, opts) {
+    var basis = R.basis(book, opts), form = book.company.taxForm || '', asOf = opts.asOf, fys = fyStart(book, asOf), begin = U.addDays(fys, -1);
+    var nums = SCHL_NO[form] || SCHL_NO['1120S'], partnership = form === '1065' || form === '1040C', ent = R.entries(book, basis), re = book.sys('RE');
+    var dates = [begin, asOf], niTo = dates.map(function (d) { return R.netIncome(book, basis, null, d); });
+    var lines = {}; SCHL.forEach(function (l) { lines[l[0]] = { key: l[0], no: nums[l[0]] || '', label: l[1], side: l[2], amounts: [0, 0], accounts: [] }; });
+    var auto = 0;
+    book.sortedAccounts(function (a) { return S.isBS(a.type); }).forEach(function (a) {
+      var nat = S.TYPE[a.type].normal === 'D' ? 1 : -1;
+      var vals = dates.map(function (d, i) { var raw = at(ent, a.id, d), v = S.TYPE[a.type].cls === 'asset' ? raw : -raw; if (re && a.id === re.id) v += niTo[i]; return v; });
+      if (!vals[0] && !vals[1]) return;
+      var m = R.scheduleLLine(book, a, form); if (!m.key) return;
+      if (m.how === 'auto') auto++;
+      var L = lines[m.key]; L.amounts[0] += vals[0]; L.amounts[1] += vals[1]; L.accounts.push({ accountId: a.id, label: book.accountLabel(a.id), amounts: vals, how: m.how, normal: nat });
+    });
+    if (!re && (niTo[0] || niTo[1])) { var L = lines[partnership ? 'capital' : 're']; L.amounts[0] += niTo[0]; L.amounts[1] += niTo[1]; L.accounts.push({ accountId: '', label: 'Net income not yet closed', amounts: niTo.slice(), how: 'auto' }); }
+    var keys = SCHL.map(function (l) { return l[0]; }).filter(function (k) { return partnership ? ['stock', 'apic', 're', 'adjEq', 'treasury'].indexOf(k) < 0 : k !== 'capital'; });
+    var out = keys.map(function (k) { return lines[k]; });
+    var sum = function (side, i) { return U.sum(out.filter(function (l) { return l.side === side; }), function (l) { return l.amounts[i]; }); };
+    var totals = { assets: [sum('A', 0), sum('A', 1)], le: [sum('L', 0) + sum('E', 0), sum('L', 1) + sum('E', 1)] };
+    return { basis: basis, form: form, formLabel: Book.TAX_FORMS && Book.TAX_FORMS[form] ? Book.TAX_FORMS[form].label : 'No tax form chosen', applies: !!SCHL_NO[form],
+      dates: dates, lines: out, totals: totals, totalNos: { assets: nums.totalA, le: nums.totalLE }, autoMapped: auto,
+      balanced: [0, 1].map(function (i) { return totals.assets[i] === totals.le[i]; }) };
+  };
+
+  /**
+   * Book-to-tax differences for [from, to] (the tax year): the items VaultBook can identify from the books.
+   * Permanent: federal income tax expense, expenses mapped to "Not deductible", 50% of meals, entertainment, tax-exempt interest.
+   * Temporary: book vs. tax (MACRS) depreciation for assets with a separate tax method.
+   */
+  R.bookTax = function (book, opts) {
+    var basis = R.basis(book, opts), from = opts.from, to = opts.to, form = book.company.taxForm || '', map = book.company.taxLines || {}, ent = R.entries(book, basis);
+    var passThrough = form === '1120S' || form === '1065';
+    var ni = R.netIncome(book, basis, from, to), items = [];
+    var item = function (key, kind, dir, label, line) { var x = { key: key, kind: kind, dir: dir, label: label, line: line, amount: 0, accounts: [] }; items.push(x); return x; };
+    var fed = item('fedtax', 'permanent', 1, 'Federal income tax per books', { '1120': '2' });
+    var nded = item('nded', 'permanent', 1, 'Expenses mapped “Not deductible” (penalties, fines, political, other)', { '1120': '5', '1120S': '3', '1065': '4' });
+    var meals = item('meals', 'permanent', 1, 'Meals: 50% not deductible', { '1120': '5c', '1120S': '3b', '1065': '4b' });
+    var ent100 = item('ent', 'permanent', 1, 'Entertainment: not deductible', { '1120': '5c', '1120S': '3b', '1065': '4b' });
+    var depAdd = item('depAdd', 'temporary', 1, 'Book depreciation over tax depreciation', { '1120': '5a', '1120S': '3a', '1065': '4a' });
+    var exempt = item('exempt', 'permanent', -1, 'Tax-exempt interest income', { '1120': '7', '1120S': '5a', '1065': '6a' });
+    var depLess = item('depLess', 'temporary', -1, 'Tax depreciation over book depreciation', { '1120': '8a', '1120S': '6a', '1065': '7a' });
+    book.sortedAccounts(function (a) { return S.isPL(a.type); }).forEach(function (a) {
+      var raw = inRange(ent, a.id, from, to); if (!raw) return;
+      var n = a.name.toLowerCase(), exp = a.type === 'expense' || a.type === 'oe' || a.type === 'cogs', code = map[a.id] || '', label = book.accountLabel(a.id);
+      var add = function (it, amt) { if (amt) { it.amount += amt; it.accounts.push({ accountId: a.id, label: label, amount: amt }); } };
+      if (exp && /income tax/.test(n) && !/payroll|state/.test(n) && form === '1120') return add(fed, raw);
+      if (exp && passThrough && /charit|donat/.test(n)) return;   // charitable contributions are separately stated on Schedule K, not an M-1 item
+      if (exp && code === 'NDED') return add(nded, raw);
+      if (exp && (/meal/.test(n) || code === 'C24b')) return add(meals, Math.round(raw / 2));   // "Meals & Entertainment": treated as meals; split entertainment into its own account
+      if (exp && /entertain/.test(n)) return add(ent100, raw);
+      if (a.type === 'oi' && /tax.?exempt|municipal/.test(n)) return add(exempt, -raw);
+    });
+    var disposedIn = [];
+    (book.company.fixedAssets || []).forEach(function (a) {
+      if (!a.taxMethod) return;   // same method for book and tax: no difference
+      var inP = function (sch) { return U.sum(sch.filter(function (x) { return x.date >= from && x.date <= to; }), function (x) { return x.amount; }); };
+      var bk = inP(Book.depSchedule(a)), tx = inP(Book.depSchedule(Object.assign({}, a, { method: 'MACRS', macrsClass: a.taxClass, salvage: 0 })));
+      if (a.disposed && a.disposed >= from && a.disposed <= to) disposedIn.push(a.name);
+      var d = bk - tx, lab = a.name + ' (book ' + U.fmt(bk) + ', tax ' + U.fmt(tx) + ')';
+      if (d > 0) { depAdd.amount += d; depAdd.accounts.push({ assetId: a.id, label: lab, amount: d }); }
+      if (d < 0) { depLess.amount -= d; depLess.accounts.push({ assetId: a.id, label: lab, amount: -d }); }
+    });
+    var adds = U.sum(items.filter(function (x) { return x.dir > 0; }), function (x) { return x.amount; }), less = U.sum(items.filter(function (x) { return x.dir < 0; }), function (x) { return x.amount; });
+    var perm = U.sum(items.filter(function (x) { return x.kind === 'permanent'; }), function (x) { return x.dir * x.amount; }), temp = U.sum(items.filter(function (x) { return x.kind === 'temporary'; }), function (x) { return x.dir * x.amount; });
+    return { basis: basis, from: from, to: to, form: form, formLabel: Book.TAX_FORMS && Book.TAX_FORMS[form] ? Book.TAX_FORMS[form].label : 'No tax form chosen', netIncome: ni, items: items, disposedIn: disposedIn,
+      additions: adds, subtractions: less, permanent: perm, temporary: temp, taxableIncome: ni + adds - less };
+  };
+
+  /** Schedule M-1 layout of R.bookTax for the company's tax form (1120, 1120-S or 1065). */
+  R.scheduleM1 = function (book, opts) {
+    var bt = R.bookTax(book, opts), f = bt.form, it = {}; bt.items.forEach(function (x) { it[x.key] = x; });
+    var L = function (no, label, items, kind) { var amt = U.sum(items, function (x) { return x ? x.amount : 0; }); return { no: no, label: label, amount: amt, items: items.filter(function (x) { return x && x.amount; }), kind: kind || '' }; };
+    var lines;
+    if (f === '1120S') lines = [L('1', 'Net income (loss) per books', []), L('2', 'Income included on Schedule K not recorded on books this year', []), L('3a', 'Expenses recorded on books not included on Schedule K: depreciation', [it.depAdd]),
+      L('3b', 'Travel and entertainment (including nondeductible meals)', [it.meals, it.ent]), L('3', 'Other expenses not included on Schedule K', [it.nded]), L('4', 'Add lines 1 through 3', [], 'sum'),
+      L('5a', 'Income recorded on books not included on Schedule K: tax-exempt interest', [it.exempt]), L('6a', 'Deductions on Schedule K not charged against book income: depreciation', [it.depLess]),
+      L('7', 'Add lines 5 and 6', [], 'sum'), L('8', 'Income (loss) (Schedule K, line 18): line 4 less line 7', [], 'total')];
+    else if (f === '1065') lines = [L('1', 'Net income (loss) per books', []), L('2', 'Income included on Schedule K not recorded on books this year', []), L('3', 'Guaranteed payments (other than health insurance)', []),
+      L('4a', 'Expenses recorded on books not included on Schedule K: depreciation', [it.depAdd]), L('4b', 'Travel and entertainment (including nondeductible meals)', [it.meals, it.ent]), L('4', 'Other expenses not included on Schedule K', [it.nded]),
+      L('5', 'Add lines 1 through 4', [], 'sum'), L('6a', 'Income recorded on books not included on Schedule K: tax-exempt interest', [it.exempt]), L('7a', 'Deductions on Schedule K not charged against book income: depreciation', [it.depLess]),
+      L('8', 'Add lines 6 and 7', [], 'sum'), L('9', 'Income (loss) (Analysis of Net Income (Loss), line 1): line 5 less line 8', [], 'total')];
+    else lines = [L('1', 'Net income (loss) per books', []), L('2', 'Federal income tax per books', [it.fedtax]), L('3', 'Excess of capital losses over capital gains', []), L('4', 'Income subject to tax not recorded on books this year', []),
+      L('5a', 'Expenses recorded on books not deducted on this return: depreciation', [it.depAdd]), L('5b', 'Charitable contributions over the limit', []), L('5c', 'Travel and entertainment (including nondeductible meals)', [it.meals, it.ent]),
+      L('5', 'Other expenses not deducted on this return', [it.nded]), L('6', 'Add lines 1 through 5', [], 'sum'), L('7', 'Income recorded on books not included on this return: tax-exempt interest', [it.exempt]),
+      L('8a', 'Deductions on this return not charged against book income: depreciation', [it.depLess]), L('9', 'Add lines 7 and 8', [], 'sum'), L('10', 'Income (Form 1120, page 1, line 28): line 6 less line 9', [], 'total')];
+    lines[0].amount = bt.netIncome;
+    var first = lines.findIndex(function (x) { return x.kind === 'sum'; }), second = lines.findIndex(function (x, i) { return i > first && x.kind === 'sum'; });
+    lines[first].amount = U.sum(lines.slice(0, first), function (x) { return x.amount; });
+    lines[second].amount = U.sum(lines.slice(first + 1, second), function (x) { return x.amount; });
+    lines[lines.length - 1].amount = lines[first].amount - lines[second].amount;
+    return { basis: bt.basis, from: bt.from, to: bt.to, form: f, formLabel: bt.formLabel, applies: f === '1120' || f === '1120S' || f === '1065', lines: lines, bookTax: bt,
+      ties: lines[lines.length - 1].amount === bt.taxableIncome };
+  };
+
+  /** Schedule M-2 (per books): corporations analyse retained earnings, partnerships the partners' capital accounts. */
+  R.scheduleM2 = function (book, opts) {
+    var eq = R.equityChanges(book, opts), form = book.company.taxForm || '', partnership = form === '1065' || form === '1040C';
+    var sum = function (rows, k) { return U.sum(rows, function (r) { return r[k]; }); };
+    var lines;
+    if (partnership) {
+      var cap = eq.rows.filter(function (r) { return !r.distribution && !r.retained; }), dist = eq.rows.filter(function (r) { return r.distribution; }), re = eq.rows.filter(function (r) { return r.retained; });
+      lines = [['1', 'Balance at beginning of year', eq.totals.begin], ['2a', 'Capital contributed: cash and property', sum(cap, 'increases')], ['3', 'Net income (loss) per books', eq.netIncome],
+        ['4', 'Other increases', sum(dist, 'increases') + sum(re, 'increases')], ['5', 'Add lines 1 through 4', 0], ['6a', 'Distributions: cash and property', sum(dist, 'decreases')],
+        ['7', 'Other decreases', sum(cap, 'decreases') + sum(re, 'decreases')], ['8', 'Add lines 6 and 7', 0], ['9', 'Balance at end of year (line 5 less line 8)', 0]];
+      lines[4][2] = lines[0][2] + lines[1][2] + lines[2][2] + lines[3][2]; lines[7][2] = lines[5][2] + lines[6][2]; lines[8][2] = lines[4][2] - lines[7][2];
+      return { form: form, kind: 'capital', title: form === '1040C' ? 'Analysis of owner’s equity (Schedule C has no Schedule M-2)' : 'Schedule M-2: Analysis of Partners’ Capital Accounts', from: eq.from, to: eq.to, basis: eq.basis,
+        lines: lines.map(function (l) { return { no: l[0], label: l[1], amount: l[2] }; }), ending: eq.totals.end, ties: lines[8][2] === eq.totals.end };
+    }
+    // retained earnings per books = every equity account Schedule L puts on its retained-earnings line (Retained Earnings,
+    // distributions / dividends, Opening Balance Equity unless mapped elsewhere), so line 8 equals Schedule L
+    var onRE = function (r) { return r.retained || (r.accountId && book.accById[r.accountId] && R.scheduleLLine(book, book.accById[r.accountId], form || '1120S').key === 're'); };
+    var reRows = eq.rows.filter(function (r) { return onRE(r) && !r.distribution; }), dRows = eq.rows.filter(function (r) { return onRE(r) && r.distribution; });
+    var begin = sum(reRows, 'begin') + sum(dRows, 'begin'), end = sum(reRows, 'end') + sum(dRows, 'end');
+    lines = [['1', form === '1120S' ? 'Balance at beginning of tax year (retained earnings per books)' : 'Balance at beginning of year', begin], ['2', 'Net income (loss) per books', eq.netIncome],
+      ['3', 'Other increases', sum(reRows, 'increases') + sum(dRows, 'increases')], ['4', 'Add lines 1, 2 and 3', 0], ['5a', 'Distributions: cash and property', sum(dRows, 'decreases')],
+      ['6', 'Other decreases', sum(reRows, 'decreases')], ['7', 'Add lines 5 and 6', 0], ['8', 'Balance at end of year (line 4 less line 7)', 0]];
+    lines[3][2] = lines[0][2] + lines[1][2] + lines[2][2]; lines[6][2] = lines[4][2] + lines[5][2]; lines[7][2] = lines[3][2] - lines[6][2];
+    return { form: form, kind: 're', title: form === '1120S' ? 'Schedule M-2 workpaper: retained earnings per books (start of the AAA analysis)' : 'Schedule M-2: Analysis of Unappropriated Retained Earnings per Books',
+      from: eq.from, to: eq.to, basis: eq.basis, lines: lines.map(function (l) { return { no: l[0], label: l[1], amount: l[2] }; }), ending: end, ties: lines[7][2] === end,
+      accounts: reRows.concat(dRows).map(function (r) { return r.label; }) };
+  };
+
+  /**
+   * 1099-NEC/MISC reconciliation for a calendar year: everything paid to each vendor (bank and card), what the 1099
+   * summary reports, and why the rest is left out; flags vendors that may need a 1099 but are not marked, and missing TINs/W-9s.
+   */
+  R.recon1099 = function (book, opts) {
+    var year = String(opts.year), from = year + '-01-01', to = year + '-12-31';
+    var all = R.report1099(book, { year: year, includeAll: true }), flagged = R.report1099(book, { year: year });
+    var rep = {}; all.rows.forEach(function (r) { rep[r.contactId] = r; });
+    var by = {};
+    book.posted().forEach(function (t) {
+      if (t.date < from || t.date > to || ['check', 'expense', 'billPayment', 'vendorRefund'].indexOf(t.type) < 0) return;
+      var v = book.contactById[t.contactId]; if (!v || v.kind !== 'vendor') return;
+      var head = book.accById[t.accountId], card = head && head.type === 'cc', amt = t.type === 'vendorRefund' ? -t.total : t.total;
+      var r = by[v.id] = by[v.id] || { contactId: v.id, name: v.name, is1099: !!v.is1099, taxId: v.taxId || '', w9: !!v.w9OnFile, bank: 0, card: 0 };
+      if (card) r.card += amt; else r.bank += amt;
+    });
+    Object.keys(rep).forEach(function (id) { if (!by[id]) { var v = book.contactById[id]; by[id] = { contactId: id, name: v.name, is1099: !!v.is1099, taxId: v.taxId || '', w9: !!v.w9OnFile, bank: 0, card: 0 }; } });
+    var rows = Object.keys(by).map(function (id) {
+      var r = by[id], x = rep[id];
+      r.reportable = x ? x.total : 0; r.boxes = x ? x.boxes : {}; r.meets = !!(x && x.meets);
+      r.other = r.bank - r.reportable;   // paid from bank to accounts not mapped to a 1099 box (goods, materials, reimbursements)
+      r.issues = [];
+      if (r.is1099 && r.meets && !String(r.taxId).trim()) r.issues.push('No tax ID');
+      if (r.is1099 && r.meets && !r.w9) r.issues.push('No W-9 on file');
+      if (!r.is1099 && r.meets) r.issues.push('Not marked as a 1099 vendor but paid over the threshold to 1099 accounts');
+      return r;
+    }).filter(function (r) { return r.bank || r.card || r.reportable; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    var t = function (k, f) { return U.sum(rows.filter(f || function () { return true; }), function (r) { return r[k]; }); };
+    var flaggedTotal = t('reportable', function (r) { return r.is1099; });
+    return { year: year, rows: rows, totals: { bank: t('bank'), card: t('card'), reportable: t('reportable'), other: t('other'), flagged: flaggedTotal },
+      summaryTotal: flagged.total, ties: flaggedTotal === flagged.total, review: rows.filter(function (r) { return r.issues.length; }).length };
+  };
+
+  /* ---------- Banking and review ---------- */
+  function reconciledRefs(book, asOf) {
+    var set = {};
+    book.reconciliations.forEach(function (r) { if (!r.undone && r.statementDate <= asOf) (r.refs || []).forEach(function (x) { set[x.txnId + ':' + x.i] = r.statementDate; }); });
+    return set;
+  }
+  /** Outstanding checks/payments and deposits in transit per bank account at asOf (not cleared in a reconciliation dated on or before asOf). */
+  R.outstandingItems = function (book, opts) {
+    var asOf = opts.asOf, rec = reconciledRefs(book, asOf), only = opts.accountId || '';
+    var accts = book.sortedAccounts(function (a) { return (a.type === 'bank' || a.type === 'cc') && (!only || a.id === only); });
+    var out = accts.map(function (a) {
+      var checks = [], deposits = [];
+      book.posted().forEach(function (t) {
+        if (t.date > asOf) return;
+        (t.splits || []).forEach(function (s, i) {
+          if (s.accountId !== a.id || !s.amount || rec[t.id + ':' + i]) return;
+          var row = { t: t, i: i, date: t.date, type: S.TXN_TYPES[t.type].label, number: t.number || '', name: book.contactLabel ? book.contactLabel(s.contactId || t.contactId) : '', memo: s.memo || t.memo || '', amount: Math.abs(s.amount), days: U.daysBetween ? U.daysBetween(t.date, asOf) : Math.round((Date.parse(asOf) - Date.parse(t.date)) / 86400000) };
+          if (s.amount > 0) deposits.push(row); else checks.push(row);
+        });
+      });
+      var sort = function (x, y) { return x.date < y.date ? -1 : x.date > y.date ? 1 : 0; };
+      checks.sort(sort); deposits.sort(sort);
+      var last = book.reconciliations.filter(function (r) { return r.accountId === a.id && !r.undone && r.statementDate <= asOf; }).sort(function (x, y) { return x.statementDate < y.statementDate ? 1 : -1; })[0];
+      var balance = book.rawBalance(a.id, asOf), dep = U.sum(deposits, function (r) { return r.amount; }), chk = U.sum(checks, function (r) { return r.amount; });
+      return { accountId: a.id, label: book.accountLabel(a.id), type: a.type, bookBalance: balance, checks: checks, deposits: deposits, outstandingChecks: chk, depositsInTransit: dep,
+        expectedBank: balance - dep + chk, lastReconciled: last ? last.statementDate : '', lastStatementBalance: last ? last.endingBalance : null };
+    }).filter(function (x) { return x.checks.length || x.deposits.length || x.bookBalance; });
+    return { asOf: asOf, accounts: out };
+  };
+
+  /** Cash position: bank and Undeposited Funds balances, card balances owed, uncleared items, at asOf. */
+  R.cashPosition = function (book, opts) {
+    var asOf = opts.asOf, os = R.outstandingItems(book, { asOf: asOf }), osBy = {};
+    os.accounts.forEach(function (x) { osBy[x.accountId] = x; });
+    var undep = book.sys('UNDEP');
+    var rows = book.sortedAccounts(function (a) { return a.type === 'bank' || a.type === 'cc' || (undep && a.id === undep.id); }).map(function (a) {
+      var raw = book.rawBalance(a.id, asOf), o = osBy[a.id];
+      return { accountId: a.id, label: book.accountLabel(a.id), type: a.type, balance: a.type === 'cc' ? -raw : raw, depositsInTransit: o ? o.depositsInTransit : 0, outstanding: o ? o.outstandingChecks : 0, lastReconciled: o ? o.lastReconciled : '' };
+    }).filter(function (r) { return r.balance || r.depositsInTransit || r.outstanding; });
+    var cash = U.sum(rows.filter(function (r) { return r.type !== 'cc'; }), function (r) { return r.balance; }), cards = U.sum(rows.filter(function (r) { return r.type === 'cc'; }), function (r) { return r.balance; });
+    return { asOf: asOf, rows: rows, cash: cash, cards: cards, net: cash - cards };
+  };
+
+  /** Daily cash summary: opening cash, receipts, payments and closing cash per day (bank accounts and Undeposited Funds). */
+  R.dailyCash = function (book, opts) {
+    var from = opts.from, to = opts.to, basis = R.basis(book, opts), ent = R.entries(book, basis), days = {}, open = 0;
+    book.accounts.forEach(function (a) {
+      if (!cashAcc(book, a)) return;
+      open += at(ent, a.id, U.addDays(from, -1));
+      (ent[a.id] || []).forEach(function (e) {
+        var d = e.t.date; if (d < from || d > to) return;
+        var r = days[d] = days[d] || { date: d, receipts: 0, payments: 0, count: 0 };
+        if (e.s.amount > 0) r.receipts += e.s.amount; else r.payments -= e.s.amount; r.count++;
+      });
+    });
+    var bal = open, rows = Object.keys(days).sort().map(function (d) { var r = days[d]; r.opening = bal; bal += r.receipts - r.payments; r.closing = bal; return r; });
+    return { from: from, to: to, opening: open, closing: bal, receipts: U.sum(rows, function (r) { return r.receipts; }), payments: U.sum(rows, function (r) { return r.payments; }), rows: rows };
+  };
+
+  /** Bank and card accounts (and Undeposited Funds) with their last reconciliation, uncleared items and how stale they are. */
+  R.unreconciled = function (book, opts) {
+    var asOf = opts.asOf, os = R.outstandingItems(book, { asOf: asOf }), osBy = {}, undep = book.sys('UNDEP');
+    os.accounts.forEach(function (x) { osBy[x.accountId] = x; });
+    var monthEnd = U.monthEnd(U.addMonths(U.monthStart(asOf), -1));
+    var rows = book.sortedAccounts(function (a) { return (a.type === 'bank' || a.type === 'cc') && a.active !== false; }).map(function (a) {
+      var o = osBy[a.id] || { checks: [], deposits: [], lastReconciled: '' }, items = o.checks.concat(o.deposits);
+      var oldest = items.reduce(function (m, r) { return !m || r.date < m ? r.date : m; }, '');
+      var issues = [];
+      if (!o.lastReconciled && items.length) issues.push('Never reconciled');
+      else if (o.lastReconciled && o.lastReconciled < monthEnd) issues.push('Not reconciled through ' + U.fmtDate(monthEnd));
+      var stale = items.filter(function (r) { return r.days > 90; }).length;
+      if (stale) issues.push(stale + ' item' + (stale === 1 ? '' : 's') + ' uncleared over 90 days');
+      return { accountId: a.id, label: book.accountLabel(a.id), lastReconciled: o.lastReconciled || '', uncleared: items.length, unclearedAmount: U.sum(o.deposits, function (r) { return r.amount; }) - U.sum(o.checks, function (r) { return r.amount; }), oldest: oldest, issues: issues };
+    });
+    var und = null;
+    if (undep) {
+      var bal = book.rawBalance(undep.id, asOf);
+      if (bal) {
+        und = { accountId: undep.id, label: book.accountLabel(undep.id), balance: bal };
+      }
+    }
+    return { asOf: asOf, through: monthEnd, rows: rows, undeposited: und, problems: rows.filter(function (r) { return r.issues.length; }).length };
+  };
+
+  var SUSPENSE = /suspense|uncategori|ask (my|your|the) accountant|clearing|unclassified|unknown|miscellaneous|to be (classified|sorted)/i;
+  /** Suspense, clearing and uncategorized accounts with a balance or activity: what is waiting to be classified. */
+  R.suspense = function (book, opts) {
+    var asOf = opts.asOf, basis = R.basis(book, opts), ent = R.entries(book, basis), fys = fyStart(book, asOf);
+    var sysIds = {}; ['UNCAT_INC', 'UNCAT_EXP'].forEach(function (k) { var a = book.sys(k); if (a) sysIds[a.id] = 1; });
+    var rows = book.sortedAccounts(function (a) { return sysIds[a.id] || SUSPENSE.test(a.name); }).map(function (a) {
+      var pl = S.isPL(a.type), list = (ent[a.id] || []).filter(function (e) { return e.t.date <= asOf && (!pl || e.t.date >= fys); });
+      var raw = U.sum(list, function (e) { return e.s.amount; });
+      return { accountId: a.id, label: book.accountLabel(a.id), type: a.type, pl: pl, balance: book.normalSign(a) * raw, count: list.length, oldest: list.length ? list[0].t.date : '', from: pl ? fys : '' };
+    }).filter(function (r) { return r.balance || r.count; });
+    return { asOf: asOf, rows: rows, total: rows.length };
+  };
+
+  /** Transactions a reviewer should look at, each with the reasons it was picked. */
+  R.unusual = function (book, opts) {
+    var from = opts.from, to = opts.to, min = opts.minRound || 100000, cashIds = {}, revIds = {}, susp = {};
+    book.accounts.forEach(function (a) { if (cashAcc(book, a)) cashIds[a.id] = 1; if (a.type === 'income') revIds[a.id] = 1; if (SUSPENSE.test(a.name)) susp[a.id] = 1; });
+    ['UNCAT_INC', 'UNCAT_EXP'].forEach(function (k) { var a = book.sys(k); if (a) susp[a.id] = 1; });
+    // per-account amount statistics over the 12 months before `to`, for outliers
+    var stats = {}, yr = U.addDays(U.addMonths(to, -12), 1);
+    book.posted().forEach(function (t) { if (t.date < yr || t.date > to) return; (t.splits || []).forEach(function (s) { if (!s.amount || cashIds[s.accountId]) return; var x = stats[s.accountId] = stats[s.accountId] || { n: 0, sum: 0, sq: 0 }; var v = Math.abs(s.amount); x.n++; x.sum += v; x.sq += v * v; }); });
+    var rows = [];
+    book.posted().forEach(function (t) {
+      if (t.date < from || t.date > to) return;
+      var why = [], total = t.total || U.sum((t.splits || []).filter(function (s) { return s.amount > 0; }), function (s) { return s.amount; });
+      var dow = new Date(t.date + 'T12:00:00Z').getUTCDay();
+      if (total >= min && total % 100000 === 0 && ['journal', 'check', 'expense', 'transfer', 'deposit'].indexOf(t.type) >= 0) why.push('Round amount');
+      if ((dow === 0 || dow === 6) && ['journal', 'check', 'transfer'].indexOf(t.type) >= 0) why.push('Dated on a weekend');
+      if (t.type === 'journal' && !t.disposal && !t.voidOf && (t.splits || []).some(function (s) { return cashIds[s.accountId]; })) why.push('Journal entry to cash');
+      if (t.type === 'journal' && !t.voidOf && (t.splits || []).some(function (s) { return revIds[s.accountId]; })) why.push('Journal entry to income');
+      if ((t.splits || []).some(function (s) { return susp[s.accountId] && s.amount; })) why.push('Posted to a suspense or uncategorized account');
+      if (['check', 'expense'].indexOf(t.type) >= 0 && !t.contactId && total >= 50000) why.push('Payment with no payee');
+      (t.splits || []).some(function (s) {
+        var x = stats[s.accountId]; if (!x || x.n < 10 || cashIds[s.accountId]) return false;
+        var mean = x.sum / x.n, sd = Math.sqrt(Math.max(0, x.sq / x.n - mean * mean)), v = Math.abs(s.amount);
+        if (sd && v > mean + 3 * sd && v >= 50000) { why.push('Unusually large for ' + book.accountLabel(s.accountId)); return true; }
+        return false;
+      });
+      if (why.length) rows.push({ t: t, date: t.date, type: S.TXN_TYPES[t.type].label, number: t.number || '', name: t.contactId && book.contactById[t.contactId] ? book.contactById[t.contactId].name : '', memo: t.memo || '', amount: total, reasons: why });
+    });
+    rows.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    var count = {}; rows.forEach(function (r) { r.reasons.forEach(function (w) { var k = /^Unusually large/.test(w) ? 'Unusually large for its account' : w; count[k] = (count[k] || 0) + 1; }); });
+    return { from: from, to: to, rows: rows, byReason: count };
+  };
+
+  /** Possible duplicates: same type, same name and same amount within opts.days (7) days; bills also by vendor + bill number. */
+  R.duplicates = function (book, opts) {
+    var from = opts.from, to = opts.to, days = +opts.days || 7, vendorOnly = opts.scope === 'vendor';
+    var VENDOR = ['bill', 'billPayment', 'check', 'expense'];
+    var list = book.posted().filter(function (t) { return t.date >= from && t.date <= to && t.total && (!vendorOnly || VENDOR.indexOf(t.type) >= 0) && ['transfer', 'journal'].indexOf(t.type) < 0; })
+      .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    var groups = [], seen = {};
+    var diff = function (a, b) { return Math.abs(Date.parse(b) - Date.parse(a)) / 86400000; };
+    list.forEach(function (t, i) {
+      if (seen[t.id]) return;
+      var g = [t];
+      for (var j = i + 1; j < list.length && diff(t.date, list[j].date) <= days; j++) {
+        var u = list[j];
+        if (!seen[u.id] && u.type === t.type && (u.contactId || '') === (t.contactId || '') && u.total === t.total) g.push(u);
+      }
+      if (g.length > 1) { g.forEach(function (x) { seen[x.id] = 1; }); groups.push({ reason: 'Same type, name and amount within ' + days + ' days', txns: g }); }
+    });
+    var byNo = {};
+    book.posted().forEach(function (t) { if (t.type !== 'bill' || !t.number || t.date > to) return; var k = t.contactId + '|' + String(t.number).trim().toLowerCase(); (byNo[k] = byNo[k] || []).push(t); });
+    Object.keys(byNo).forEach(function (k) { var g = byNo[k]; if (g.length > 1 && g.some(function (t) { return t.date >= from; }) && !g.every(function (t) { return seen[t.id]; })) groups.push({ reason: 'Same vendor and bill number', txns: g }); });
+    groups.forEach(function (g) { g.amount = g.txns[0].total; g.name = book.contactById[g.txns[0].contactId] ? book.contactById[g.txns[0].contactId].name : ''; g.type = S.TXN_TYPES[g.txns[0].type].label; });
+    return { from: from, to: to, days: days, scope: vendorOnly ? 'vendor' : 'all', groups: groups, count: groups.length };
+  };
+
+  var CONTRA = /accum|allowance|doubtful|draw|distribut|dividend|treasury|discount|return|refund|contra/i;
+  /** Balances on the wrong side: accounts, customers with credit balances, vendors with debit balances, items below zero. */
+  R.negativeBalances = function (book, opts) {
+    var asOf = opts.asOf, basis = R.basis(book, opts), tb = R.trialBalance(book, { asOf: asOf, basis: basis });
+    var accounts = tb.rows.filter(function (r) { var raw = r.debit - r.credit, normal = S.TYPE[r.type].normal === 'D' ? 1 : -1; return raw * normal < 0 && !CONTRA.test(r.label); })
+      .map(function (r) { return { accountId: r.accountId, label: r.label, type: S.TYPE[r.type].label, balance: S.TYPE[r.type].normal === 'D' ? r.debit - r.credit : r.credit - r.debit }; });
+    var ar = R.aging(book, { kind: 'customer', asOf: asOf }), ap = R.aging(book, { kind: 'vendor', asOf: asOf });
+    var customers = ar.rows.filter(function (r) { return r.total < 0; }).map(function (r) { return { contactId: r.contactId, name: r.name, balance: r.total }; });
+    var vendors = ap.rows.filter(function (r) { return r.total < 0; }).map(function (r) { return { contactId: r.contactId, name: r.name, balance: r.total }; });
+    var items = [];
+    if (R.inventoryValuation) { try { items = (R.inventoryValuation(book, { asOf: asOf }).rows || []).filter(function (r) { return r.qty < 0; }).map(function (r) { return { itemId: r.itemId, name: r.name, qty: r.qty, value: r.value }; }); } catch (e) { items = []; } }
+    return { asOf: asOf, accounts: accounts, customers: customers, vendors: vendors, items: items, count: accounts.length + customers.length + vendors.length + items.length };
+  };
+
+  /** Posted spending and journal entries in the period with no attachment (receipt, bill, support) at or over opts.min (default $75). */
+  R.missingDocs = function (book, opts) {
+    var from = opts.from, to = opts.to, min = opts.min === undefined || opts.min === '' ? 7500 : +opts.min, has = {};
+    (book.attachments || []).forEach(function (a) { if (!a.deleted) has[a.ownerId] = 1; });
+    var TYPES = ['bill', 'check', 'expense', 'ccCredit', 'vendorCredit', 'journal', 'deposit'];
+    var rows = book.posted().filter(function (t) { return t.date >= from && t.date <= to && TYPES.indexOf(t.type) >= 0 && !has[t.id] && !t.voidOf && (t.total || 0) >= min; }).map(function (t) {
+      var why = ['No attachment'];
+      if (t.type === 'journal' && !String(t.memo || '').trim()) why.push('Journal entry with no memo');
+      if (['check', 'expense'].indexOf(t.type) >= 0 && !t.contactId) why.push('No payee');
+      return { t: t, date: t.date, type: S.TXN_TYPES[t.type].label, number: t.number || '', name: t.contactId && book.contactById[t.contactId] ? book.contactById[t.contactId].name : '', memo: t.memo || '', amount: t.total || 0, reasons: why };
+    }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    return { from: from, to: to, min: min, rows: rows, total: U.sum(rows, function (r) { return r.amount; }) };
+  };
+
+  var AUDIT_LABEL = { create: 'Created', edit: 'Changed', void: 'Voided', delete: 'Deleted', reconcile: 'Reconciled', close: 'Closing date', 'create-account': 'Account created', 'edit-account': 'Account changed' };
+  /** Audit trail: every logged change in the period (by when it happened), with the hash-chain check. */
+  R.auditTrail = function (book, opts) {
+    var from = opts.from || '0000-01-01', to = opts.to || '9999-12-31', act = opts.action || '';
+    var rows = book.audit.filter(function (a) { var d = String(a.ts).slice(0, 10); return d >= from && d <= to && (!act || a.action === act); }).map(function (a) {
+      var t = a.txnId ? book.txById[a.txnId] : null;
+      return { id: a.id, ts: a.ts, action: a.action, label: AUDIT_LABEL[a.action] || String(a.action || '').replace(/-/g, ' '), summary: a.summary || '', t: t, txnId: a.txnId || '', date: t ? t.date : (a.before && a.before.date) || '', amount: t ? t.total : a.before ? a.before.total : null };
+    }).sort(function (a, b) { return a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0; });
+    var actions = {}; book.audit.forEach(function (a) { actions[a.action] = 1; });
+    var chain = book.verifyAudit ? book.verifyAudit() : null;
+    return { from: from, to: to, action: act, rows: rows, actions: Object.keys(actions).sort(), chain: chain };
+  };
+
+  /** Chart-of-accounts problems a reviewer fixes before statements and returns are trusted. */
+  R.mappingExceptions = function (book, opts) {
+    var asOf = opts.asOf, basis = R.basis(book, opts), form = book.company.taxForm || '', map = book.company.taxLines || {}, out = [];
+    var tb = R.trialBalance(book, { asOf: asOf, basis: basis }), hasBal = {}; tb.rows.forEach(function (r) { hasBal[r.accountId] = r.debit - r.credit; });
+    var ent = R.entries(book, basis), fys = fyStart(book, asOf);
+    var add = function (a, issue, fix) { out.push({ accountId: a.id, label: book.accountLabel(a.id), type: S.TYPE[a.type].label, issue: issue, fix: fix }); };
+    var nums = {};
+    book.accounts.forEach(function (a) { if (a.number) (nums[a.number] = nums[a.number] || []).push(a); });
+    book.sortedAccounts().forEach(function (a) {
+      var activity = S.isPL(a.type) ? inRange(ent, a.id, fys, asOf) : hasBal[a.id] || 0;
+      if (form && S.isPL(a.type) && activity && !map[a.id]) add(a, 'No income tax line (' + form + ')', '#/taxlines');
+      if (S.isBS(a.type) && (hasBal[a.id] || 0) && form && SCHL_NO[form]) { var m = R.scheduleLLine(book, a, form); if (m.how === 'auto' && ['oca', 'oa', 'ocl', 'ol', 'adjEq'].indexOf(m.key) >= 0) add(a, 'Schedule L line picked by default: ' + (SCHL.filter(function (l) { return l[0] === m.key; })[0] || ['', m.key])[1], '#/taxlines'); }
+      if (a.active === false && (hasBal[a.id] || 0)) add(a, 'Inactive account with a balance of ' + U.fmt(Math.abs(hasBal[a.id]), { symbol: true }), '#/accounts');
+      if (!a.number && book.accounts.some(function (x) { return x.number; })) add(a, 'No account number', '#/accounts');
+      if (a.number && nums[a.number].length > 1) add(a, 'Account number ' + a.number + ' used more than once', '#/accounts');
+      if (a.parentId && book.accById[a.parentId] && S.TYPE[book.accById[a.parentId].type].cls !== S.TYPE[a.type].cls) add(a, 'Sub-account of a different kind of account', '#/accounts');
+    });
+    var obe = book.sys('OBE');
+    if (obe && hasBal[obe.id]) add(obe, 'Opening Balance Equity is not zero (' + U.fmt(Math.abs(hasBal[obe.id]), { symbol: true }) + '); close it to Retained Earnings or capital', '#/accounts');
+    if (!form) out.unshift({ accountId: '', label: '(company)', type: '', issue: 'No income tax form chosen, so tax lines and Schedule L cannot be checked', fix: '#/taxlines' });
+    return { asOf: asOf, form: form, rows: out };
+  };
+
+  /* ---------- Fixed assets ---------- */
+  /** Depreciation schedule: each asset's book (and tax, where different) depreciation for every year of its life. */
+  R.depreciationSchedule = function (book, opts) {
+    var asOf = opts.asOf, year = +asOf.slice(0, 4);
+    var assets = (book.company.fixedAssets || []).map(function (a) {
+      var sch = Book.depSchedule(a), byYear = {};
+      sch.forEach(function (x) { var y = x.date.slice(0, 4); byYear[y] = (byYear[y] || 0) + x.amount; });
+      var taxA = a.taxMethod ? Object.assign({}, a, { method: 'MACRS', macrsClass: a.taxClass, salvage: 0 }) : null, taxBy = {};
+      if (taxA) Book.depSchedule(taxA).forEach(function (x) { var y = x.date.slice(0, 4); taxBy[y] = (taxBy[y] || 0) + x.amount; });
+      var acc = 0, years = Object.keys(byYear).sort().map(function (y) { acc += byYear[y]; return { year: y, amount: byYear[y], accumulated: acc, bookValue: a.cost - acc, tax: taxA ? taxBy[y] || 0 : null }; });
+      return { assetId: a.id, name: a.name, inService: a.inService, cost: a.cost, salvage: a.salvage || 0, method: a.method, disposed: a.disposed || '', years: years,
+        thisYear: byYear[String(year)] || 0, recorded: book.depreciationRecorded(a.id, asOf) };
+    }).sort(function (x, y) { return x.inService < y.inService ? -1 : 1; });
+    return { asOf: asOf, year: String(year), assets: assets, thisYear: U.sum(assets, function (a) { return a.thisYear; }) };
+  };
+  /** Fixed asset rollforward for [from, to]: cost and accumulated depreciation, beginning + additions − disposals = ending. */
+  R.assetRollforward = function (book, opts) {
+    var from = opts.from, to = opts.to, before = U.addDays(from, -1);
+    var rows = (book.company.fixedAssets || []).map(function (a) {
+      var gb = book.disposalOf(a, before), ge = book.disposalOf(a, to);
+      var costBegin = a.inService <= before && !gb ? a.cost : 0, add = a.inService >= from && a.inService <= to ? a.cost : 0, disp = !gb && ge ? a.cost : 0;
+      var accBegin = gb ? 0 : book.depreciationRecorded(a.id, before), accAtDisp = ge && !gb ? book.depreciationRecorded(a.id, ge.date) : 0;
+      var accEnd = ge ? 0 : book.depreciationRecorded(a.id, to), dep = accEnd + accAtDisp - accBegin;
+      return { assetId: a.id, name: a.name, inService: a.inService, disposed: ge ? ge.date : '', costBegin: costBegin, additions: add, disposals: disp, costEnd: costBegin + add - disp,
+        accBegin: accBegin, depreciation: dep, accDisposals: accAtDisp, accEnd: accEnd, nbvEnd: costBegin + add - disp - accEnd };
+    }).filter(function (r) { return r.costBegin || r.additions || r.disposals || r.accBegin || r.depreciation; })
+      .filter(function (r) { return opts.only === 'additions' ? r.additions : opts.only === 'disposals' ? r.disposals : true; })
+      .sort(function (x, y) { return x.inService < y.inService ? -1 : 1; });
+    var t = function (k) { return U.sum(rows, function (r) { return r[k]; }); };
+    var totals = {}; ['costBegin', 'additions', 'disposals', 'costEnd', 'accBegin', 'depreciation', 'accDisposals', 'accEnd', 'nbvEnd'].forEach(function (k) { totals[k] = t(k); });
+    var reg = R.fixedAssets ? R.fixedAssets(book, { asOf: to }).reconcile : null;
+    return { from: from, to: to, only: opts.only || '', rows: rows, totals: totals, register: reg };
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+;
 /* == js/db.js == */
 /* OfflineBooks US — IndexedDB storage.
  * Registry database "OfflineBooksUS" lists companies; each company lives in its own
@@ -17151,6 +18133,19 @@
   };
 
   /* ---------- tax lines ---------- */
+  /** 1.69: balance sheet accounts → Schedule L line (stored in taxLines as "L:<line>"; blank = picked from type and name). */
+  function schedL(b, form, map) {
+    if (!R.scheduleLLine || !R.SCHEDULE_L) return '';
+    const accs = b.sortedAccounts((a) => OB.schema.isBS(a.type) && (a.active || map[a.id]));
+    const partnership = form === '1065' || form === '1040C';
+    const lines = R.SCHEDULE_L.filter((l) => partnership ? ['stock', 'apic', 're', 'adjEq', 'treasury'].indexOf(l[0]) < 0 : l[0] !== 'capital');
+    const label = (k) => (R.SCHEDULE_L.find((l) => l[0] === k) || ['', k])[1];
+    return `<div class="card-head" id="tl-schl"><h2>Schedule L: balance sheet accounts</h2><a class="btn small" href="#/report/schl">Schedule L report</a></div>
+      <table class="data compact" data-testid="taxlines-schl"><thead><tr><th>Account</th><th>Type</th><th>Schedule L line</th></tr></thead><tbody>
+      ${accs.map((a) => { const auto = R.scheduleLLine(b, Object.assign({}, a), form), cur = map[a.id] && /^L:/.test(map[a.id]) ? map[a.id] : '';
+        const autoKey = (b.company.taxLines || {})[a.id] && cur ? R.scheduleLLine({ company: { taxLines: {} }, sys: b.sys.bind(b) }, a, form).key : auto.key;
+        return `<tr><td>${esc(b.accountLabel(a.id))}</td><td>${esc(OB.schema.TYPE[a.type].label)}</td><td><select data-tl="${esc(a.id)}" aria-label="Schedule L line for ${esc(a.name)}"><option value="">Automatic: ${esc(label(autoKey))}</option>${lines.map((l) => `<option value="L:${l[0]}"${cur === 'L:' + l[0] ? ' selected' : ''}>${esc(l[1])}</option>`).join('')}</select></td></tr>`; }).join('')}</tbody></table>`;
+  }
   routes.taxlines = (el) => {
     const b = UI.book, Book = OB.Book, co = b.company, form = co.taxForm || '', def = Book.TAX_FORMS[form], map = co.taxLines || {};
     const accs = b.sortedAccounts((a) => ['income', 'oi', 'cogs', 'expense', 'oe'].indexOf(a.type) >= 0 && (a.active || map[a.id]));
@@ -17161,6 +18156,7 @@
         ${def ? `<div class="card-head"><h2>Map each income and expense account to a line</h2><button type="button" class="btn small" id="tl-suggest" data-testid="tl-suggest">Suggest from account names</button></div>
         <table class="data compact"><thead><tr><th>Account</th><th>Type</th><th>Tax line</th></tr></thead><tbody>
           ${accs.map((a) => `<tr><td>${esc(b.accountLabel(a.id))}</td><td>${esc(OB.schema.TYPE[a.type].label)}</td><td><select data-tl="${esc(a.id)}" aria-label="Tax line for ${esc(a.name)}"><option value="">— Not mapped —</option>${def.lines.map((l) => `<option value="${l[0]}"${map[a.id] === l[0] ? ' selected' : ''}>${esc(l[1])}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
+        ${schedL(b, form, map)}
         <p class="muted small">Line numbers follow the 2025 forms — check them against the year's form. The Income Tax Summary totals each line for your accountant or tax software; the CSV lists each account under its line.</p>` : '<p class="muted">Choose the return your business files to map accounts to its lines.</p>'}
         <div class="form-actions"><button type="submit" class="btn primary" data-key="s">Save tax lines</button></div></form>`, 'Map accounts to income tax return lines.');
     const f = el.querySelector('#tl');
@@ -18652,35 +19648,90 @@
   const reportHref = (k) => { const d = REPORTS[k]; return d.href ? d.href : d.alias ? '#/report/' + d.alias[0] + '?' + UI.qs(d.alias[1]) : '#/report/' + k; };
   UI.reportHref = reportHref;
   UI.savedReportHref = (x) => x.report === 'builder' ? '#/builder/' + encodeURIComponent(x.id) : x.report === 'designer' ? '#/designer/' + encodeURIComponent(x.id) : '#/report/' + x.report + '?' + UI.qs(Object.assign({}, x.params, { saved: x.id }));
-  routes.reports = (el) => {
-    const b = UI.book, groups = {};
-    Object.keys(REPORTS).forEach((k) => { if (!REPORTS[k].hidden && (!REPORTS[k].feature || b.feature(REPORTS[k].feature))) (groups[REPORTS[k].group] = groups[REPORTS[k].group] || []).push(k); });
+  /* ---------- Reports Center (1.69): reports by business area, search, favorites, recent, saved views ---------- */
+  const Cat = OB.reportCatalog;
+  const favKey = () => 'reportFavs:' + UI.book.company.id, recKey = () => 'reportRecent:' + UI.book.company.id;
+  UI.reportFavs = () => OB.prefs.get(favKey()) || [];
+  UI.toggleReportFav = (id) => { const f = UI.reportFavs(), i = f.indexOf(id); if (i >= 0) f.splice(i, 1); else f.push(id); OB.prefs.set(favKey(), f); return i < 0; };
+  /** Catalog entries the company can open (features on; merged duplicates shown once). */
+  UI.reportEntries = () => Cat.ENTRIES.filter((e) => e.status !== 'same' && (!e.feature || UI.book.feature(e.feature)) && (e.status === 'planned' || !e.target.r || REPORTS[e.target.r]));
+  UI.reportEntryHref = (e) => Cat.href(e, reportHref);
+  const entryDesc = (e) => {
+    const t = e.target, base = t.r && REPORTS[t.r] ? REPORTS[t.r].desc : '';
+    if (t.defer) return t.defer;
+    if (t.b) return e.note || ('Transaction lines: ' + (Cat.BUILDER[t.b].title || e.title) + '. Change columns, filters and grouping, then save it.');
+    return [e.note, t.p ? '' : base].filter(Boolean).join(' ') || base;
+  };
+  /** Remember a report the user opened (most recent first, 8 kept). */
+  UI.noteRecentReport = (hash, title) => { const r = (OB.prefs.get(recKey()) || []).filter((x) => x.hash !== hash && (x.hash.split('?')[0] !== hash.split('?')[0] || x.title !== title)); r.unshift({ hash, title }); OB.prefs.set(recKey(), r.slice(0, 8)); };
+  routes.reports = (el, r) => {
+    const b = UI.book, params = (r && r.params) || {}, entries = UI.reportEntries(), favs = UI.reportFavs();
+    const cats = [{ id: 'fav', title: 'Favorites' }, { id: 'mine', title: 'My reports' }].concat(Cat.SECTIONS.map((s) => ({ id: s.id, title: s.title, desc: s.desc })));
+    const live = (id) => entries.filter((e) => e.section === id && e.status !== 'planned');
+    let cat = params.cat && cats.some((c) => c.id === params.cat) ? params.cat : (favs.length ? 'fav' : 'fs');
     const mine = b.savedReports();
-    const myHtml = `<section class="card my-reports"><div class="card-head"><h2>My reports</h2><a class="btn small" href="#/builder">+ New custom report</a></div>
-      ${mine.length ? `<table class="data compact"><thead><tr><th>Name</th><th>Based on</th><th>Last saved</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${mine.map((x) => `<tr>
+    const row = (e) => {
+      const href = UI.reportEntryHref(e), fav = favs.indexOf(e.id) >= 0, based = Cat.basedOn(e, REPORTS);
+      return `<li class="rc-item" data-id="${esc(e.id)}"><button type="button" class="rc-star${fav ? ' on' : ''}" data-fav="${esc(e.id)}" aria-pressed="${fav}" aria-label="${fav ? 'Remove from' : 'Add to'} favorites: ${esc(e.title)}" title="${fav ? 'Remove from favorites' : 'Add to favorites'}">${fav ? '★' : '☆'}</button>
+        <a href="${esc(href)}" data-recent="${esc(e.title)}"><strong>${esc(e.title)}</strong>${e.aka.length ? ` <span class="muted small">(also: ${esc(e.aka.join(', '))})</span>` : ''}<span>${esc(entryDesc(e))}</span>${based ? `<span class="rc-tag">${esc(based)}</span>` : ''}</a></li>`;
+    };
+    const planned = (list) => list.length ? `<details class="rc-planned"><summary>Planned, not available yet (${list.length})</summary><ul class="rc-plan-list">${list.map((e) => `<li><strong>${esc(e.title)}</strong> <span class="muted small">${esc(e.target.defer)}</span></li>`).join('')}</ul></details>` : '';
+    const panel = () => {
+      if (cat === 'fav') {
+        const list = favs.map((id) => entries.find((e) => e.id === id)).filter(Boolean);
+        const recent = (OB.prefs.get(recKey()) || []);
+        return `<h2>Favorites</h2>${list.length ? `<ul class="report-links rc-list">${list.map(row).join('')}</ul>` : '<p class="muted">Press ☆ next to any report to keep it here.</p>'}
+          ${recent.length ? `<h2>Recently opened</h2><ul class="report-links rc-recent">${recent.map((x) => `<li><a href="${esc(x.hash)}"><strong>${esc(x.title)}</strong></a></li>`).join('')}</ul>` : ''}`;
+      }
+      if (cat === 'mine') return `<div class="my-reports"><div class="card-head"><h2>My reports</h2><a class="btn small" href="#/builder">+ New custom report</a></div>
+        ${mine.length ? `<table class="data compact"><thead><tr><th>Name</th><th>Based on</th><th>Last saved</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${mine.map((x) => `<tr>
         <td><a href="${esc(UI.savedReportHref(x))}">${esc(x.name)}</a></td><td>${esc(x.report === 'builder' ? 'Custom report builder' : x.report === 'designer' ? 'Statement designer' : (REPORTS[x.report] || { title: x.report }).title)}</td><td>${esc(new Date(x.updatedAt || x.createdAt).toLocaleDateString())}</td>
         <td class="actions-cell"><button type="button" class="btn ghost small" data-rn="${esc(x.id)}">Rename</button><button type="button" class="btn ghost small" data-rm="${esc(x.id)}">Delete</button></td></tr>`).join('')}</tbody></table>`
-      : '<p class="muted">Customize any report and choose <strong>Save as</strong> — or build one from scratch — and it appears here.</p>'}</section>`;
-    el.innerHTML = UI.page('Reports', '<button type="button" class="btn primary" id="rp-workbook" data-testid="export-workbook" data-key="w">Export financial workbook</button><a class="btn" href="#/designer">Statement designer</a><a class="btn" href="#/builder">Custom report builder</a>', `<div class="toolbar rp-find"><input type="search" id="rp-filter" placeholder="Find a report by name or what it shows" aria-label="Find a report" data-testid="rp-filter"><span class="muted small" id="rp-count" aria-live="polite"></span></div>` + myHtml + `<div class="report-groups">${Object.keys(groups).map((g) => `<section class="card" data-rgroup><h2>${esc(g)}</h2><ul class="report-links">
-      ${groups[g].map((k) => `<li><a href="${esc(reportHref(k))}" title="${esc(REPORTS[k].desc)}"><strong>${esc(REPORTS[k].title)}</strong><span>${esc(REPORTS[k].desc)}</span></a></li>`).join('')}</ul></section>`).join('')}</div>`,
-    'Every figure is calculated from your posted transactions. Click amounts to see the transactions behind them.');
-    el.querySelector('#rp-workbook').addEventListener('click', () => UI.exportWorkbook());
-    // about 30 reports: typing narrows the list, and groups with no match drop out
-    const flt = el.querySelector('#rp-filter'), cnt = el.querySelector('#rp-count');
-    flt.addEventListener('input', () => {
-      const q = flt.value.trim().toLowerCase(); let n = 0;
-      el.querySelectorAll('.report-links li').forEach((li) => { const hit = !q || li.textContent.toLowerCase().indexOf(q) >= 0; li.hidden = !hit; if (hit) n++; });
-      el.querySelectorAll('[data-rgroup]').forEach((sec) => { sec.hidden = !!q && !sec.querySelector('li:not([hidden])'); });
-      cnt.textContent = q ? (n ? n + ' report' + (n === 1 ? '' : 's') : 'No report matches. Try another word.') : '';
+        : '<p class="muted">Open any report and choose <strong>Save view</strong> (or Save customization on a statement), or build one from scratch, and it appears here.</p>'}</div>`;
+      const s = Cat.section(cat), list = live(cat);
+      return `<h2>${esc(s.title)}</h2><p class="muted small">${esc(s.desc)}</p><ul class="report-links rc-list">${list.map(row).join('')}</ul>${planned(entries.filter((e) => e.section === cat && e.status === 'planned'))}`;
+    };
+    el.innerHTML = UI.page('Reports', '<button type="button" class="btn primary" id="rp-workbook" data-testid="export-workbook" data-key="w">Export financial workbook</button><a class="btn" href="#/designer">Statement designer</a><a class="btn" href="#/builder">Custom report builder</a>',
+      `<div class="toolbar rp-find"><input type="search" id="rp-filter" placeholder="Find a report by name or what it shows" aria-label="Find a report" data-testid="rp-filter" value="${esc(params.q || '')}"><span class="muted small" id="rp-count" aria-live="polite"></span></div>
+      <div class="rc-layout"><nav class="rc-cats" aria-label="Report categories">${cats.map((c) => `<button type="button" class="rc-cat" data-cat="${c.id}" aria-current="${c.id === cat}">${esc(c.title)}<span class="rc-n">${c.id === 'fav' ? favs.length : c.id === 'mine' ? mine.length : live(c.id).length}</span></button>`).join('')}</nav>
+      <section class="card rc-panel" id="rc-panel" data-testid="rc-panel" aria-live="polite"></section></div>`,
+      'Reports are grouped by business area. Every figure comes from your posted transactions; click amounts to see the transactions behind them.');
+    const pane = el.querySelector('#rc-panel'), flt = el.querySelector('#rp-filter'), cnt = el.querySelector('#rp-count');
+    const draw = () => {
+      const q = flt.value.trim();
+      if (q) {
+        const hits = Cat.search(q, entries);
+        const byS = Cat.SECTIONS.map((s) => [s, hits.filter((e) => e.section === s.id && e.status !== 'planned')]).filter((x) => x[1].length);
+        const plan = hits.filter((e) => e.status === 'planned');
+        const n = hits.length - plan.length;
+        cnt.textContent = n ? n + ' report' + (n === 1 ? '' : 's') : 'No report matches. Try another word.';
+        pane.innerHTML = byS.map(([s, l]) => `<h2>${esc(s.title)}</h2><ul class="report-links rc-list">${l.map(row).join('')}</ul>`).join('') + planned(plan);
+      } else { cnt.textContent = ''; pane.innerHTML = panel(); }
+      el.querySelectorAll('.rc-cat').forEach((x) => x.setAttribute('aria-current', String(!q && x.dataset.cat === cat)));
+      bindPane();
+    };
+    const bindPane = () => {
+      pane.querySelectorAll('[data-fav]').forEach((x) => x.addEventListener('click', () => { const on = UI.toggleReportFav(x.dataset.fav); UI.toast(on ? 'Added to favorites.' : 'Removed from favorites.'); const f = UI.reportFavs(); favs.length = 0; f.forEach((y) => favs.push(y)); el.querySelector('[data-cat="fav"] .rc-n').textContent = favs.length; draw(); const again = pane.querySelector(`[data-fav="${x.dataset.fav}"]`); if (again) again.focus(); }));
+      pane.querySelectorAll('[data-rm]').forEach((x) => x.addEventListener('click', () => {
+        const rp = b.reports.find((y) => y.id === x.dataset.rm);
+        UI.confirm('Delete saved report', `<p>Delete “${esc(rp.name)}”? Your transactions are not affected.</p>`, { danger: true, ok: 'Delete' }).then((ok) => ok && b.deleteReport(rp.id).then(() => { UI.toast('Saved report deleted.'); UI.render(); }));
+      }));
+      pane.querySelectorAll('[data-rn]').forEach((x) => x.addEventListener('click', () => {
+        const rp = b.reports.find((y) => y.id === x.dataset.rn);
+        UI.prompt('Rename saved report', 'Name', rp.name, { ok: 'Rename' }).then((n) => n && b.saveReport(Object.assign({}, rp, { name: n })).then(() => UI.render(), UI.error));
+      }));
+      pane.querySelectorAll('a[data-recent]').forEach((x) => x.addEventListener('click', () => UI.noteRecentReport(x.getAttribute('href'), x.dataset.recent)));
+    };
+    el.querySelectorAll('.rc-cat').forEach((x) => x.addEventListener('click', () => { cat = x.dataset.cat; flt.value = ''; history.replaceState(null, '', '#/reports?cat=' + cat); draw(); }));
+    // arrow keys move between categories
+    el.querySelector('.rc-cats').addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const bs = [...el.querySelectorAll('.rc-cat')], i = bs.indexOf(document.activeElement); if (i < 0) return;
+      e.preventDefault(); const nx = bs[(i + (e.key === 'ArrowDown' ? 1 : bs.length - 1)) % bs.length]; nx.focus(); nx.click();
     });
-    el.querySelectorAll('[data-rm]').forEach((x) => x.addEventListener('click', () => {
-      const rp = b.reports.find((y) => y.id === x.dataset.rm);
-      UI.confirm('Delete saved report', `<p>Delete “${esc(rp.name)}”? Your transactions are not affected.</p>`, { danger: true, ok: 'Delete' }).then((ok) => ok && b.deleteReport(rp.id).then(() => { UI.toast('Saved report deleted.'); UI.render(); }));
-    }));
-    el.querySelectorAll('[data-rn]').forEach((x) => x.addEventListener('click', () => {
-      const rp = b.reports.find((y) => y.id === x.dataset.rn);
-      UI.prompt('Rename saved report', 'Name', rp.name, { ok: 'Rename' }).then((n) => n && b.saveReport(Object.assign({}, rp, { name: n })).then(() => UI.render(), UI.error));
-    }));
+    flt.addEventListener('input', draw);
+    el.querySelector('#rp-workbook').addEventListener('click', () => UI.exportWorkbook());
+    draw();
   };
 
   /* ---------- Export financial workbook (one .xlsx for this company) ---------- */
@@ -18743,7 +19794,7 @@
     if (def.statement) return UI.renderStatementPage(el, key, r.params);
     const p = Object.assign({}, r.params);
     const ranges = UI.ranges();
-    p.range = p.range || (def.kind === 'range' ? UI.defaultRange('fyToDate') : '');
+    p.range = p.range || (def.kind === 'range' ? (def.range || UI.defaultRange('fyToDate')) : '');
     if (def.kind === 'range' && p.range !== 'custom' && ranges[p.range]) { p.from = ranges[p.range][1]; p.to = ranges[p.range][2]; }
     if (def.kind === 'range' && (!p.from || !p.to)) { p.from = ranges.fyToDate[1]; p.to = ranges.fyToDate[2]; }
     if (def.kind === 'asof') p.asOf = p.asOf || (UI.period() ? UI.period().to : UI.workDate());
@@ -18755,10 +19806,13 @@
     const ms = Math.round(performance.now() - t0);
     const period = def.kind === 'range' ? (p.range === 'all' ? 'All dates' : U.fmtDate(p.from) + ' – ' + U.fmtDate(p.to)) : def.kind === 'year' ? 'January – December ' + p.year : 'As of ' + U.fmtDate(p.asOf);
     const years = (() => { const ys = {}; b.transactions.forEach((t) => { ys[t.date.slice(0, 4)] = 1; }); ys[U.today().slice(0, 4)] = 1; ys[p.year || U.today().slice(0, 4)] = 1; return Object.keys(ys).sort().reverse(); })();
+    const savedView = p.saved ? b.reports.find((x) => x.id === p.saved && !x.deleted && x.report === key) : null;
+    const favEntry = Cat.ENTRIES.find((e) => e.target.r === key && !e.target.p && e.status === 'report');
+    const isFav = !!favEntry && UI.reportFavs().indexOf(favEntry.id) >= 0;
     const tkey = 'report:' + key + (def.cols ? ':' + (p.columns || 'total') : '') + (def.compare ? ':' + (p.compare || 'none') : '');
     el.innerHTML = `<div class="page report-page fill">
-      <div class="page-head no-print"><div><a href="#/reports" class="back">Reports</a><h1>${esc(def.title)}</h1></div>
-        <div class="actions">${def.kind === 'year' ? '<a class="btn" href="#/1099">1099 setup</a>' : ''}${def.fields ? '<button type="button" class="btn" id="rp-fields" data-testid="rp-fields">Fields</button>' : UI.columnsButton(tkey)}<button class="btn" id="rp-iif" data-testid="rp-iif" aria-pressed="false" title="Pick entries and download them for QuickBooks Desktop">.iif</button><button class="btn" data-x="csv">CSV</button><button class="btn" data-x="xlsx" data-key="e">Excel</button><button class="btn" data-x="pdf">PDF</button><button class="btn primary" data-print data-key="p">Print</button></div></div>
+      <div class="page-head no-print"><div><a href="#/reports" class="back">Reports</a><h1>${esc(savedView ? savedView.name : def.title)}</h1></div>
+        <div class="actions">${favEntry ? `<button type="button" class="btn rc-star${isFav ? ' on' : ''}" id="rp-fav" data-testid="rp-fav" aria-pressed="${isFav}" title="${isFav ? 'Remove from favorites' : 'Add to favorites'}">${isFav ? '★' : '☆'}<span class="sr-only"> Favorite</span></button>` : ''}<button type="button" class="btn" id="rp-saveview" data-testid="rp-saveview" title="Save these settings under a name in My reports">${savedView ? 'Save' : 'Save view'}</button>${def.kind === 'year' ? '<a class="btn" href="#/1099">1099 setup</a>' : ''}${def.fields ? '<button type="button" class="btn" id="rp-fields" data-testid="rp-fields">Fields</button>' : UI.columnsButton(tkey)}<button class="btn" id="rp-iif" data-testid="rp-iif" aria-pressed="false" title="Pick entries and download them for QuickBooks Desktop">.iif</button><button class="btn" data-x="csv">CSV</button><button class="btn" data-x="xlsx" data-key="e">Excel</button><button class="btn" data-x="pdf">PDF</button><button class="btn primary" data-print data-key="p">Print</button></div></div>
       <form class="toolbar wrap no-print" id="rp-form">
         ${def.kind === 'range' ? `<label>Period ${UI.rangeSelect('rp-range', p.range)}</label>
           <label>From <input type="date" id="rp-from" value="${esc(p.from)}"></label><label>To <input type="date" id="rp-to" value="${esc(p.to)}"></label>` : def.kind === 'year' ? `<label>Tax year <select id="rp-year">${years.map((y) => `<option${y === p.year ? ' selected' : ''}>${y}</option>`).join('')}</select></label>
@@ -18788,7 +19842,8 @@
       e.preventDefault();
       const v = (id) => { const x = el.querySelector(id); return x ? (x.type === 'checkbox' ? (x.checked ? '1' : '') : x.value) : undefined; };
       const q = { range: v('#rp-range'), from: v('#rp-range') === 'custom' ? v('#rp-from') : undefined, to: v('#rp-range') === 'custom' ? v('#rp-to') : undefined, asOf: v('#rp-asof'), basis: v('#rp-basis'), columns: v('#rp-cols'), compare: v('#rp-cmp'), account: v('#rp-acc'), detail: v('#rp-detail'), year: v('#rp-year'), thr: v('#rp-thr'), class: v('#rp-class'), contact: p.contact };
-      (def.keep || []).forEach((k) => { if (p[k]) q[k] = p[k]; });   // the report's own context (e.g. which statement line) survives a re-run
+      (def.keep || []).forEach((k) => { if (p[k]) q[k] = p[k]; });
+      if (savedView) q.saved = savedView.id;   // the report's own context (e.g. which statement line) survives a re-run
       el.querySelectorAll('[data-rp]').forEach((x) => { q[x.dataset.rp] = x.value; });   // the report's own toolbar fields
       if (q.range === 'custom' && (!U.isDate(q.from) || !U.isDate(q.to) || q.from > q.to)) return UI.toast('Enter a valid date range.', 'error');
       UI.go('#/report/' + key + '?' + UI.qs(q));
@@ -18805,6 +19860,15 @@
       basis: def.basis ? { value: p.basis, options: [['accrual', 'Accrual'], ['cash', 'Cash']], apply: (v) => rerun({ basis: v }) } : null,
       detail: def.detail ? { on: p.detail === '1', apply: () => rerun({ detail: p.detail === '1' ? '' : '1' }) } : (el.querySelector('article.report details') ? { on: !![...el.querySelectorAll('article.report details')].every((d) => d.open), apply: () => { const ds = [...el.querySelectorAll('article.report details')], open = !ds.every((d) => d.open); ds.forEach((d) => { d.open = open; }); UI.keys.renderPanel(); } } : null),
       account: def.account ? { value: p.account || '', options: [['', 'All accounts']].concat(b.sortedAccounts((a) => a.active !== false).map((a) => [a.id, b.accountLabel(a.id)])), apply: (v) => rerun({ account: v }) } : null };
+    UI.noteRecentReport(location.hash, savedView ? savedView.name : def.title);
+    const fb = el.querySelector('#rp-fav'); if (fb) fb.addEventListener('click', () => { const on = UI.toggleReportFav(favEntry.id); UI.toast(on ? 'Added to favorites.' : 'Removed from favorites.'); UI.render(); });
+    // Save view: the report's settings (not its figures) under a name in My reports; dates that follow a named range stay relative
+    el.querySelector('#rp-saveview').addEventListener('click', () => {
+      const params = {}; Object.keys(r.params || {}).forEach((k) => { if (k !== 'saved' && r.params[k] !== '' && r.params[k] !== undefined) params[k] = r.params[k]; });
+      el.querySelectorAll('[data-rp]').forEach((x) => { if (x.value !== '') params[x.dataset.rp] = x.value; });
+      if (savedView) return b.saveReport(Object.assign({}, savedView, { params })).then(() => UI.toast('Saved “' + savedView.name + '”.'), UI.error);
+      UI.prompt('Save view', 'Name', def.title + ' (' + period + ')', { ok: 'Save' }).then((n) => n && b.saveReport({ name: n, report: key, params }).then((x) => { UI.toast('Saved to My reports.'); UI.go('#/report/' + key + '?' + UI.qs(Object.assign({}, params, { saved: x.id }))); }, UI.error));
+    });
     const pb = el.querySelector('[data-print]'); if (pb) pb.addEventListener('click', () => window.print());
     el.querySelectorAll('[data-x]').forEach((btn) => btn.addEventListener('click', () => {
       const header = [[{ v: b.company.name, bold: true }], [{ v: out.title || def.title, bold: true }], [period + (def.basis ? ' · ' + p.basis + ' basis' : '')], []];
@@ -20860,13 +21924,15 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     const b = UI.book;
     const saved = r.id ? b.reports.find((x) => x.id === r.id && !x.deleted && x.report === 'builder') : null;
     if (r.id && !saved) { el.innerHTML = UI.page('Report not found', '', UI.empty('This saved report no longer exists.', '<a class="btn" href="#/reports">Reports</a>')); return; }
-    const cfg = Object.assign({}, U.clone(DEFAULT), saved ? U.clone(saved.params.cfg || {}) : {});
+    // 1.69: #/builder?preset=<key> opens a Reports Center view (OB.reportCatalog.BUILDER) ready to run, change and save
+    const preset = !saved && r.params && r.params.preset && OB.reportCatalog && OB.reportCatalog.BUILDER[r.params.preset];
+    const cfg = Object.assign({}, U.clone(DEFAULT), saved ? U.clone(saved.params.cfg || {}) : preset ? U.clone(preset) : {});
     if (!cfg.basis) cfg.basis = b.company.basis;
     const colLabel = {}; R.BUILDER_COLUMNS.forEach(([k, l]) => { colLabel[k] = l; });
     const typeChecks = S.ACCOUNT_TYPES.map((t) => `<label class="check"><input type="checkbox" name="atype" value="${t.id}" ${cfg.accountTypes.indexOf(t.id) >= 0 ? 'checked' : ''}> ${esc(t.label)}</label>`).join('');
     const txnChecks = Object.keys(S.TXN_TYPES).map((k) => `<label class="check"><input type="checkbox" name="ttype" value="${k}" ${cfg.txnTypes.indexOf(k) >= 0 ? 'checked' : ''}> ${esc(S.TXN_TYPES[k].label)}</label>`).join('');
     el.innerHTML = `<div class="page fill rb-page">
-      <div class="page-head"><div><a href="#/reports" class="back">Reports</a><h1>${esc(saved ? saved.name : 'Custom report builder')}</h1><p class="sub">${saved ? 'Saved custom report' : 'Choose columns, filters and grouping — the preview updates as you go.'}</p></div>
+      <div class="page-head"><div><a href="#/reports" class="back">Reports</a><h1>${esc(saved ? saved.name : preset ? preset.title : 'Custom report builder')}</h1><p class="sub">${saved ? 'Saved custom report' : preset ? 'A view in the custom report builder: change the columns, filters or grouping, then save it to My reports.' : 'Choose columns, filters and grouping — the preview updates as you go.'}</p></div>
         <div class="actions">${saved ? '' : `<div class="menu-wrap"><button type="button" class="btn" id="rb-presets" aria-haspopup="menu" aria-expanded="false">Start from… ▾</button><div class="menu" role="menu" hidden>${PRESETS.map(([l], i) => `<button type="button" role="menuitem" data-preset="${i}">${esc(l)}</button>`).join('')}</div></div>`}
           <button type="button" class="btn" data-x="csv">CSV</button><button type="button" class="btn" data-x="xlsx" data-key="e">Excel</button><button type="button" class="btn" data-x="pdf">PDF</button><button type="button" class="btn" id="rb-print" data-key="p">Print</button>
           ${saved ? '<button type="button" class="btn" id="rb-saveas">Save as new…</button>' : ''}<button type="button" class="btn primary" id="rb-save" data-key="s">${saved ? 'Save' : 'Save report…'}</button></div></div>
@@ -22020,6 +23086,388 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   }
 
   UI.ebitda = { scenarioMatrix, linkableLines };
+})();
+
+;
+/* == js/ui-cpareports.js == */
+/* VaultBook — screens for the 1.69 reports (js/cpa-reports.js). They plug into the report frame of ui-reports.js,
+ * which supplies the period / as-of / basis toolbar, drill-down, CSV / Excel / PDF / Print, Save view and favorites.
+ * Draws only: every figure comes from OB.reports.
+ */
+(function () {
+  'use strict';
+  const U = OB.util, S = OB.schema, R = OB.reports, UI = OB.ui, esc = U.esc, m = UI.m;
+  const REPORTS = UI.REPORTS, RENDER = UI.REPORT_RENDER, Cat = OB.reportCatalog;
+  const G = (id) => Cat.section(id).title;
+
+  Object.assign(REPORTS, {
+    cfdirect: { title: 'Statement of Cash Flows (Direct Method)', group: G('fs'), kind: 'range', basis: true, desc: 'Cash received from customers, paid to suppliers and employees, interest and taxes, with investing and financing activity and the reconciliation of net income to operating cash.' },
+    equity: { title: 'Statement of Changes in Equity', group: G('fs'), kind: 'range', basis: true, desc: 'Each equity account from the beginning to the end of the period: net income, contributions, distributions and draws. Ties to the balance sheet.' },
+    retained: { title: 'Statement of Retained Earnings', group: G('fs'), kind: 'range', basis: true, desc: 'Beginning retained earnings, net income, other changes and ending retained earnings.' },
+    tbcmp: { title: 'Comparative Trial Balance', group: G('gl'), kind: 'asof', basis: true, desc: 'Debit and credit balance of every account on two dates, with the change.' },
+    adjtb: { title: 'Adjusted Trial Balance', group: G('gl'), kind: 'asof', basis: true, desc: 'Worksheet: unadjusted balance, adjusting journal entries and adjusted balance for every account.' },
+    pctb: { title: 'Post-Closing Trial Balance', group: G('gl'), kind: 'asof', basis: true, desc: 'Balance sheet accounts after income and expenses are closed to retained earnings.' },
+    suspense: { title: 'Suspense Account Report', group: G('gl'), kind: 'asof', basis: true, desc: 'Suspense, clearing and uncategorized accounts with what is still waiting to be classified.' },
+    unusual: { title: 'Unusual Transaction Report', group: G('gl'), kind: 'range', desc: 'Round amounts, weekend entries, journal entries to cash or income, uncategorized postings and amounts far above the account’s usual size.' },
+    dupes: { title: 'Duplicate Transaction Report', group: G('gl'), kind: 'range', keep: ['scope'], desc: 'Transactions with the same type, name and amount a few days apart, and bills entered twice with the same number.' },
+    negbal: { title: 'Negative Balance Report', group: G('gl'), kind: 'asof', basis: true, desc: 'Accounts with balances on the wrong side, customers with credit balances, vendors with debit balances and items below zero.' },
+    missingdocs: { title: 'Missing Documentation Report', group: G('gl'), kind: 'range', desc: 'Bills, checks, expenses, deposits and journal entries with no receipt or support attached.' },
+    audittrail: { title: 'Audit Trail Report', group: G('gl'), kind: 'range', desc: 'Every change logged in the period: created, changed, voided, deleted, reconciled, with the tamper check of the audit chain.' },
+    cashpos: { title: 'Cash Position Report', group: G('bank'), kind: 'asof', desc: 'Bank, cash and Undeposited Funds balances, deposits in transit, outstanding payments and credit card balances.' },
+    outstanding: { title: 'Outstanding Checks and Deposits in Transit', group: G('bank'), kind: 'asof', keep: ['show'], desc: 'Payments and deposits not yet cleared in a reconciliation, by bank account, with their age.' },
+    dailycash: { title: 'Daily Cash Summary', group: G('bank'), kind: 'range', desc: 'Opening cash, receipts, payments and closing cash for each day.' },
+    unrec: { title: 'Unreconciled Account Report', group: G('bank'), kind: 'asof', desc: 'Bank and card accounts with their last reconciliation, uncleared items and anything stale.' },
+    depsched: { title: 'Depreciation Schedule', group: G('assets'), kind: 'asof', desc: 'Book depreciation for every year of each asset’s life, with tax (MACRS) depreciation where it differs.' },
+    rollforward: { title: 'Fixed Asset Rollforward', group: G('assets'), kind: 'range', keep: ['only'], desc: 'Cost and accumulated depreciation: beginning, additions, disposals, depreciation and ending, tied to the register.' },
+    recon1099: { title: '1099 Reconciliation', group: G('ptax'), feature: '1099', kind: 'year', desc: 'Everything paid to each vendor (bank and card), what the 1099 summary reports and why the rest is left out; vendors to review.' },
+    booktax: { title: 'Book-to-Tax Reconciliation', group: G('itax'), kind: 'range', range: 'lastFY', basis: true, desc: 'Net income per books to taxable income: permanent differences (meals, penalties, federal tax) and temporary differences (depreciation).' },
+    schl: { title: 'Schedule L Balance Sheets per Books', group: G('itax'), kind: 'asof', basis: true, desc: 'The balance sheet at the beginning and end of the tax year by Schedule L line, with the accounts on each line.' },
+    m1: { title: 'Schedule M-1 Workpaper', group: G('itax'), kind: 'range', range: 'lastFY', basis: true, desc: 'Reconciliation of income per books with income per return, line by line for Form 1120, 1120-S or 1065.' },
+    m2: { title: 'Schedule M-2 Workpaper', group: G('itax'), kind: 'range', range: 'lastFY', basis: true, desc: 'Analysis of retained earnings (corporations) or partners’ capital (partnerships) per books.' },
+    mapexc: { title: 'Account Mapping Exceptions', group: G('itax'), kind: 'asof', basis: true, desc: 'Accounts with no tax line, a default Schedule L line, duplicate numbers, inactive balances or an open Opening Balance Equity.' },
+    workcap: { title: 'Working Capital Analysis', group: G('plan'), kind: 'asof', basis: true, desc: 'Current assets and liabilities on two dates, net working capital and the cash conversion cycle.' },
+    ratios: { title: 'Financial Ratios', group: G('plan'), kind: 'asof', basis: true, desc: 'Liquidity, leverage, profitability and efficiency ratios for the 12 months to the date, with the year before and each formula.' }
+  });
+
+  // 1.69: every report's group is its business area (command palette and other lists use it); the catalog decides
+  Cat.ENTRIES.forEach((e) => { const k = e.target.r; if (k && REPORTS[k] && !/^ebitda/.test(k) && !e.target.p && e.status === 'report') REPORTS[k].group = G(e.section); });   // EBITDA keeps its own group (its dashboard lists it)
+
+  /* ---------- helpers ---------- */
+  const glHref = (id, from, to, basis) => '#/report/gl?' + UI.qs({ account: id, range: 'custom', from: from || '1900-01-01', to, basis });
+  const a = (href, html) => `<a href="${esc(href)}">${html}</a>`;
+  const money = (v) => UI.money(v);
+  const DC = (v) => [v > 0 ? v : null, v < 0 ? -v : null];   // debit-positive net into Debit / Credit cells
+  /**
+   * Table + export matrix from one row list. A cell is text, a number (cents → money), null (blank), or { h: html, x: export value }.
+   * Row: { c: [cells], cls } or { section: 'Title' }.
+   */
+  function table(heads, rows, testid, numFrom) {
+    const nf = numFrom === undefined ? 1 : numFrom;
+    const mtx = [heads.map((h) => ({ v: h, bold: true }))];
+    let html = `<div class="scroll-x"><table class="statement gl" data-testid="${esc(testid)}"><thead><tr>${heads.map((h, i) => `<th class="${i >= nf ? 'num' : ''}">${esc(h)}</th>`).join('')}</tr></thead><tbody>`;
+    rows.forEach((r) => {
+      if (r.section !== undefined) { html += `<tr class="section"><td colspan="${heads.length}">${esc(r.section)}</td></tr>`; mtx.push([{ v: r.section, bold: true }]); return; }
+      const bold = /subtotal|grand/.test(r.cls || '');
+      html += `<tr class="${esc(r.cls || '')}">` + r.c.map((c, i) => {
+        const cls = i >= nf ? 'num' : (i === 0 && r.ind ? 'ind1' : '');
+        if (c === null || c === undefined) return `<td class="${cls}"></td>`;
+        if (typeof c === 'number') return `<td class="${cls}${c < 0 ? ' neg' : ''}">${money(c)}</td>`;
+        if (typeof c === 'object') return `<td class="${cls}">${c.h}</td>`;
+        return `<td class="${cls}">${esc(c)}</td>`;
+      }).join('') + '</tr>';
+      mtx.push(r.c.map((c) => c === null || c === undefined ? '' : typeof c === 'number' ? m(c, bold) : typeof c === 'object' ? (typeof c.x === 'number' ? m(c.x, bold) : (c.x === undefined ? '' : (bold ? { v: c.x, bold: true } : c.x))) : (bold ? { v: c, bold: true } : c)));
+    });
+    html += '</tbody></table></div>';
+    return { html, mtx };
+  }
+  const check = (ok, yes, no) => `<p class="check-line ${ok ? 'ok' : 'bad'}">${ok ? '✓ ' + esc(yes) : '✗ ' + esc(no)}</p>`;
+  const note = (t) => `<p class="muted small">${t}</p>`;
+  const mlink = (v, href) => ({ h: href ? a(href, money(v)) : money(v), x: v });
+  const tlink = (t, label) => ({ h: UI.txnLink(t, label), x: label });
+  const field = (label, html) => `<label>${label} ${html}</label>`;
+  const out = (parts, extra) => Object.assign({ html: parts.map((x) => x.html || x).join(''), matrix: parts.reduce((acc, x) => x.mtx ? acc.concat(x.mtx, [[]]) : acc, []) }, extra || {});
+  const pctTxt = (v) => v === null || v === undefined ? 'n/m' : v.toFixed(1) + '%';
+  const unitTxt = (r, v) => v === null || v === undefined ? 'n/m' : r.unit === '%' ? v.toFixed(1) + '%' : r.unit === 'days' ? v.toFixed(1) + ' days' : r.unit === '$' ? U.fmt(v, { symbol: true }) : v.toFixed(2);
+
+  /* ---------- Financial statements ---------- */
+  RENDER.cfdirect = (b, p) => {
+    const r = R.cashFlowDirect(b, { from: p.from, to: p.to, basis: p.basis });
+    const rows = [];
+    const sec = (title, list, total, label) => {
+      rows.push({ section: title });
+      list.forEach((x) => rows.push({ ind: 1, c: [x.label, x.accountId ? mlink(x.amount, glHref(x.accountId, p.from, p.to, p.basis)) : x.amount] }));
+      rows.push({ cls: 'subtotal', c: [label, total] });
+    };
+    sec('Cash flows from operating activities', r.operating, r.netOperating, 'Net cash provided by operating activities');
+    sec('Cash flows from investing activities', r.investing, r.netInvesting, 'Net cash provided by investing activities');
+    sec('Cash flows from financing activities', r.financing, r.netFinancing, 'Net cash provided by financing activities');
+    rows.push({ cls: 'subtotal', c: ['Net increase (decrease) in cash', r.netChange] }, { c: ['Cash at beginning of period', r.cashBegin] }, { cls: 'grand', c: ['Cash at end of period', r.cashEnd] });
+    const main = table(['', 'Amount'], rows, 'cfdirect');
+    const ind = r.indirect, rec = [{ c: [{ h: a('#/report/pnl?' + UI.qs({ range: 'custom', from: p.from, to: p.to, basis: p.basis }), 'Net income'), x: 'Net income' }, ind.netIncome] }];
+    ind.operating.forEach((x) => rec.push({ ind: 1, c: [x.label, x.accountId ? mlink(x.amount, glHref(x.accountId, p.from, p.to, p.basis)) : x.amount] }));
+    rec.push({ cls: 'subtotal', c: ['Net cash provided by operating activities (indirect method)', ind.netOperating] });
+    const recT = table(['Reconciliation of net income to net cash from operating activities', 'Amount'], rec, 'cfdirect-rec');
+    const parts = [main, check(r.reconciles, 'The lines add up to the change in cash (bank accounts and Undeposited Funds).', 'The lines do not add up to the change in cash.'), '<h3>Supplemental schedule</h3>', recT];
+    const dif = [['operating', r.netOperating - ind.netOperating], ['investing', r.netInvesting - ind.netInvesting], ['financing', r.netFinancing - ind.netFinancing]].filter((x) => x[1]);
+    if (dif.length) parts.push(`<div class="banner info" data-testid="cfdirect-diff">Section totals differ from the indirect method (${dif.map((x) => esc(x[0]) + ' ' + esc(U.fmt(x[1], { symbol: true }))).join(', ')}). The indirect method works from balance changes, so a transaction that moves no cash but touches two sections (for example an asset recorded against Opening Balance Equity or bought with a loan) shows there as an inflow in one section and an outflow in another. The direct method counts only cash; those transactions are listed below as non-cash activities. The net change in cash is the same.</div>`);
+    if (r.nonCash.length) parts.push('<h3>Non-cash investing and financing activities</h3>', table(['Date', 'Transaction', 'Memo', 'Amount'], r.nonCash.map((x) => ({ c: [U.fmtDate(x.t.date), tlink(x.t, UI.typeLabel(x.t.type) + (x.t.number ? ' ' + x.t.number : '')), x.t.memo || '', x.amount] })), 'cfdirect-noncash', 3));
+    parts.push(note('Direct method: every transaction that moves cash is split by the accounts on its other side. Lines are grouped by account type; an account’s “Cash flow section” setting moves it between sections.'));
+    return out(parts);
+  };
+
+  RENDER.equity = (b, p) => {
+    const r = R.equityChanges(b, { from: p.from, to: p.to, basis: p.basis });
+    const rows = r.rows.map((x) => ({ c: [x.accountId ? { h: a(glHref(x.accountId, p.from, p.to, p.basis), esc(x.label)), x: x.label } : x.label, x.begin, x.netIncome || null, x.increases || null, x.decreases ? -x.decreases : null, x.end] }));
+    rows.push({ cls: 'grand', c: ['Total equity', r.totals.begin, r.totals.netIncome, r.totals.increases, -r.totals.decreases, r.totals.end] });
+    return out([table(['Account', 'Beginning ' + U.fmtDate(U.addDays(p.from, -1)), 'Net income', 'Contributions and other increases', 'Distributions, draws and other decreases', 'Ending ' + U.fmtDate(p.to)], rows, 'equity'),
+      check(r.totals.rollsForward, 'Beginning + net income + increases − decreases = ending, and the ending total equals total equity on the balance sheet.', 'Does not roll forward.'),
+      note('Retained Earnings includes all earlier years’ profit, as the balance sheet shows it. Increases are credits and decreases debits to each equity account in the period.')]);
+  };
+
+  RENDER.retained = (b, p) => {
+    const r = R.retainedEarnings(b, { from: p.from, to: p.to, basis: p.basis });
+    const rows = [{ c: ['Retained earnings, beginning (' + U.fmtDate(U.addDays(p.from, -1)) + ')', r.begin] }, { c: [{ h: a('#/report/pnl?' + UI.qs({ range: 'custom', from: p.from, to: p.to, basis: p.basis }), 'Net income'), x: 'Net income' }, r.netIncome] }];
+    if (r.otherIncreases) rows.push({ c: ['Other increases (credits to Retained Earnings)', r.accountId ? mlink(r.otherIncreases, glHref(r.accountId, p.from, p.to, p.basis)) : r.otherIncreases] });
+    if (r.otherDecreases) rows.push({ c: ['Dividends, distributions and other decreases (debits to Retained Earnings)', r.accountId ? mlink(-r.otherDecreases, glHref(r.accountId, p.from, p.to, p.basis)) : -r.otherDecreases] });
+    rows.push({ cls: 'grand', c: ['Retained earnings, ending (' + U.fmtDate(p.to) + ')', r.end] });
+    const parts = [table(['', 'Amount'], rows, 'retained'), check(r.rollsForward, 'Rolls forward and ties to Retained Earnings plus Net Income on the balance sheet.', 'Does not roll forward.')];
+    if (r.distributions.length) parts.push('<h3>Memo: distributions and draws kept in separate equity accounts</h3>', table(['Account', 'In this period', 'Balance at end'], r.distributions.map((x) => ({ c: [{ h: a(glHref(x.accountId, p.from, p.to, p.basis), esc(x.label)), x: x.label }, x.period, x.balance] })), 'retained-dist'),
+      note('These accounts are shown on the balance sheet as their own equity lines. If your entity closes them to Retained Earnings at year end, they reduce retained earnings then.'));
+    return out(parts);
+  };
+
+  /* ---------- Trial balances ---------- */
+  RENDER.tbcmp = (b, p) => {
+    p.asOf2 = U.isDate(p.asOf2) ? p.asOf2 : U.addMonths(p.asOf, -12);
+    const r = R.tbCompare(b, { asOf: p.asOf, asOf2: p.asOf2, basis: p.basis });
+    const rows = r.rows.map((x) => ({ c: [{ h: a(glHref(x.accountId, null, p.asOf, p.basis), esc(x.label)), x: x.label }].concat(DC(x.cur), DC(x.prior), [x.change]) }));
+    rows.push({ cls: 'grand', c: ['Total', r.cur.debit, r.cur.credit, r.prior.debit, r.prior.credit, null] });
+    return out([table(['Account', 'Debit ' + U.fmtDate(p.asOf), 'Credit ' + U.fmtDate(p.asOf), 'Debit ' + U.fmtDate(p.asOf2), 'Credit ' + U.fmtDate(p.asOf2), 'Change (debit +)'], rows, 'tbcmp'),
+      check(r.cur.balanced && r.prior.balanced, 'Debits equal credits on both dates.', 'Debits and credits differ on one of the dates.'),
+      note('Income and expense accounts show fiscal-year-to-date amounts at each date; earlier years’ profit is in Retained Earnings.')],
+    { toolbar: field('Compare with', `<input type="date" data-rp="asOf2" value="${esc(p.asOf2)}">`) });
+  };
+
+  RENDER.adjtb = (b, p) => {
+    const def = U.monthStart(p.asOf);
+    const r = R.adjustedTB(b, { asOf: p.asOf, from: U.isDate(p.adjFrom) ? p.adjFrom : def, text: p.text || '', basis: p.basis });
+    const rows = r.rows.map((x) => ({ c: [{ h: a(glHref(x.accountId, null, p.asOf, p.basis), esc(x.label)), x: x.label }].concat(DC(x.unadjusted), DC(x.adjustment), DC(x.adjusted)) }));
+    rows.push({ cls: 'grand', c: ['Total', r.totals.unadjusted.debit, r.totals.unadjusted.credit, r.totals.adjustment.debit, r.totals.adjustment.credit, r.totals.adjusted.debit, r.totals.adjusted.credit] });
+    const parts = [table(['Account', 'Unadjusted debit', 'Unadjusted credit', 'Adjustments debit', 'Adjustments credit', 'Adjusted debit', 'Adjusted credit'], rows, 'adjtb'),
+      check(r.balanced, 'Each pair of columns balances, and the adjusted columns equal the trial balance.', 'A pair of columns does not balance.')];
+    parts.push('<h3>Adjusting entries (' + r.entries.length + ')</h3>', r.entries.length ? table(['Date', 'Entry', 'Memo', 'Amount'], r.entries.map((x) => ({ c: [U.fmtDate(x.date), tlink(x.t, 'Journal' + (x.number ? ' ' + x.number : '')), x.memo, x.amount] })), 'adjtb-entries', 3) : UI.empty('No journal entries in this window.'));
+    parts.push(note(`Adjustments are the journal entries dated ${esc(U.fmtDate(r.from))} to ${esc(U.fmtDate(r.asOf))}${r.text ? ' whose number or memo contains “' + esc(r.text) + '”' : ''} (never before the fiscal year starts). Unadjusted = adjusted − adjustments.`));
+    return out(parts, { toolbar: field('Adjustments from', `<input type="date" data-rp="adjFrom" value="${esc(r.from)}">`) + field('Number or memo contains', `<input data-rp="text" value="${esc(p.text || '')}" placeholder="e.g. AJE" size="10">`) });
+  };
+
+  RENDER.pctb = (b, p) => {
+    const r = R.postClosingTB(b, { asOf: p.asOf, basis: p.basis });
+    const rows = r.rows.map((x) => ({ c: [{ h: a(glHref(x.accountId, null, p.asOf, p.basis), esc(x.label)), x: x.label }, x.debit || null, x.credit || null] }));
+    rows.push({ cls: 'grand', c: ['Total', r.totalDebit, r.totalCredit] });
+    return out([table(['Account', 'Debit', 'Credit'], rows, 'pctb'), check(r.balanced, 'Debits equal credits after closing.', 'Debits and credits differ.'),
+      note(`Fiscal-year-to-date net income of ${esc(U.fmt(r.closedToRE, { symbol: true }))} is closed to Retained Earnings as of ${esc(U.fmtDate(p.asOf))}. Nothing is posted: this shows what the books look like after closing.`)]);
+  };
+
+  RENDER.suspense = (b, p) => {
+    const r = R.suspense(b, { asOf: p.asOf, basis: p.basis });
+    if (!r.rows.length) return { html: UI.empty('No suspense, clearing or uncategorized account has a balance or activity.'), matrix: [] };
+    return out([table(['Account', 'Type', 'Postings', 'Oldest', 'Balance'], r.rows.map((x) => ({ c: [{ h: a(glHref(x.accountId, x.from || null, p.asOf, p.basis), esc(x.label)), x: x.label }, S.TYPE[x.type].label, String(x.count), x.oldest ? U.fmtDate(x.oldest) : '', x.balance] })), 'suspense', 4),
+      note('Accounts named suspense, clearing, uncategorized, “ask my accountant” or similar. Income and expense accounts count this fiscal year. Use Books › Reclassify to move the lines to the right accounts.')]);
+  };
+
+  /* ---------- Review ---------- */
+  const txnRows = (list) => list.map((x) => ({ c: [U.fmtDate(x.date), tlink(x.t, x.type), x.number, x.name, x.memo, (x.reasons || []).join('; '), x.amount] }));
+  RENDER.unusual = (b, p) => {
+    const r = R.unusual(b, { from: p.from, to: p.to });
+    if (!r.rows.length) return { html: UI.empty('Nothing unusual found in this period.'), matrix: [] };
+    const sum = Object.keys(r.byReason).map((k) => `<li>${esc(k)}: <strong>${r.byReason[k]}</strong></li>`).join('');
+    return out([`<ul class="small">${sum}</ul>`, table(['Date', 'Transaction', 'No.', 'Name', 'Memo', 'Why it was picked', 'Amount'], txnRows(r.rows), 'unusual', 6),
+      note('Round amounts are whole thousands of dollars on journal entries, checks, expenses, transfers and deposits. “Unusually large” means more than three standard deviations above the account’s average line in the last 12 months (at least 10 lines). Picked for review, not errors.')]);
+  };
+  RENDER.dupes = (b, p) => {
+    const days = Math.max(1, Math.min(60, +p.days || 7));
+    const r = R.duplicates(b, { from: p.from, to: p.to, days, scope: p.scope });
+    const tb = field('Within', `<input type="number" min="1" max="60" data-rp="days" value="${days}" style="width:4em"> days`) + field('Show', `<select data-rp="scope"><option value="">All transactions</option><option value="vendor"${p.scope === 'vendor' ? ' selected' : ''}>Vendor bills and payments</option></select>`);
+    if (!r.groups.length) return { html: UI.empty('No possible duplicates found.'), matrix: [], toolbar: tb };
+    const rows = [];
+    r.groups.forEach((g) => { rows.push({ section: g.reason + ': ' + g.type + (g.name ? ' · ' + g.name : '') + ' · ' + U.fmt(g.amount, { symbol: true }) }); g.txns.forEach((t) => rows.push({ ind: 1, c: [U.fmtDate(t.date), tlink(t, UI.typeLabel(t.type)), t.number || '', t.memo || '', t.total] })); });
+    return out([table(['Date', 'Transaction', 'No.', 'Memo', 'Amount'], rows, 'dupes', 4), note('Possible duplicates for review. Void the extra entry from the transaction itself if it really is a duplicate.')], { toolbar: tb });
+  };
+  RENDER.negbal = (b, p) => {
+    const r = R.negativeBalances(b, { asOf: p.asOf, basis: p.basis });
+    if (!r.count) return { html: UI.empty('No balances on the wrong side.'), matrix: [] };
+    const parts = [];
+    if (r.accounts.length) parts.push('<h3>Accounts</h3>', table(['Account', 'Type', 'Balance'], r.accounts.map((x) => ({ c: [{ h: a(glHref(x.accountId, null, p.asOf, p.basis), esc(x.label)), x: x.label }, x.type, x.balance] })), 'negbal-acc', 2));
+    if (r.customers.length) parts.push('<h3>Customers with credit balances</h3>', table(['Customer', 'Balance'], r.customers.map((x) => ({ c: [{ h: a('#/contact/' + x.contactId, esc(x.name)), x: x.name }, x.balance] })), 'negbal-cust'));
+    if (r.vendors.length) parts.push('<h3>Vendors with debit balances</h3>', table(['Vendor', 'Balance'], r.vendors.map((x) => ({ c: [{ h: a('#/contact/' + x.contactId, esc(x.name)), x: x.name }, x.balance] })), 'negbal-vend'));
+    if (r.items.length) parts.push('<h3>Inventory items below zero</h3>', table(['Item', 'Quantity', 'Value'], r.items.map((x) => ({ c: [x.name, { h: esc(String(x.qty)), x: x.qty }, x.value] })), 'negbal-items'));
+    parts.push(note('Contra accounts (accumulated depreciation, allowances, draws, distributions, returns and discounts) are left out because they normally carry the opposite balance.'));
+    return out(parts);
+  };
+  RENDER.missingdocs = (b, p) => {
+    const min = p.min === undefined || p.min === '' ? 75 : Math.max(0, +p.min || 0);
+    const r = R.missingDocs(b, { from: p.from, to: p.to, min: Math.round(min * 100) });
+    const tb = field('Amount at least $', `<input type="number" min="0" step="1" data-rp="min" value="${esc(String(min))}" style="width:6em">`);
+    if (!r.rows.length) return { html: UI.empty('Every transaction over the amount has support attached.'), matrix: [], toolbar: tb };
+    return out([table(['Date', 'Transaction', 'No.', 'Name', 'Memo', 'What is missing', 'Amount'], txnRows(r.rows).concat([{ cls: 'grand', c: ['Total', '', '', '', '', String(r.rows.length) + ' transactions', r.total] }]), 'missingdocs', 6),
+      note('Attach receipts and support on the transaction (Attachments) or in the Doc Center. $75 is the IRS receipt threshold for travel and gift expenses; change it above.')], { toolbar: tb });
+  };
+  RENDER.audittrail = (b, p) => {
+    const r = R.auditTrail(b, { from: p.from, to: p.to, action: p.action || '' });
+    const tb = field('Action', `<select data-rp="action"><option value="">All</option>${r.actions.map((x) => `<option value="${esc(x)}"${x === p.action ? ' selected' : ''}>${esc(x.replace(/-/g, ' '))}</option>`).join('')}</select>`);
+    const ch = r.chain, chainLine = ch ? check(!ch.problems.length, `Audit chain verified: ${ch.chained} linked entries${ch.legacy ? ', ' + ch.legacy + ' from before the chain' : ''}, none altered or removed.`, `Audit chain problems: ${ch.problems.slice(0, 3).join('; ')}`) : '';
+    if (!r.rows.length) return { html: chainLine + UI.empty('Nothing was logged in this period.'), matrix: [], toolbar: tb };
+    const rows = r.rows.slice(0, 5000).map((x) => ({ c: [new Date(x.ts).toLocaleString(), x.label, x.t ? tlink(x.t, UI.typeLabel(x.t.type) + (x.t.number ? ' ' + x.t.number : '')) : '', x.date ? U.fmtDate(x.date) : '', x.summary, x.amount === null || x.amount === undefined ? null : x.amount] }));
+    return out([chainLine, table(['When', 'Action', 'Transaction', 'Date', 'Details', 'Amount'], rows, 'audittrail', 5), note('The period is when the change was made. Each entry is chained to the one before it by a hash, so an edited or removed entry shows above as a problem.' + (r.rows.length > 5000 ? ' Showing the latest 5,000.' : ''))], { toolbar: tb });
+  };
+
+  /* ---------- Banking ---------- */
+  RENDER.cashpos = (b, p) => {
+    const r = R.cashPosition(b, { asOf: p.asOf });
+    const rows = r.rows.map((x) => ({ c: [{ h: a('#/register/' + encodeURIComponent(x.accountId), esc(x.label)), x: x.label }, x.type === 'cc' ? 'Credit card (owed)' : 'Cash', x.lastReconciled ? U.fmtDate(x.lastReconciled) : 'Never', x.depositsInTransit || null, x.outstanding || null, x.balance] }));
+    rows.push({ cls: 'subtotal', c: ['Total cash', '', '', null, null, r.cash] }, { cls: 'subtotal', c: ['Total credit cards owed', '', '', null, null, r.cards] }, { cls: 'grand', c: ['Net cash position', '', '', null, null, r.net] });
+    return out([table(['Account', 'Kind', 'Last reconciled', 'Deposits in transit', 'Outstanding payments', 'Book balance'], rows, 'cashpos', 3), note('Book balances on the date. Deposits in transit and outstanding payments are items not cleared in a reconciliation dated on or before it.')]);
+  };
+  RENDER.outstanding = (b, p) => {
+    const r = R.outstandingItems(b, { asOf: p.asOf, accountId: p.acct || '' }), show = p.show || '';
+    const banks = b.sortedAccounts((x) => x.type === 'bank' || x.type === 'cc');
+    const tb = field('Account', `<select data-rp="acct"><option value="">All bank and card accounts</option>${banks.map((x) => `<option value="${esc(x.id)}"${x.id === p.acct ? ' selected' : ''}>${esc(b.accountLabel(x.id))}</option>`).join('')}</select>`)
+      + field('Show', `<select data-rp="show"><option value="">Both</option><option value="checks"${show === 'checks' ? ' selected' : ''}>Outstanding checks and payments</option><option value="deposits"${show === 'deposits' ? ' selected' : ''}>Deposits in transit</option></select>`);
+    const rows = [];
+    r.accounts.forEach((x) => {
+      rows.push({ section: x.label + (x.lastReconciled ? ' · last reconciled ' + U.fmtDate(x.lastReconciled) : ' · never reconciled') });
+      const part = (title, list, total, sign) => { if (!list.length) return; rows.push({ ind: 1, c: [title, '', '', '', null, null] }); list.forEach((y) => rows.push({ ind: 1, c: [U.fmtDate(y.date), tlink(y.t, y.type), y.number, y.name, String(y.days), sign * y.amount] })); rows.push({ cls: 'subtotal', c: ['Total ' + title.toLowerCase(), '', '', '', null, sign * total] }); };
+      if (show !== 'deposits') part('Outstanding checks and payments', x.checks, x.outstandingChecks, -1);
+      if (show !== 'checks') part('Deposits in transit', x.deposits, x.depositsInTransit, 1);
+      rows.push({ c: ['Book balance', '', '', '', null, x.bookBalance] });
+      if (!show) rows.push({ cls: 'grand', c: ['Expected bank statement balance', '', '', '', null, x.expectedBank] });
+    });
+    if (!rows.length) return { html: UI.empty('No uncleared items.'), matrix: [], toolbar: tb };
+    return out([table(['Date', 'Transaction', 'No.', 'Name', 'Days', 'Amount'], rows, 'outstanding', 4), note('An item is outstanding if it is not in a reconciliation whose statement date is on or before the as-of date. Card accounts: payments are charges and deposits are payments to the card.')], { toolbar: tb });
+  };
+  RENDER.dailycash = (b, p) => {
+    const r = R.dailyCash(b, { from: p.from, to: p.to });
+    const rows = r.rows.map((x) => ({ c: [{ h: a('#/transactions?' + UI.qs({ from: x.date, to: x.date }), esc(U.fmtDate(x.date))), x: x.date }, x.opening, x.receipts || null, x.payments ? -x.payments : null, x.closing] }));
+    rows.push({ cls: 'grand', c: ['Total', r.opening, r.receipts, -r.payments, r.closing] });
+    return out([table(['Day', 'Opening cash', 'Receipts', 'Payments', 'Closing cash'], rows, 'dailycash'), note('Bank accounts and Undeposited Funds; transfers between them count as both a receipt and a payment.')]);
+  };
+  RENDER.unrec = (b, p) => {
+    const r = R.unreconciled(b, { asOf: p.asOf });
+    const rows = r.rows.map((x) => ({ cls: x.issues.length ? 'warn' : '', c: [{ h: a('#/reconcile', esc(x.label)), x: x.label }, x.lastReconciled ? U.fmtDate(x.lastReconciled) : 'Never', String(x.uncleared), x.oldest ? U.fmtDate(x.oldest) : '', x.issues.join('; ') || 'OK', x.unclearedAmount] }));
+    const parts = [table(['Account', 'Reconciled through', 'Uncleared items', 'Oldest uncleared', 'Status', 'Uncleared net'], rows, 'unrec', 5)];
+    if (r.undeposited) parts.push(`<div class="banner warn"><strong>Undeposited Funds</strong> holds ${esc(U.fmt(r.undeposited.balance, { symbol: true }))} on ${esc(U.fmtDate(p.asOf))}. <a href="#/deposit">Make deposits</a></div>`);
+    parts.push(note(`Every bank and card account should be reconciled through the last month end (${esc(U.fmtDate(r.through))}).`));
+    return out(parts);
+  };
+
+  /* ---------- Fixed assets ---------- */
+  RENDER.depsched = (b, p) => {
+    const r = R.depreciationSchedule(b, { asOf: p.asOf });
+    if (!r.assets.length) return { html: UI.empty('No fixed assets yet.', '<a class="btn" href="#/fixedassets">Fixed assets</a>'), matrix: [] };
+    const rows = [];
+    r.assets.forEach((x) => {
+      rows.push({ section: x.name + ' · in service ' + U.fmtDate(x.inService) + ' · cost ' + U.fmt(x.cost, { symbol: true }) + ' · ' + x.method + (x.disposed ? ' · disposed ' + U.fmtDate(x.disposed) : '') });
+      x.years.forEach((y) => rows.push({ ind: 1, cls: y.year === r.year ? 'subtotal' : '', c: [y.year, y.amount, y.accumulated, y.bookValue, y.tax] }));
+    });
+    return out([table(['Year', 'Book depreciation', 'Accumulated', 'Book value', 'Tax depreciation'], rows, 'depsched'), note(`${esc(r.year)} is highlighted; scheduled book depreciation that year totals ${esc(U.fmt(r.thisYear, { symbol: true }))}. Tax depreciation is shown where the asset has a separate MACRS tax method. Post depreciation from Fixed assets.`)]);
+  };
+  RENDER.rollforward = (b, p) => {
+    const r = R.assetRollforward(b, { from: p.from, to: p.to, only: p.only || '' });
+    const tb = field('Show', `<select data-rp="only"><option value="">All assets</option><option value="additions"${p.only === 'additions' ? ' selected' : ''}>Additions only</option><option value="disposals"${p.only === 'disposals' ? ' selected' : ''}>Disposals only</option></select>`);
+    if (!r.rows.length) return { html: UI.empty('No fixed assets in this period.', '<a class="btn" href="#/fixedassets">Fixed assets</a>'), matrix: [], toolbar: tb };
+    const rows = r.rows.map((x) => ({ c: [{ h: a('#/fixedassets', esc(x.name)), x: x.name }, x.costBegin, x.additions || null, x.disposals ? -x.disposals : null, x.costEnd, x.accBegin, x.depreciation || null, x.accDisposals ? -x.accDisposals : null, x.accEnd, x.nbvEnd] }));
+    const t = r.totals;
+    rows.push({ cls: 'grand', c: ['Total', t.costBegin, t.additions, -t.disposals, t.costEnd, t.accBegin, t.depreciation, -t.accDisposals, t.accEnd, t.nbvEnd] });
+    const parts = [table(['Asset', 'Cost, beginning', 'Additions', 'Disposals', 'Cost, ending', 'Accum. depr., beginning', 'Depreciation', 'Disposals', 'Accum. depr., ending', 'Net book value'], rows, 'rollforward')];
+    if (r.register && !r.only) parts.push(check(!r.register.difference && !r.register.accumDifference, 'Ending cost and accumulated depreciation agree with the asset accounts in the general ledger.', `The register differs from the ledger: cost by ${U.fmt(r.register.difference, { symbol: true })}, accumulated depreciation by ${U.fmt(r.register.accumDifference, { symbol: true })}.`));
+    parts.push(note('Depreciation is what has been posted (not what is scheduled). Disposals remove the asset’s cost and its accumulated depreciation at the disposal date.'));
+    return out(parts, { toolbar: tb });
+  };
+
+  /* ---------- Tax ---------- */
+  RENDER.recon1099 = (b, p) => {
+    const r = R.recon1099(b, { year: p.year });
+    if (!r.rows.length) return { html: UI.empty('No vendor payments in ' + esc(r.year) + '.'), matrix: [] };
+    const rows = r.rows.map((x) => ({ cls: x.issues.length ? 'warn' : '', c: [{ h: a('#/contact/' + x.contactId, esc(x.name)), x: x.name }, x.is1099 ? 'Yes' : 'No', x.bank, x.card || null, x.other || null, x.reportable || null, x.issues.join('; ')] }));
+    rows.push({ cls: 'grand', c: ['Total', '', r.totals.bank, r.totals.card, r.totals.other, r.totals.reportable, String(r.review) + ' to review'] });
+    return out([table(['Vendor', '1099 vendor', 'Paid from bank', 'Paid by card (1099-K)', 'Bank payments to non-1099 accounts', 'Reportable on 1099', 'Review'], rows, 'recon1099', 2),
+      check(r.ties, `Reportable amounts for 1099 vendors (${U.fmt(r.totals.flagged, { symbol: true })}) equal the 1099 Contractor Summary.`, 'Does not tie to the 1099 Contractor Summary.'),
+      note('Reportable = bank payments to accounts mapped to a 1099 box (1099 setup). Card and other electronic payments are reported by the card company on Form 1099-K, so they are left out. Payments for goods and materials go to accounts with no box.')]);
+  };
+  const glL = (x, p) => x.accountId ? { h: a(glHref(x.accountId, p.from, p.to, p.basis), esc(x.label)), x: x.label } : x.label;
+  const noForm = (r) => r.form ? '' : `<div class="banner warn">No income tax form is chosen. <a href="#/taxlines">Choose the return and map accounts in Tax lines</a> for form line numbers.</div>`;
+  RENDER.booktax = (b, p) => {
+    const r = R.bookTax(b, { from: p.from, to: p.to, basis: p.basis });
+    const rows = [{ cls: 'subtotal', c: [{ h: a('#/report/pnl?' + UI.qs({ range: 'custom', from: p.from, to: p.to, basis: p.basis }), 'Net income per books'), x: 'Net income per books' }, '', r.netIncome] }];
+    ['permanent', 'temporary'].forEach((k) => {
+      rows.push({ section: k === 'permanent' ? 'Permanent differences' : 'Temporary differences' });
+      r.items.filter((x) => x.kind === k).forEach((x) => {
+        rows.push({ c: [x.label, x.dir > 0 ? 'Add' : 'Subtract', x.dir * x.amount] });
+        x.accounts.forEach((y) => rows.push({ ind: 1, cls: 'detail', c: [glL(y, p), '', x.dir * y.amount] }));
+      });
+    });
+    rows.push({ cls: 'grand', c: ['Taxable income per this workpaper', '', r.taxableIncome] });
+    return out([noForm(r), table(['', '', 'Amount'], rows, 'booktax', 2),
+      r.disposedIn.length ? `<div class="banner warn">Disposed in this period: ${esc(r.disposedIn.join(', '))}. The gain or loss on disposal differs between book and tax because the bases differ; that difference is not computed here.</div>` : '',
+      note('Workpaper: the differences VaultBook can find in the books. Federal income tax is added back for C corporations. Meals are 50% and entertainment 100% non-deductible; accounts mapped to “Not deductible” in Tax lines are added back in full. Depreciation differences come from assets with a separate MACRS tax method, scheduled within the period’s own dates. Review with your tax software before filing.')]);
+  };
+  RENDER.m1 = (b, p) => {
+    const r = R.scheduleM1(b, { from: p.from, to: p.to, basis: p.basis });
+    const rows = [];
+    r.lines.forEach((l) => {
+      rows.push({ cls: l.kind ? (l.kind === 'total' ? 'grand' : 'subtotal') : '', c: [l.no, l.label, l.amount || (l.kind || l.no === '1' ? l.amount : null)] });
+      l.items.forEach((it) => it.accounts.forEach((y) => rows.push({ ind: 1, cls: 'detail', c: ['', glL(y, p), y.amount] })));
+    });
+    const parts = [noForm(r)];
+    if (r.form && !r.applies) parts.push(`<div class="banner info">${esc(r.formLabel)} has no Schedule M-1. Shown with Form 1120 lines as a book-to-tax workpaper.</div>`);
+    parts.push(`<p class="muted">${esc(r.formLabel)}</p>`, table(['Line', 'Description', 'Amount'], rows, 'm1', 2), check(r.ties, 'Agrees with the Book-to-Tax Reconciliation.', 'Does not agree with the Book-to-Tax Reconciliation.'),
+      note('Workpaper only: lines VaultBook cannot know (income not on the books, capital loss limits, charitable contribution limits) are left blank for your preparer. Line numbers follow the 2025 forms.'));
+    return out(parts);
+  };
+  RENDER.m2 = (b, p) => {
+    const r = R.scheduleM2(b, { from: p.from, to: p.to, basis: p.basis });
+    const rows = r.lines.map((l) => ({ cls: /^Add|Balance at end/.test(l.label) ? (/Balance at end/.test(l.label) ? 'grand' : 'subtotal') : '', c: [l.no, l.label, l.amount] }));
+    return out([noForm({ form: r.form }), `<h3>${esc(r.title)}</h3>`, table(['Line', 'Description', 'Amount'], rows, 'm2', 2),
+      check(r.ties, r.kind === 'capital' ? 'The ending balance equals total equity on the balance sheet.' : 'The ending balance equals the retained earnings line of Schedule L.', 'The ending balance does not equal the books.'),
+      note(r.kind === 'capital' ? 'Total equity per books. Contributions are credits to capital accounts; distributions are debits to accounts named draw, distribution or dividend.' : 'Retained earnings per books: the equity accounts on the Schedule L retained earnings line (' + esc((r.accounts || []).join(', ')) + '), so line 8 equals Schedule L. For an S corporation the Accumulated Adjustments Account is a tax-basis figure: start from this and adjust in your tax software.')]);
+  };
+  RENDER.schl = (b, p) => {
+    const r = R.scheduleL(b, { asOf: p.asOf, basis: p.basis });
+    const rows = [];
+    const side = (s, title) => {
+      rows.push({ section: title });
+      r.lines.filter((l) => l.side === s || (s === 'L' && l.side === 'E')).forEach((l) => {
+        rows.push({ c: [l.no, l.label, l.amounts[0] || null, l.amounts[1] || null] });
+        l.accounts.forEach((y) => rows.push({ ind: 1, cls: 'detail', c: ['', { h: (y.accountId ? a(glHref(y.accountId, null, p.asOf, p.basis), esc(y.label)) : esc(y.label)) + (y.how === 'auto' ? ' <span class="muted small">(auto)</span>' : ''), x: y.label + (y.how === 'auto' ? ' (auto)' : '') }, y.amounts[0] || null, y.amounts[1] || null] }));
+      });
+    };
+    side('A', 'Assets');
+    rows.push({ cls: 'grand', c: [r.totalNos.assets || '', 'Total assets', r.totals.assets[0], r.totals.assets[1]] });
+    side('L', 'Liabilities and equity');
+    rows.push({ cls: 'grand', c: [r.totalNos.le || '', 'Total liabilities and equity', r.totals.le[0], r.totals.le[1]] });
+    const parts = [noForm(r)];
+    if (r.form && !r.applies) parts.push(`<div class="banner info">${esc(r.formLabel)} has no Schedule L; shown with Form 1120-S line numbers.</div>`);
+    parts.push(`<p class="muted">${esc(r.formLabel)}</p>`, table(['Line', 'Description', 'Beginning of tax year ' + U.fmtDate(r.dates[0]), 'End of tax year ' + U.fmtDate(r.dates[1])], rows, 'schl', 2),
+      check(r.balanced[0] && r.balanced[1], 'Total assets equal total liabilities and equity at both dates.', 'Out of balance at one of the dates.'),
+      note(`${r.autoMapped} account${r.autoMapped === 1 ? ' was' : 's were'} placed by account type and name (marked “auto”). Choose a line for any account in Tax lines › Schedule L. Retained earnings include net income not yet closed. Line numbers follow the 2025 forms.`));
+    return out(parts);
+  };
+  RENDER.mapexc = (b, p) => {
+    const r = R.mappingExceptions(b, { asOf: p.asOf, basis: p.basis });
+    if (!r.rows.length) return { html: UI.empty('No mapping exceptions.'), matrix: [] };
+    return out([table(['Account', 'Type', 'Exception', 'Fix'], r.rows.map((x) => ({ c: [x.label, x.type, x.issue, { h: a(x.fix, 'Open'), x: '' }] })), 'mapexc', 9),
+      note('Fix these before relying on the income tax summary, Schedule L and the tax workpapers.')]);
+  };
+
+  /* ---------- Management ---------- */
+  RENDER.ratios = (b, p) => {
+    const r = R.ratios(b, { asOf: p.asOf, basis: p.basis });
+    const rows = [];
+    let g = '';
+    r.ratios.forEach((x) => {
+      if (x.group !== g) { g = x.group; rows.push({ section: g }); }
+      rows.push({ c: [x.label, { h: esc(unitTxt(x, x.value)), x: unitTxt(x, x.value) }, { h: esc(unitTxt(x, x.prior)), x: unitTxt(x, x.prior) }, x.formula] });
+    });
+    const c = r.cur, inputs = [['Income', c.pl.revenue], ['Gross profit', c.pl.grossProfit], ['Net income', c.pl.netIncome], ['Interest expense', c.pl.interest], ['Current assets', c.bs.currentAssets], ['Current liabilities', c.bs.currentLiabilities], ['Total assets', c.bs.totalAssets], ['Total liabilities', c.bs.totalLiabilities], ['Total equity', c.bs.equity]];
+    return out([table(['Ratio', U.fmtDate(r.asOf), U.fmtDate(r.asOf2), 'Formula'], rows, 'ratios', 1),
+      '<h3>Inputs</h3>', table(['', 'Amount'], inputs.map((x) => ({ c: x })), 'ratios-inputs'),
+      note(`Income statement figures cover ${esc(U.fmtDate(r.from))} – ${esc(U.fmtDate(r.asOf))} (and the same months a year earlier); balance sheet figures are at each date. n/m = not meaningful (no denominator).`)]);
+  };
+  RENDER.workcap = (b, p) => {
+    p.asOf2 = U.isDate(p.asOf2) ? p.asOf2 : U.addMonths(p.asOf, -12);
+    const r = R.workingCapital(b, { asOf: p.asOf, asOf2: p.asOf2, basis: p.basis });
+    const rows = [];
+    [['asset', 'Current assets', 'ca'], ['liability', 'Current liabilities', 'cl']].forEach(([k, t, key]) => {
+      rows.push({ section: t });
+      r.rows.filter((x) => x.current === k).forEach((x) => rows.push({ ind: 1, c: [{ h: a(glHref(x.accountId, null, p.asOf, p.basis), esc(x.label)), x: x.label }, x.cur, x.prior, x.change] }));
+      rows.push({ cls: 'subtotal', c: ['Total ' + t.toLowerCase(), r.cur[key], r.prior[key], r.cur[key] - r.prior[key]] });
+    });
+    rows.push({ cls: 'grand', c: ['Net working capital', r.cur.nwc, r.prior.nwc, r.cur.nwc - r.prior.nwc] });
+    const d = (v) => v === null || v === undefined ? 'n/m' : v.toFixed(1);
+    const cyc = [['Current ratio', r.cur.ratio === null ? 'n/m' : r.cur.ratio.toFixed(2), r.prior.ratio === null ? 'n/m' : r.prior.ratio.toFixed(2)], ['Days sales outstanding', d(r.cur.cycle.dso), d(r.prior.cycle.dso)], ['Days inventory on hand', d(r.cur.cycle.dio), d(r.prior.cycle.dio)], ['Days payable outstanding', d(r.cur.cycle.dpo), d(r.prior.cycle.dpo)], ['Cash conversion cycle (days)', d(r.cur.cycle.ccc), d(r.prior.cycle.ccc)]];
+    return out([table(['Account', U.fmtDate(r.asOf), U.fmtDate(r.asOf2), 'Change'], rows, 'workcap'), '<h3>Cycle</h3>', table(['', U.fmtDate(r.asOf), U.fmtDate(r.asOf2)], cyc.map((x) => ({ c: x })), 'workcap-cycle'),
+      note('Days are based on the 12 months to each date. Cash conversion cycle = days sales outstanding + days inventory − days payable.')], { toolbar: field('Compare with', `<input type="date" data-rp="asOf2" value="${esc(p.asOf2)}">`) });
+  };
 })();
 
 ;
@@ -23745,10 +25193,10 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   /** Menus: [{ caption, items: [{ label, hot?, run|sub, key? }] }] — `hot` = preferred letter. */
   function menus() {
     const b = UI.book;
-    const reportGroups = {};
-    Object.keys(UI.REPORTS).forEach((k) => { const d = UI.REPORTS[k]; if (d.hidden || (d.feature && !b.feature(d.feature))) return; (reportGroups[d.group] = reportGroups[d.group] || []).push(k); });
+    const live = UI.reportEntries().filter((e) => e.status !== 'planned');
+    const rcItems = (id) => live.filter((e) => e.section === id);
     const banks = b.sortedAccounts((a) => (a.type === 'bank' || a.type === 'cc') && a.active);
-    return {
+    const M = {
       root: { title: 'Gateway of VaultBook', sections: [
         { caption: 'Masters', items: [
           { label: 'Create', hot: 'c', sub: 'create', hint: 'new accounts, customers, items' },
@@ -23824,9 +25272,14 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
           { label: 'General Ledger', hot: 'g', run: go('#/report/gl') },
           { label: 'Journal', hot: 'j', run: go('#/report/journal') }] },
         banks.length ? { caption: 'Account registers', items: banks.slice(0, 9).map((a) => ({ label: b.accountLabel(a.id), run: go('#/register/' + encodeURIComponent(a.id)) })) } : null] },
-      reports: { title: 'Display More Reports', sections: Object.keys(reportGroups).map((g) => ({ caption: g, items: reportGroups[g].map((k) => ({ label: UI.REPORTS[k].title, run: go(UI.reportHref(k)) })) }))
-        .concat((b.reports || []).length ? [{ caption: 'My reports', items: b.reports.slice(0, 12).map((x) => ({ label: x.name, run: go(UI.savedReportHref(x)) })) }] : []) }
+      reports: { title: 'Display More Reports', sections: [
+        { caption: 'Reports by area', items: OB.reportCatalog.SECTIONS.filter((sx) => rcItems(sx.id).length).map((sx) => ({ label: sx.title, sub: 'rc_' + sx.id, hint: rcItems(sx.id).length + ' reports' })) },
+        { caption: 'Find', items: [{ label: 'Reports Center (search, favorites)', hot: 'z', run: go('#/reports') }].concat(UI.reportFavs().length ? [{ label: 'Favorites', sub: 'rc_fav' }] : []) }]
+        .concat((b.reports || []).length ? [{ caption: 'My reports', items: b.reports.filter((x) => !x.deleted).slice(0, 12).map((x) => ({ label: x.name, run: go(UI.savedReportHref(x)) })) }] : []) }
     };
+    OB.reportCatalog.SECTIONS.forEach((sx) => { M['rc_' + sx.id] = { title: sx.title, sections: [{ caption: sx.title, items: rcItems(sx.id).map((e) => ({ label: e.title, run: go(UI.reportEntryHref(e)) })) }] }; });
+    M.rc_fav = { title: 'Favorites', sections: [{ caption: 'Favorites', items: UI.reportFavs().map((id) => UI.reportEntries().find((e) => e.id === id)).filter(Boolean).map((e) => ({ label: e.title, run: go(UI.reportEntryHref(e)) })) }] };
+    return M;
   }
   function txnItem(t) { return { label: UI.typeLabel(t), run: go('#/txn/new?type=' + t), key: TXN_KEY[t] }; }
 
@@ -23881,10 +25334,10 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     el.innerHTML = `<div class="page gateway-page"><h1 class="sr-only">Gateway of VaultBook</h1><div class="gateway" data-testid="gateway">
       ${infoPanel(b)}
       <div class="gw-menu-wrap"><nav class="gw-menu" aria-label="${esc(menu.title)}" data-menu="${key}">
-        <div class="gw-title">${key === 'root' ? '' : '<span class="gw-crumb">Gateway ›</span> '}${esc(menu.title)}</div>
+        <div class="gw-title">${key === 'root' ? '' : '<span class="gw-crumb">Gateway ›' + (/^rc_/.test(key) ? ' Display More Reports ›' : '') + '</span> '}${esc(menu.title)}</div>
         <div role="menu" aria-label="${esc(menu.title)}">${menu.sections.map((s) => `<div class="gw-sec" role="group" aria-label="${esc(s.caption)}"><div class="gw-cap">${esc(s.caption)}</div>
           ${s.items.map((it) => { const i = flat.indexOf(it); return `<button type="button" role="menuitem" class="gw-item" data-i="${i}" tabindex="-1"${it.hotKey ? ` aria-keyshortcuts="${esc(it.hotKey.toUpperCase())}"` : ''}><span class="gw-l">${labelHtml(it)}${it.hint ? ` <span class="gw-hint">${esc(it.hint)}</span>` : ''}${it.sub ? ' <span class="gw-more" aria-hidden="true">›</span>' : ''}</span>${it.key ? `<kbd>${esc(UI.keys ? UI.keys.display(it.key) : it.key)}</kbd>` : ''}</button>`; }).join('')}</div>`).join('')}
-        </div>${key !== 'root' ? '<button type="button" class="gw-back" data-back>Esc · Back to Gateway</button>' : ''}</nav></div>
+        </div>${key !== 'root' ? `<button type="button" class="gw-back" data-back>Esc · Back to ${/^rc_/.test(key) ? 'Display More Reports' : 'Gateway'}</button>` : ''}</nav></div>
     </div></div>`;
     const items = [...el.querySelectorAll('.gw-item')];
     const select = (i, focus) => {
@@ -23925,7 +25378,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   /** Esc on the Gateway: from a sub-menu return to the top level. Returns true when it handled the key. */
   UI.gatewayBack = () => {
     const r = UI.parseHash(); if (r.name !== 'gateway' || !r.params.m) return false;
-    UI.go('#/gateway'); return true;
+    UI.go(/^rc_/.test(r.params.m) ? '#/gateway?m=reports' : '#/gateway'); return true;
   };
   window.addEventListener('keydown', (e) => { if (UI._gatewayKeys) UI._gatewayKeys(e); }, true);
 })();
