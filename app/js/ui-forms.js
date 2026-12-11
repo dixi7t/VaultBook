@@ -559,24 +559,14 @@
       if (act === 'revert') { UI.confirmLeave(() => { UI.dirty = false; UI.render(); }); return; }
       if (act === 'findPrev' || act === 'findNext') { const id = a.dataset.target; if (id) UI.go('#/txn/' + id); return; }
       if (act === 'voidQb' && existing) doVoid(existing);
-      if (act === 'journal') UI.drawer({ title: 'Transaction journal', sub: def.label + (existing.number ? ' ' + existing.number : '') + ' · ' + U.fmtDate(existing.date), html: journalHtml(existing) });
+      if (act === 'journal') showJournal(existing);
       if (act === 'history') showHistory(existing);
       if (act === 'void') doVoid(existing);
       if (act === 'reverse') doReverse(existing);
       if (act === 'bounce') doBounce(existing);
       if (act === 'recurring') makeRecurring(existing);
       if (act === 'writeoff') UI.writeOff(existing);
-      if (act === 'convert' && existing) {
-        const to = def.convertsTo, pr = b.sourceProgress(existing.id), left = pr.total - pr.billed, word = to === 'bill' ? 'bill' : 'invoice';
-        UI.modal({ title: 'Create ' + S.TXN_TYPES[to].label.toLowerCase() + ' from ' + def.label.toLowerCase() + ' ' + (existing.number || ''), html: `<div class="form-grid">
-          <p class="span2">${pr.billed ? 'Already ' + (to === 'bill' ? 'billed' : 'invoiced') + ': ' + UI.money(pr.billed, { symbol: true }) + ' of ' + UI.money(pr.total, { symbol: true }) + '.' : 'Total: ' + UI.money(pr.total, { symbol: true }) + '.'}</p>
-          <label class="check span2"><input type="radio" name="pm" value="rest" checked> Everything that is left (${UI.money(left, { symbol: true })})</label>
-          <label class="check"><input type="radio" name="pm" value="pct"> A percentage of each line</label><label class="field"><span>Percent</span><input id="pm-pct" type="number" min="1" max="100" value="50" data-testid="pm-pct"></label>
-          <p class="muted small span2">Each line can't go over what is left on its ${esc(def.label.toLowerCase())} line. The ${esc(def.label.toLowerCase())} closes when everything is ${to === 'bill' ? 'billed' : 'invoiced'}.</p></div>`,
-          actions: [{ label: 'Cancel', value: null }, { label: 'Continue', primary: true, collect: (m) => ({ mode: m.querySelector('[name=pm]:checked').value, pct: m.querySelector('#pm-pct').value }) }] })
-          .then((v) => { if (v) UI.go('#/txn/new?type=' + to + '&from=' + existing.id + (v.mode === 'pct' ? '&mode=pct&pct=' + encodeURIComponent(v.pct) : '')); });
-        return;
-      }
+      if (act === 'convert' && existing) { doConvert(existing); return; }
       if (act === 'applydeposit') {
         const cid = g('contactId').value, dep = b.depositAccount(), held = b.depositsHeld(cid, true) - (existing && existing.status === 'posted' ? U.sum(existing.lines.filter((l) => dep && l.accountId === dep.id), (l) => -l.amount) : 0);
         let sum = 0; form.querySelectorAll('tr.line').forEach((tr) => { const a = tr.querySelector('[data-f="accountId"]').value; if (!dep || a !== dep.id) sum += safeC(tr.querySelector('[data-f="amount"]').value) || 0; });
@@ -969,6 +959,20 @@
     if (i >= 0 && e.key === 'ArrowDown') { e.preventDefault(); (items[i + 1] || items[0]).focus(); }
     if (i >= 0 && e.key === 'ArrowUp') { e.preventDefault(); (items[i - 1] || items[items.length - 1]).focus(); }
   });
+  function doConvert(existing) {
+    const b = UI.book, def = S.TXN_TYPES[existing.type];
+    const to = def.convertsTo, pr = b.sourceProgress(existing.id), left = pr.total - pr.billed, word = to === 'bill' ? 'bill' : 'invoice';
+    UI.modal({ title: 'Create ' + S.TXN_TYPES[to].label.toLowerCase() + ' from ' + def.label.toLowerCase() + ' ' + (existing.number || ''), html: `<div class="form-grid">
+      <p class="span2">${pr.billed ? 'Already ' + (to === 'bill' ? 'billed' : 'invoiced') + ': ' + UI.money(pr.billed, { symbol: true }) + ' of ' + UI.money(pr.total, { symbol: true }) + '.' : 'Total: ' + UI.money(pr.total, { symbol: true }) + '.'}</p>
+      <label class="check span2"><input type="radio" name="pm" value="rest" checked> Everything that is left (${UI.money(left, { symbol: true })})</label>
+      <label class="check"><input type="radio" name="pm" value="pct"> A percentage of each line</label><label class="field"><span>Percent</span><input id="pm-pct" type="number" min="1" max="100" value="50" data-testid="pm-pct"></label>
+      <p class="muted small span2">Each line can't go over what is left on its ${esc(def.label.toLowerCase())} line. The ${esc(def.label.toLowerCase())} closes when everything is ${to === 'bill' ? 'billed' : 'invoiced'}.</p></div>`,
+      actions: [{ label: 'Cancel', value: null }, { label: 'Continue', primary: true, collect: (m) => ({ mode: m.querySelector('[name=pm]:checked').value, pct: m.querySelector('#pm-pct').value }) }] })
+      .then((v) => { if (v) UI.go('#/txn/new?type=' + to + '&from=' + existing.id + (v.mode === 'pct' ? '&mode=pct&pct=' + encodeURIComponent(v.pct) : '')); });
+  }
+  function showJournal(t) {
+    UI.drawer({ title: 'Transaction journal', sub: UI.typeLabel(t.type) + (t.number ? ' ' + t.number : '') + ' · ' + U.fmtDate(t.date), html: journalHtml(t) });
+  }
   function showHistory(t) {
     UI.drawer({ title: 'Audit history', sub: UI.typeLabel(t.type) + (t.number ? ' ' + t.number : '') + ' · ' + U.fmtDate(t.date), html: historyHtml(t) });
   }
@@ -1033,6 +1037,9 @@
     }).catch(UI.error);
   }
 
+  // the right-click menu (ui-ctxmenu.js) runs the same actions as the form's More menu and toolbar
+  UI.txnActions = { void: doVoid, reverse: doReverse, recurring: makeRecurring, bounce: doBounce, convert: doConvert, journal: showJournal, history: showHistory };
+
   /* ---------- printable invoice / receipt / credit memo ---------- */
   // Layout and PDF: js/invoice-layout.js (geometry of the reference invoice; screen and PDF draw the same operations)
   routes.print = (el, r) => {
@@ -1063,5 +1070,8 @@
         UI.toast('Downloaded ' + name);
       });
     });
+    // the right-click menu's Print and Download PDF open this page and run its button once
+    if (UI._autoPdf === t.id) { UI._autoPdf = null; el.querySelector('#inv-pdf').click(); }
+    if (UI._autoPrint === t.id) { UI._autoPrint = null; setTimeout(() => window.print(), 80); }
   };
 })();

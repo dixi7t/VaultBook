@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.74.0: bulk delete 1.72.0, demo company 1.73.0 and Google Drive backup 1.74.0 merged into main, data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.75.0 on branch `claude/project-thread-gqbkv7`: right-click menu on transactions; main at 1.74.0; data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -607,3 +607,11 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Status: PASS in automation; NEEDS VERIFICATION with real Google services (needs the user's OAuth client ID).
 - Blocker: OAuth client ID must be created by the user in Google Cloud (steps in docs/GOOGLE_DRIVE_BACKUP.md).
 - Next action: user creates the client ID, sets `G.CLIENT_ID` in app/js/gdrive.js (or pastes it in Settings), then connects, backs up and restores in a second browser.
+
+## 1.75.0 checkpoint (2026-12-11) — right-click menu on any transaction
+- Branch `claude/project-thread-gqbkv7` on main 1.74.0 (17fec51).
+- Change: new `app/js/ui-ctxmenu.js`. A document-level `contextmenu` handler finds the transaction under the pointer (row `data-href="#/txn/…"`, `data-tx`, a `#/txn/` link, or a row with exactly one such link; else the open form `#/txn/<id>`) and shows a fixed `.ctx-menu` (role=menu, `data-overlay` so ui-keys leaves Esc and the row cursor alone). Shift+F10 / ContextMenu key on a focused element do the same. Native menu kept in text fields, over a selection, and with Ctrl/Shift/Alt/Meta held. Items reuse existing actions only: `ui-forms.js` now exports `UI.txnActions` (void, reverse, recurring, bounce, convert, journal, history; convert and journal extracted from the form click handler unchanged); Delete = `UI.bulk.review([id])`; Write off = `UI.writeOff`; Print/PDF open `#/print/<id>` and run its Print / Download PDF once (`UI._autoPrint` / `UI._autoPdf`); Email = a message dialog with a mailto link to the customer. Conditions mirror the form's More menu and toolbar. No engine, schema or data change.
+- Files: `app/js/ui-ctxmenu.js` (new), `app/js/ui-forms.js`, `app/css/studio.css`, `app/index.src.html`, `app/js/schema.js` (1.75.0), `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`, `app/tests/dev/ctxmenu_ui.py` (new), rebuilt `app/index.html` + bundles.
+- Tests: ctxmenu_ui 26/26 (CM-01…26); Node 343/343; e2e 192/192; bulkdelete_ui 21/21; invoice_ui 17/17; sales_ui 14/14; menubar_ui 17/17; toolbar_ui 17/17; txdetail_ui 24/24; build-site --check up to date. axe NOT RUN for the open menu.
+- Status: PASS in automation; NEEDS VERIFICATION by the user on their real company.
+- Next action: user reviews the PR. Possible follow-ups: right-click on customers, vendors, items and accounts.

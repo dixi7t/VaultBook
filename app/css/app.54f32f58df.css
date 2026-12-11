@@ -3594,6 +3594,13 @@ table.sb-table tr.r-grand td, table.sb-table tr.r-grand-bs td { font-size: 1.08e
 .st-setup li.done .st-task span { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--line-strong); }
 .st-setup li.done .st-task b { color: var(--accent); }
 
+/* right-click menu on a transaction (ui-ctxmenu.js) */
+.ctx-menu { position: fixed; z-index: 1000; top: 0; left: 0; min-width: 230px; max-width: 360px; }
+.ctx-menu .ctx-head { padding: .3rem .65rem .35rem; color: var(--text-3); font-size: .76rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line-subtle); margin-bottom: 3px; }
+.ctx-menu [role="menuitem"].ctx-default { font-weight: 600; }
+.ctx-menu [role="menuitem"].danger { color: var(--red-ink); }
+.ctx-menu [role="menuitem"].danger:hover, .ctx-menu [role="menuitem"].danger:focus { background: var(--red-wash); color: var(--red-ink); }
+
 /* == css/mobile.css == */
 /* VaultBook on iPhone and iPad (html.m-phone, html.m-touch). See js/ui-mobile.js.
  * Follows Apple's Human Interface Guidelines: system colors and grouped backgrounds, the system font, inset grouped
