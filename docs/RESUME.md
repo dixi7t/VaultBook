@@ -500,3 +500,10 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 326/326; panels_ui 13/13; e2e 192/192; menubar_ui 17/17. calendar/close/qbupdate dev suites fail the same way on the 1.69.0 base.
 - **Status:** NEEDS VERIFICATION (user check on real company).
 - **Next action:** see PROJECT_STATE "1.70.0 checkpoint".
+
+### 2026-12-11 — UI — Customizable toolbar, one Home window tab (1.71.0)
+- **Change:** Toolbar buttons are the user's choice (add, remove, drag, dividers, reset; kept in browser prefs). Gateway and Business overview share one "Home" window tab.
+- **Files:** `app/js/ui-menubar.js`, `app/js/ui-windows.js`, `app/css/studio.css`, `app/tests/dev/toolbar_ui.py`.
+- **Verification:** toolbar_ui 17/17; Node 326/326; e2e 192/192; menubar_ui 17/17; studio_ui 40/40; panels_ui 13/13.
+- **Status:** NEEDS VERIFICATION (user check).
+- **Next action:** see PROJECT_STATE "1.71.0 checkpoint".
