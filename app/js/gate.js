@@ -6,12 +6,17 @@
 (function () {
   'use strict';
   var root = document.documentElement, S = window.sessionStorage, L = window.localStorage;
+  // Lock screen switch. Off for now at the owner's request; set to true to bring the lock screen back.
+  // While off, adding ?lock=1 to the address previews it (for checking the design only).
+  var ENABLED = false;
   var KEY = 'vbGateOpen', FAILS = 'vbGateFails', MAX_TRIES = 5, WAIT_MS = 60000;
   var done, ready = new Promise(function (r) { done = r; });
   window.VBGate = { ready: ready };
   var get = function (s, k) { try { return s.getItem(k); } catch (e) { return null; } };
   var set = function (s, k, v) { try { if (v === null) s.removeItem(k); else s.setItem(k, v); } catch (e) { /* private mode */ } };
   var hosted = location.protocol === 'https:' || location.protocol === 'http:';
+  var preview = /[?&]lock=1(&|$)/.test(location.search);
+  if (!ENABLED && !preview) { done(); return; }
   if (!hosted || get(S, KEY) === '1') { done(); return; }
   root.classList.add('vb-locked');
 
