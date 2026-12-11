@@ -1,6 +1,30 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.72.0  (2026-12-11)  Delete many transactions at once
+---------------------------------------------------------------------------
+  * Transactions (and every list opened from it: Invoices, Bills, Journal
+    entries, Day Book ...) has a checkbox on each row. Tick rows, use
+    Shift+click to tick a range, the header box to tick the page, or
+    "Select all N matching" to pick every row that matches the filters,
+    on every page.
+  * Keyboard in the list: Space ticks the row (Shift+Space a range),
+    Ctrl+A selects all matching, Delete opens the review, Esc clears.
+  * "Delete by filter..." picks by type, date range, customer or vendor,
+    account and text, with a live count and total.
+  * Every way ends in one review: how many, the total, a count by type,
+    the date range, and what will be skipped and why. A reason is saved
+    in the audit trail. 25 or more need DELETE typed to confirm.
+  * Then 10 seconds to Undo. Nothing is written until the countdown ends
+    (or Delete now).
+  * Delete means void, as for one transaction: the record stays in the
+    Voided list and the audit trail and stops counting in reports. Closed
+    periods, reconciled lines, payments applied to unselected invoices
+    and payments in a deposit are skipped, never forced. A payment and
+    the invoice it pays can go together. Transactions in a closed period
+    can instead be voided as of an open-period date by a reversing entry.
+  * A voided transaction now offers Create a Copy, to re-enter it.
+
 1.71.0  (2026-12-11)  Your own toolbar; one Home tab instead of two
 ---------------------------------------------------------------------------
   * The icon toolbar is now yours to arrange. Click the small button just

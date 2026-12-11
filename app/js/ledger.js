@@ -1129,6 +1129,74 @@
     }).then(function () { return t; });
   };
 
+  /** Bulk delete (1.72): void many transactions, each with the same checks and audit entry as one void. Nothing is
+   *  removed: every record stays as "void" for the audit trail. Order does not matter: a payment applied to a selected
+   *  invoice, or a deposit holding a selected payment, is voided first and the rest is tried again. Items that cannot be
+   *  voided are skipped with their reason. opts.asOf: transactions in a closed period are voided as of that open-period
+   *  date by a reversing entry (CPA-21) instead of being skipped. Resolves { voided: [txn], blocked: [{ id, message }] };
+   *  a storage failure stops the run and rejects with err.voided / err.blocked so the caller can report what was done. */
+  Book.prototype.voidMany = function (ids, reason, opts) {
+    var self = this, voided = [], blocked = {}, seen = {};
+    var pending = (ids || []).filter(function (id) { if (seen[id]) return false; seen[id] = 1; return true; });
+    pending.forEach(function (id) {
+      var t = self.txById[id];
+      if (!t) blocked[id] = 'Transaction not found.';
+      else if (t.status === 'void') blocked[id] = 'Already void.';
+    });
+    pending = pending.filter(function (id) { return !blocked[id]; });
+    var asOf = opts && opts.asOf;
+    var closed = function (t) { var cd = self.company.closingDate; return !!(cd && !S.TXN_TYPES[t.type].nonPosting && t.date <= cd); };
+    var one = function (id) {
+      var t = self.txById[id];
+      return self._raw_voidTransaction(id, reason, asOf && closed(t) ? { asOf: asOf } : undefined);
+    };
+    var round = function () {
+      var next = [], progress = false, chain = Promise.resolve();
+      pending.forEach(function (id) {
+        chain = chain.then(function () {
+          return one(id).then(function (r) { delete blocked[id]; voided.push(self.txById[id] || r); progress = true; },
+            function (e) { if (!e || e.name !== 'LedgerError') throw e; blocked[id] = e.message; next.push(id); });
+        });
+      });
+      return chain.then(function () { pending = next; if (progress && pending.length) return round(); });
+    };
+    var result = function () { return { voided: voided, blocked: Object.keys(blocked).map(function (id) { return { id: id, message: blocked[id] }; }) }; };
+    return round().then(function () {
+      if (!voided.length) return result();
+      var total = U.sum(voided, function (t) { return t.total || 0; });
+      var audit = self._auditEntry('bulk-void', null, 'Bulk delete: voided ' + voided.length + ' transaction' + (voided.length === 1 ? '' : 's') + ' (' + U.fmt(total, { symbol: true }) + ')' + (reason ? ' — ' + reason : ''));
+      return self._commit([{ store: 'audit', value: audit }], function () { self.audit.push(audit); }).then(result);
+    }, function (e) { var r = result(); e.voided = r.voided; e.blocked = r.blocked; throw e; });
+  };
+
+  /** Preview for bulk delete (no write): why each transaction would be skipped, judged against the whole selection
+   *  (a payment applied to a selected invoice does not block it). Returns { ok: [txn], blocked: [{ id, message }] }. */
+  Book.prototype.voidPreview = function (ids, opts) {
+    var self = this, inSet = {}, ok = [], blocked = [], asOf = opts && opts.asOf, cd = this.company.closingDate;
+    (ids || []).forEach(function (id) { inSet[id] = 1; });
+    var name = function (x) { return S.TXN_TYPES[x.type].label + ' ' + (x.number || U.fmtDate(x.date)); };
+    Object.keys(inSet).forEach(function (id) {
+      var t = self.txById[id], why = '';
+      if (!t) why = 'Transaction not found.';
+      else if (t.status === 'void') why = 'Already void.';
+      else if (self.voidedAsOf(t)) why = 'Already voided as of ' + U.fmtDate(self.voidedAsOf(t).date) + '.';
+      else {
+        var isClosed = cd && !S.TXN_TYPES[t.type].nonPosting && t.date <= cd;
+        var inc = (self.incoming[id] || []).filter(function (x) { return !inSet[x.from]; });
+        var dep = self.depositedBy[id] && self.txById[self.depositedBy[id]];
+        if (isClosed && !asOf) why = 'In a closed period (on or before ' + U.fmtDate(cd) + ').';
+        else if (isClosed && (t.applications || []).length) why = 'In a closed period and applied to other documents.';
+        else if (isClosed && (self.incoming[id] || []).length) why = 'In a closed period and other transactions are applied to it.';
+        else if (isClosed && self.inventoryMoves && self.inventoryMoves(t).length) why = 'In a closed period and moves inventory.';
+        else if (inc.length) why = 'Applied by ' + inc.map(function (x) { return self.txById[x.from] ? name(self.txById[x.from]) : 'another transaction'; }).join(', ') + ' (not selected).';
+        else if (!isClosed && t.splits.some(function (s) { return s.cleared === 'R'; })) why = 'Reconciled. Undo the reconciliation first.';
+        else if (dep && !inSet[dep.id]) why = 'Part of the deposit of ' + U.fmtDate(dep.date) + ' (not selected).';
+      }
+      if (why) blocked.push({ id: id, message: why }); else ok.push(t);
+    });
+    return { ok: ok, blocked: blocked };
+  };
+
   /** Close or reopen an estimate / purchase order by hand (no ledger effect). */
   Book.prototype.setDocStatus = function (id, status) {
     var self = this, prior = this.txById[id];
@@ -1663,7 +1731,7 @@
   /* ---------------- serialization ----------------
    * Every mutating operation runs validate→persist→apply as one unit in a queue,
    * so double clicks or concurrent calls can never both pass validation. */
-  ['saveTransaction', 'saveTransactions', 'voidTransaction', 'reverseJournal', 'postRecurring', 'postBatch', 'finishReconciliation', 'undoLastReconciliation',
+  ['saveTransaction', 'saveTransactions', 'voidTransaction', 'voidMany', 'reverseJournal', 'postRecurring', 'postBatch', 'finishReconciliation', 'undoLastReconciliation',
     'setCleared', 'saveAccount', 'saveContact', 'saveCompany', 'saveRule', 'deleteRule', 'saveRecurring', 'deleteRecurring',
     'saveClass', 'saveBudget', 'deleteBudget', 'saveReport', 'deleteReport', 'saveSalesTax', 'setDocStatus', 'applyCredit'].forEach(function (name) {
     var raw = Book.prototype[name];
