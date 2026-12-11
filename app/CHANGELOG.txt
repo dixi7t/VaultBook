@@ -1,6 +1,27 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.71.0  (2026-12-11)  Your own toolbar; one Home tab instead of two
+---------------------------------------------------------------------------
+  * The icon toolbar is now yours to arrange. Click the small button just
+    right of the toolbar (or View > Customize the toolbar...) to remove
+    buttons, add any of about 40 shortcuts (Reports, Profit and loss,
+    Create invoice, Pay bills, Bank rules, Find, Settings ...), add
+    dividers, and drag rows (or use the arrow buttons) to change the order.
+    Reset to default brings back the standard set.
+  * You can also drag buttons along the toolbar itself, and right-click a
+    button to remove it, open the editor, reset or hide the toolbar.
+  * Your toolbar is kept in this browser, like the other display choices
+    (Business overview widgets, hidden toolbar, theme).
+  * Reports now sits right after Bank feed in the default toolbar, so it
+    shows on narrower screens.
+  * Get things done (the Gateway) and Business overview are now two views
+    of one Home window: the window tabs show a single "Home" tab and the
+    tabs on the page switch between the two views. Before, opening
+    Business overview added a second window tab that repeated the page
+    tabs underneath. Saved window tabs from older versions merge the same
+    way.
+
 1.70.0  (2026-12-11)  Side panels open by default, with a company setting
 ---------------------------------------------------------------------------
   * The left menu (Gateway, Dashboard, Banking ...) and the right
