@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.74.0: bulk delete 1.72.0, demo company 1.73.0 and Google Drive backup 1.74.0 merged into main, data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.76.0 on branch claude/project-thread-02utfr: Total by / Sort by / Customize Report on every report; main is 1.74.0; PR 15 holds 1.75.0; data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -607,3 +607,13 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Status: PASS in automation; NEEDS VERIFICATION with real Google services (needs the user's OAuth client ID).
 - Blocker: OAuth client ID must be created by the user in Google Cloud (steps in docs/GOOGLE_DRIVE_BACKUP.md).
 - Next action: user creates the client ID, sets `G.CLIENT_ID` in app/js/gdrive.js (or pastes it in Settings), then connects, backs up and restores in a second browser.
+
+## 1.76.0 checkpoint (2026-12-11) — Total by, Sort by and Customize Report on every report
+- Branch `claude/project-thread-02utfr` on main 1.74.0 (17fec51). Numbered 1.76.0 because open PR 15 is 1.75.0.
+- Change: report toolbar gets Total By, Sort By (+ ascending/descending button) and Zoom; Customize Report dialog (Display, Filters, Header/Footer, Fonts & Numbers); Save view renamed Memorize and keeps all choices; Refresh button; exports follow the regrouped rows. Statements gain a Sort By box. Transactions list, registers, Customers and Vendors gain Total By / Sort By over the whole list (paging off while active, up to 5,000 rows). DEC-059.
+- Files: new `app/js/report-shape.js`, `app/js/ui-customize.js`, `app/tests/shape.tests.js`, `app/tests/dev/customize_ui.py`; changed `app/js/ui-reports.js` (frame, txdetail rows carry data-acc), `app/js/ui-statements.js`, `app/js/ui-pages.js`, `app/css/reports.css`, `app/index.src.html` (+ rebuilt index.html and bundles), `app/tests/run-node.js`, `app/tests/tests.html`, `app/js/schema.js` (1.76.0), CHANGELOG, USER_GUIDE, DECISIONS, RESUME.
+- No schema change: choices are URL parameters stored in the existing saved-report params.
+- Tests: Node 353/353 (10 new SH-01…10); customize_ui 23/23 on the demo company (all 73 Reports Center reports run with Total by + Sort by; GL sorted keeps each account's closing balance; Total by customer ties grand debits/credits to the default report); reportcenter_ui 42/42; build-site --check up to date; e2e 192/192.
+- Risks: amounts are read back from screen text (see DEC-059); reports without a row list (statement-style CPA reports) get Sort By only or nothing.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user reviews the PR; if PR 15 merges first, merge main and keep 1.76.0.

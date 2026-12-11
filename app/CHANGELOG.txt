@@ -1,6 +1,33 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.76.0  (2026-12-11)  Total by, Sort by and Customize Report on every report
+---------------------------------------------------------------------------
+  * New on every report (Reports Center): Total By (Total only, Day, Week,
+    Two week, Four week, Half month, Month, Quarter, Year, Account list,
+    Account type, Customer, Customer type, Customer:Job, Vendor, Vendor
+    type, Payee, Class, Transaction type, Terms, Tax line, Status — each
+    offered only when the report's rows carry it), Sort By (Default or any
+    column) with an ascending / descending button, and Zoom (50–200%).
+  * New "Customize Report" dialog with four tabs: Display (dates, report
+    basis, column list with search, total by, sort by and order, Revert),
+    Filters (any column: contains, is, is not, at least, at most, blank),
+    Header/Footer (company name, title, subtitle, basis, date and time
+    prepared, extra lines, alignment) and Fonts & Numbers (text size,
+    font, negative numbers, red, divide by 1000, without cents, zero as
+    blank).
+  * "Save view" is now "Memorize": the customization is saved with the
+    report. New Refresh button. Excel, CSV, PDF and Print follow the
+    regrouped rows, hidden columns and header settings.
+  * Totals of a regrouped or filtered report are recalculated from the
+    rows shown; running balances are re-run in the new order (each
+    account keeps its own sign); a balance that cannot be re-run is left
+    blank rather than shown wrong. Screen only: the ledger is not changed.
+  * Profit and Loss, Balance Sheet and Budget vs. Actuals: new Sort By box
+    with a high/low order button (same sort as the column headers).
+  * Transactions list, account registers, Customers and Vendors: Total By
+    and Sort By over the whole list.
+
 1.74.0  (2026-12-11)  Optional encrypted backup to your own Google Drive
 ---------------------------------------------------------------------------
   * New: Settings > Backup and restore > Google Drive backup. Connect a
