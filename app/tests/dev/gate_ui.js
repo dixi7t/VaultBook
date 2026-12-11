@@ -2,7 +2,8 @@
  *   (cd app && python3 -m http.server 8765) & node app/tests/dev/gate_ui.js http://localhost:8765/index.html
  * Checks the desktop sign-in panel (focus, wrong passcode, 5-try pause, unlock) and the phone keypad. */
 const { chromium, devices } = require('playwright');
-const URL = process.argv[2] || 'http://localhost:8765/index.html';
+const BASE = process.argv[2] || 'http://localhost:8765/index.html';
+const URL = BASE + '?lock=1'; // the lock screen is switched off (ENABLED = false in js/gate.js); ?lock=1 previews it
 const assert = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; } else console.log('ok  ', m); };
 (async () => {
   const b = await chromium.launch();
@@ -37,5 +38,7 @@ const assert = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 
   await m.waitForTimeout(600);
   assert(!(await m.evaluate(() => document.documentElement.classList.contains('vb-locked'))), 'phone keypad still unlocks');
   const n = await b.newPage({ viewport: { width: 600, height: 800 } }); await n.goto(URL); await n.waitForSelector('.vbg-desk'); await n.screenshot({ path: '/tmp/gate-narrow.png' });
+  const off = await b.newPage(); await off.goto(BASE); await off.waitForTimeout(800);
+  assert(!(await off.$('#vb-gate')) && !(await off.evaluate(() => document.documentElement.classList.contains('vb-locked'))), 'lock screen is off without ?lock=1');
   await b.close();
 })();
