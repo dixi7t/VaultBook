@@ -7,6 +7,8 @@ DATABASES (IndexedDB, per browser profile)
   OfflineBooksUS                  registry
     companies   keyPath id        { id, name, createdAt, lastOpened }
     settings    keyPath key       { key: 'lastCompany', value }
+  OfflineBooksUS-gdrive           Google Drive backup (1.71.0, optional; not company data)
+    keys        out-of-line key   'drive' -> { key: non-extractable AES-GCM CryptoKey, keyId, savedAt }
   OfflineBooksUS_<companyId>      one per company (IndexedDB schema version 5)
     company         keyPath id    company record (one row)
     accounts        keyPath id

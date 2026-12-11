@@ -714,3 +714,15 @@ table.dc-inbox td.dc-name { width: 13rem; } table.dc-inbox td.dc-name a { displa
 @media (prefers-reduced-motion: reduce) { .cal-snack { transition: none; } }
 .gw-hint { color: var(--text-3); font-size: max(11px, .78em); font-weight: 400; margin-left: .35rem; }   /* plain-English note beside a Tally menu word */
 .gw-item:focus .gw-hint, .gw-item:hover .gw-hint { color: inherit; opacity: .85; }
+/* Google Drive backup (ui-gdrive.js): topbar status chip and settings card */
+.gd-chip { order: 5; display: inline-flex; align-items: center; gap: .3rem; height: 28px; padding: 0 .6rem; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text-3, #667085); font: inherit; font-size: .8rem; white-space: nowrap; cursor: pointer; }
+.gd-chip[hidden] { display: none; }
+.gd-chip:hover, .gd-chip:focus-visible { color: inherit; }
+.gd-chip.warn { color: var(--danger, #b42318); border-color: currentColor; font-weight: 600; }
+.gd-chip.busy { font-style: italic; }
+#gd-card .row.wrap { flex-wrap: wrap; align-items: center; }
+#gd-card .grow { flex: 1 1 18rem; min-width: 0; }
+#gd-card .gd-adv { margin-top: 1rem; }
+#gd-card .gd-adv summary { cursor: pointer; color: var(--text-3, #667085); }
+.gd-list select { max-width: 100%; }
+@media (max-width: 760px) { .gd-chip span + span { display: none; } }

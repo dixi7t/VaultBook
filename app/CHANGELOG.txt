@@ -1,6 +1,38 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.74.0  (2026-12-11)  Optional encrypted backup to your own Google Drive
+---------------------------------------------------------------------------
+  * New: Settings > Backup and restore > Google Drive backup. Connect a
+    Google account and VaultBook keeps an encrypted copy of the open
+    company in that account's Google Drive, so the books survive clearing
+    browser data, a new browser or a new computer.
+  * Encrypted on this computer before upload with a passphrase you choose
+    (PBKDF2-SHA256 600,000 rounds, AES-256-GCM, gzip first). Google stores
+    only ciphertext; even the company name is encrypted. The passphrase
+    can't be recovered by Google or VaultBook.
+  * Saved in Drive's hidden app-data folder (scope drive.appdata):
+    VaultBook can't see any other Drive file. The last 30 versions of each
+    company are kept.
+  * Automatic backup every 5, 10, 15, 30 or 60 minutes while VaultBook is
+    open, only when something changed; plus "Back up now". A status chip
+    at the top shows the last Drive backup. Google limits a browser
+    sign-in to about an hour, so after that (or after reopening VaultBook)
+    the chip says "Reconnect Drive": one click resumes.
+  * New: "Restore from Google Drive..." on the company list (and
+    "Versions and restore..." in Settings). On a fresh browser: sign in,
+    enter the passphrase, pick a company and version. The normal restore
+    checks run first; the company keeps its identity so its Drive history
+    continues. Password-protected companies stay protected: their Drive
+    copy also needs the company password.
+  * "Where your data lives" on the company list explains both ways to
+    keep a copy (Google Drive backup, backup file).
+  * Needs a one-time setup by whoever hosts VaultBook: a Google OAuth
+    client ID (docs/GOOGLE_DRIVE_BACKUP.md). Not available when VaultBook
+    is opened as a file (file://). Nothing is sent anywhere until a user
+    presses Connect or Restore from Google Drive; VaultBook still works
+    fully offline.
+
 1.73.0  (2026-12-11)  Demo company: explore every feature with one click
 ---------------------------------------------------------------------------
   * New on the start screen: "Load demo company" (Alt+L). It creates

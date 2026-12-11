@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.73.0 demo company on the start screen, branch claude/project-thread-lljxvq, data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.74.0: bulk delete 1.72.0, demo company 1.73.0 and Google Drive backup 1.74.0 merged into main, data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -598,3 +598,12 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: Node 331/331 (DM-01…05: no skipped steps, integrity, Report Reconciliation and cash flow tie for both years, FA register ties, no negative cash or stock, every R.(book, opts) report runs, feature coverage, deterministic, early-January and mid-year dates, backup validates); browser tests.html 326/331 (the 5 "Failed to fetch" file:// failures are pre-existing); e2e 191/192 (only failure: manifest CORS console error under file:// with full Chromium, environmental); Playwright check: demo loads in ~3 s in Chromium, 22 screens/reports open with no console errors.
 - Status: PASS in automation; NEEDS VERIFICATION by the user.
 - Next action: user reviews the PR and loads the demo in their browser.
+## 1.74.0 checkpoint (2026-12-11) — encrypted Google Drive backup (merged after 1.73.0; was 1.71.0 on its branch)
+- Branch `claude/project-thread-akqds1` on 1.70.0 (43f2c9a).
+- Change: opt-in backup of the open company to the user's Google Drive app-data folder, encrypted on the device with a passphrase; automatic every 5–60 minutes while open (only when changed) and Back up now; topbar status chip with Reconnect; Restore from Google Drive on the company list and in Settings (keeps the company id on a fresh browser); new "Where your data lives" text. DEC-058, docs/GOOGLE_DRIVE_BACKUP.md.
+- Files: new `app/js/gdrive.js`, `app/js/ui-gdrive.js`, `app/tests/gdrive.tests.js`, `app/tests/dev/gdrive_ui.py`, `docs/GOOGLE_DRIVE_BACKUP.md`; changed `app/js/backup.js` (createEncrypted takes an existing backup), `app/js/ui-pages.js`, `app/js/ui-settings.js`, `app/index.src.html` (scripts, CSP), `app/css/vault.css`, `app/js/schema.js` (1.71.0), `app/CHANGELOG.txt`, test runners.
+- No schema change: company databases, DATA_VERSION and IndexedDB versions unchanged; a separate small IndexedDB `OfflineBooksUS-gdrive` holds the derived key.
+- Tests: Node 332/332 (6 new gdrive); gdrive_ui 24/24 (fake Google sign-in and Drive over http://127.0.0.1); e2e 192/192; vaultbook_ui 45/45; studio_ui 40/40; menubar_ui 17/17 (before rebase).
+- Status: PASS in automation; NEEDS VERIFICATION with real Google services (needs the user's OAuth client ID).
+- Blocker: OAuth client ID must be created by the user in Google Cloud (steps in docs/GOOGLE_DRIVE_BACKUP.md).
+- Next action: user creates the client ID, sets `G.CLIENT_ID` in app/js/gdrive.js (or pastes it in Settings), then connects, backs up and restores in a second browser.
