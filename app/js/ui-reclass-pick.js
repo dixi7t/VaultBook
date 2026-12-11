@@ -52,6 +52,7 @@
     if (!st.on) return;
     const byId = new Map(rows.map((r) => [r.id, r]));
     [...st.sel.keys()].forEach((k) => { if (!byId.has(k)) st.sel.delete(k); });   // rows no longer shown are not selected
+    if (UI.rowSel) UI.rowSel.state.ids.forEach((k) => { const r = byId.get(k); if (r) st.sel.set(k, r); });   // rows selected with click / Ctrl+click (1.79)
     scope.classList.add('rcp-on');
 
     // one box per row, at the start of its first cell
@@ -144,6 +145,12 @@
     return b.reclassKeyForRow(t.id, acc, si, side).key ? { txnId: t.id, acc, si, side } : null;
   };
   /** Reclassify one row from the right-click menu: the same review and atomic change as the Reclassify button. */
+  /** Reclassify several rows (the Explorer-style selection, 1.79): picked = [{ id, txnId, acc, si }]. */
+  P.many = (picked, source) => {
+    const b = UI.book; if (!b || !picked || !picked.length) return Promise.resolve();
+    const bankish = picked.every((r) => { const a = r.acc && b.accById[r.acc]; return a && (a.type === 'bank' || a.type === 'cc'); });
+    return review(b, null, { picked, side: bankish ? 'other' : 'row', source: source || 'Selection', many: true });
+  };
   P.one = (r, source) => {
     const b = UI.book; if (!b || !r) return Promise.resolve();
     return review(b, null, { picked: [{ id: r.txnId + '|' + r.acc + '|' + r.si, txnId: r.txnId, acc: r.acc, si: r.si }], side: r.side, source: source || 'Right-click menu' });
@@ -212,7 +219,7 @@
         <p class="muted small">Only the lines shown change; the other side of each transaction (for example the bank deposit) stays as it is. Closed-period, reconciled and bank-matched entries are skipped. You can undo this afterwards.</p>`;
     };
     return UI.modal({
-      title: o.picked ? 'Reclassify ' + (() => { const t = b.txById[picked[0].txnId]; return UI.typeLabel(t.type) + (t.number ? ' ' + t.number : '') + ' · ' + U.fmtDate(t.date); })() : 'Reclassify ' + picked.length + ' selected row' + (picked.length === 1 ? '' : 's'), wide: true, cls: 'rcp-modal', html,
+      title: o.picked && !o.many ? 'Reclassify ' + (() => { const t = b.txById[picked[0].txnId]; return UI.typeLabel(t.type) + (t.number ? ' ' + t.number : '') + ' · ' + U.fmtDate(t.date); })() : 'Reclassify ' + picked.length + ' selected row' + (picked.length === 1 ? '' : 's'), wide: true, cls: 'rcp-modal', html,
       onMount: (m) => {
         m.addEventListener('change', (e) => {
           if (e.target.name === 'rcp-side') side = e.target.value;
@@ -230,7 +237,7 @@
       if (!v) return;
       return b.reclassify(v.keys, v.change, v.note, { source: o.source || '' }).then((res) => {
         const text = `Reclassified ${res.lines} line${res.lines === 1 ? '' : 's'} in ${res.txns} transaction${res.txns === 1 ? '' : 's'}.` + (res.blocked.length ? ' ' + res.blocked.length + ' skipped.' : '');
-        if (o.picked) { UI.toast(text + ' Undo it from Reclassify › History.'); UI.render(); return; }
+        if (o.picked) { if (UI.rowSel) UI.rowSel.state.ids.clear(); UI.toast(text + ' Undo it from Reclassify › History.'); UI.render(); return; }
         st.sel.clear(); st.anchor = ''; st.undo = { batchId: res.batchId, text };
         UI.toast(text);
         UI.render();   // the report runs again with the change

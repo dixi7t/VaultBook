@@ -774,3 +774,11 @@ table.sb-table tr.r-grand td, table.sb-table tr.r-grand-bs td { font-size: 1.08e
 .rcp-modal tr.rcp-blocked td { opacity: .7; }
 .rcp-modal .rcp-moves { margin: .2rem 0 .6rem 1.1rem; }
 @media print { .rcp-box, .rcp-grp, .rcp-bar { display: none; } }
+
+/* Explorer-style row selection (1.79) */
+#main tbody tr.rs-sel > td { background: var(--accent-soft); }
+#main tbody tr.rs-sel > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.rs-bar { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: .6rem; flex-wrap: wrap;
+  background: var(--surface, #fff); border: 1px solid var(--border, #d0d5dd); border-radius: 12px; padding: .5rem .8rem; box-shadow: 0 8px 24px rgba(0,0,0,.18); max-width: calc(100vw - 2rem); }
+.rs-bar[hidden] { display: none; }
+@media print { .rs-bar { display: none; } }

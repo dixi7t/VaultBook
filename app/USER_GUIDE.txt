@@ -855,6 +855,14 @@ move say why: A/R and A/P lines follow their invoice or bill, product lines
 take their account from the item (class only), reconciled and closed-period
 transactions are locked. History lists every change with Undo.
 
+SELECTING ROWS (1.79)
+Transaction rows in reports, registers and lists select like Windows
+Explorer: click one row, Ctrl+click to add or remove rows, Shift+click for a
+range, Ctrl+A for all, Shift+Up/Down to extend, Esc to clear. Double-click
+or Enter opens the entry; links in a row still open with one click. The bar
+at the bottom (and the right-click menu on a selected row) reclassifies or
+deletes every selected row, each with its review and Undo.
+
 RECLASSIFY FROM ANY REPORT OR REGISTER (1.77)
 Open a report that lists transactions (for example the General Ledger for
 one account, Total by Payee, Sort by Memo) or an account register, and

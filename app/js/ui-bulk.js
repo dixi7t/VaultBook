@@ -50,6 +50,7 @@
           <button type="button" class="btn small danger" id="bd-del" data-testid="bd-del">Delete selected…</button>
           <button type="button" class="btn ghost small" id="bd-clear">Clear</button><span class="muted small bd-keys">Space tick · Shift range · Ctrl+A all · Del delete · Esc clear</span>`;
       };
+      UI.bulk._paint = paint;   // Explorer-style row selection (ui-rowsel.js) ticks these boxes too
       const tick = (id, on, shift) => {
         if (shift && st.anchor && shownIds.includes(st.anchor) && shownIds.includes(id)) {
           const a = shownIds.indexOf(st.anchor), z = shownIds.indexOf(id);

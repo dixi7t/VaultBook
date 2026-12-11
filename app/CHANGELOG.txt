@@ -1,6 +1,27 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.79.0  (2026-12-11)  Select rows like Windows Explorer
+---------------------------------------------------------------------------
+  * Transaction rows on every report, register and list can now be
+    selected without pressing anything first: click selects one row,
+    Ctrl+click (Cmd on a Mac) adds or removes a row, Shift+click selects a
+    range, Ctrl+A selects every row on the screen, Shift+Up/Down extends
+    the selection, and Esc clears it. Selected rows are highlighted.
+  * Changed: one click on a transaction row selects it. Double-click (or
+    Enter) opens the entry. The Type link and other links in a row still
+    open with one click.
+  * A bar at the bottom shows how many rows are selected, with
+    Reclassify..., Delete... and Clear. Delete (also the Delete key) opens
+    the bulk delete review with its Undo.
+  * Right-click on a selected row acts on the whole selection (Reclassify
+    N lines, Delete N transactions, Clear selection). Right-click on
+    another row selects that row first.
+  * The Reclassify button of reports and registers starts with the
+    selected rows ticked. On the Transactions list the selection ticks the
+    list's own boxes.
+  * Shortcuts are never taken while typing in a field.
+
 1.78.1  (2026-12-11)  Reclassify in the right-click menu
 ---------------------------------------------------------------------------
   * New: right-click a transaction row in a report, register or list (or

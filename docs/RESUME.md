@@ -542,6 +542,12 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Status:** NEEDS VERIFICATION (user check on real company).
 - **Next action:** see PROJECT_STATE "1.78.0 checkpoint".
 
+### 2026-12-11 — SEL — Explorer-style row selection (1.79.0)
+- **Change:** click / Ctrl+click / Shift+click / Ctrl+A selection on every transaction row, feeding Reclassify, Delete and the right-click menu; double-click opens (DEC-061).
+- **Files:** `app/js/ui-rowsel.js` (new), `ui-ctxmenu.js`, `ui-reclass-pick.js`, `ui-bulk.js`, `css/studio.css`, tests `dev/rowsel_ui.py`, `dev/txdetail_ui.py`.
+- **Verification:** see PROJECT_STATE "1.79.0 checkpoint".
+- **Status:** NEEDS VERIFICATION (user check).
+
 ## Resume after 1.71.0
 Next: the user loads the demo company from the start screen (Alt+L) and reviews it; tweak demo content on request (see PROJECT_STATE "1.71.0 checkpoint").
 

@@ -566,6 +566,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: all Reports Center reports with transaction rows, account registers. DATA_VERSION stays 8 (history records gain optional contactId and source).
 - Verification needed: user review on a real company. Right-click menu hook waits for PR 15.
 
+### DEC-061 — Explorer-style row selection; one click on a transaction row selects, double-click opens
+- Date: 2026-12-11
+- Status: Accepted (user asked for Ctrl+click multi-select "like Windows Explorer" on reports and ledgers)
+- Context: rows opened their transaction on one click (`UI.bindRowLinks`); selecting several needed the Reclassify mode, or the bulk tick boxes on the Transactions list only.
+- Decision: `app/js/ui-rowsel.js` adds selection to every transaction row in #main (click, Ctrl/Cmd+click, Shift+click, Ctrl+A, Shift+arrows, Esc) with a highlight and a bottom bar (Reclassify, Delete, Clear). One click on a row selects; double-click or Enter opens; links inside a row keep opening with one click. The right-click menu acts on the selection when the clicked row is in it. The selection is screen state only, and actions go through their existing reviews (Reclassify, bulk delete).
+- Alternatives considered: keep one-click open and select only with Ctrl/Shift (rejected: not how Explorer works, and a plain click could never select one row for the right-click menu).
+- Risks: a habit change, since one click no longer opens a row (links still do). Ctrl+A is taken only outside fields and only on screens with transaction rows.
+- Impact on requirements/tasks: reports, registers, lists. No schema change (DATA_VERSION 8).
+- Verification needed: user review.
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded

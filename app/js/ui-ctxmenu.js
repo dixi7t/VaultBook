@@ -85,6 +85,16 @@
     return items.filter((x, i, a) => x || (i > 0 && a[i - 1] && i < a.length - 1));
   }
 
+  /** Items for several selected rows (Explorer-style selection, 1.79): the actions that work on many at once. */
+  function itemsForMany(sel, t) {
+    const RS = UI.rowSel, n = sel.length, txns = [...new Set(sel.map((r) => r.txnId))];
+    const items = [['Open ' + UI.typeLabel(t.type).toLowerCase() + (t.number ? ' ' + t.number : ''), () => UI.go('#/txn/' + t.id), 'b']];
+    if (UI.reclassPick && UI.reclassPick.many) items.push(null, ['Reclassify ' + n + ' selected line' + (n === 1 ? '' : 's') + '…', () => RS.reclassify(sel)]);
+    if (UI.bulk) items.push(null, ['Delete ' + txns.length + ' selected transaction' + (txns.length === 1 ? '' : 's') + '…', () => RS.del(sel), 'danger']);
+    items.push(null, ['Clear selection', () => RS.clear()]);
+    return items;
+  }
+
   /** Email: the customer's address, a short message and the PDF to attach (a browser cannot attach it by itself). */
   function emailDoc(t) {
     const b = UI.book, c = b.contactById[t.contactId], label = UI.typeLabel(t.type), word = label.toLowerCase();
@@ -111,11 +121,11 @@
   function close() { document.querySelectorAll('.ctx-menu').forEach((n) => { if (n._done) n._done(); else n.remove(); }); }
   function show(x, y, hit, back) {
     close();
-    const t = hit.t, list = itemsFor(t, hit.onForm, hit.tr);
+    const t = hit.t, list = hit.multi ? itemsForMany(hit.multi, t) : itemsFor(t, hit.onForm, hit.tr);
     if (!list.length) return false;
     const m = document.createElement('div');
     m.className = 'ctx-menu mb-menu'; m.setAttribute('role', 'menu'); m.setAttribute('data-overlay', '');   // ui-keys: Esc and the row cursor leave it alone m.dataset.testid = 'ctx-menu';
-    const title = UI.typeLabel(t.type) + (t.number ? ' ' + t.number : '') + ' · ' + U.fmtDate(t.date);
+    const title = hit.multi ? hit.multi.length + ' rows selected' : UI.typeLabel(t.type) + (t.number ? ' ' + t.number : '') + ' · ' + U.fmtDate(t.date);
     m.setAttribute('aria-label', title);
     m.innerHTML = `<div class="ctx-head" aria-hidden="true">${esc(title)}${t.status === 'void' ? ' · Void' : ''}</div>`
       + list.map((it, i) => it ? `<button type="button" role="menuitem" data-i="${i}" class="${it[2] === 'danger' ? 'danger' : ''}${it[2] === 'b' ? ' ctx-default' : ''}"${it[3] ? ` title="${esc(it[3])}"` : ''}><span>${esc(it[0])}</span></button>` : '<hr>').join('');
@@ -169,6 +179,12 @@
     if (sel && !sel.isCollapsed && String(sel).trim() && e.target.closest && sel.containsNode(e.target, true)) return;   // copying selected text
     const hit = txnAt(e.target);
     if (!hit) return;
+    // Explorer-style: right-click on a selected row acts on the whole selection; on another row, that row is selected
+    const RS = UI.rowSel;
+    if (RS && hit.tr && !hit.onForm && RS.txnOfRow(hit.tr)) {
+      if (RS.has(hit.tr)) { const sel = RS.selected(); if (sel.length > 1) hit.multi = sel; }
+      else RS.selectOnly(hit.tr);
+    }
     if (show(e.clientX, e.clientY, hit, document.activeElement)) e.preventDefault();
   });
 
@@ -180,6 +196,8 @@
     if (!el || el === document.body || isField(el)) return;
     const hit = txnAt(el);
     if (!hit) return;
+    const RS = UI.rowSel;
+    if (RS && hit.tr && RS.has(hit.tr)) { const sel = RS.selected(); if (sel.length > 1) hit.multi = sel; }
     const r = el.getBoundingClientRect();
     if (show(Math.max(r.left + 12, 8), Math.min(r.bottom, innerHeight - 20), hit, el)) { e.preventDefault(); e.stopPropagation(); }
   }, true);
