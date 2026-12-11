@@ -25,6 +25,7 @@
             ${list.length ? '<p class="co-keys muted small"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>Enter</kbd> open · type a name to jump · <kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore · <kbd>Alt+Q</kbd> from QuickBooks files · <kbd>Del</kbd> delete</p>' : '<p class="co-keys muted small"><kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore a backup · <kbd>Alt+Q</kbd> create from QuickBooks files</p>'}
             <div class="row gap">
               <label class="btn">Restore from backup… <kbd>Alt+R</kbd><input type="file" id="restore-file" accept=".json,application/json" hidden></label>
+              <button type="button" class="btn" id="restore-gdrive" data-testid="restore-gdrive" title="Sign in with Google and restore an encrypted backup from your Drive">Restore from Google Drive…</button>
               <label class="btn" title="Choose all the files a client sent from QuickBooks: VaultBook names the company from them and shows what it will import">Create from QuickBooks files… <kbd>Alt+Q</kbd><input type="file" id="qb-newco" data-testid="qb-newco" multiple accept=".qbw,.QBW,.xlsx,.xlsm,.xls,.csv,.iif,.txt,.pdf,.json,.XLSX,.XLS,.CSV,.IIF,.TXT,.PDF,.JSON" hidden></label>
             </div>
             <div class="mg-drop co-qbw" id="co-qbw" tabindex="0" role="button" data-testid="co-qbw" aria-label="Open a QuickBooks Desktop company file: drop the .qbw file here or press Enter to choose it">
@@ -49,11 +50,16 @@
             <p class="muted small">A standard US small-business chart of accounts is created. You can edit it any time.</p>
           </section>
         </div>
-        <section class="card note">
+        <section class="card note" data-testid="data-lives">
           <h2>Where your data lives</h2>
           <p>Books are saved in this browser's private storage on this device (IndexedDB), for the user account and browser profile you're using now.
-          Clearing this site's data, using a private window, or switching browsers means you won't see the data.
-          <strong>Download a backup file regularly</strong> (Settings → Backup) and keep copies somewhere safe.</p>
+          Clearing this site's data, using a private window, or switching browsers means you won't see them here.</p>
+          <p>Keep a copy somewhere else in either of two ways (both in Settings → Backup and restore):</p>
+          <ul>
+            <li><strong>Google Drive backup:</strong> VaultBook encrypts your books with a passphrase only you know and saves them to your own Google Drive every few minutes while it's open. On a new browser or computer, press <em>Restore from Google Drive</em>.</li>
+            <li><strong>Backup file:</strong> download one regularly and keep copies on a USB drive or another computer.</li>
+          </ul>
+          ${OB.gdrive && OB.gdrive.state().keyId ? `<p class="muted small">Google Drive backup is set up on this browser${OB.gdrive.state().email ? ' for ' + esc(OB.gdrive.state().email) : ''}.</p>` : ''}
         </section>
       </div>`;
       el.querySelectorAll('.company-open').forEach((b) => b.addEventListener('click', () => UI.openCompany(b.dataset.id).catch(UI.error)));
@@ -72,6 +78,7 @@
       const nf = el.querySelector('#newco');
       nf.addEventListener('change', (e) => { const o = { sample: 'qb', qb: 'sample' }[e.target.name]; if (o && e.target.checked) nf.querySelector(`[name="${o}"]`).checked = false; });
       el.querySelector('#restore-file').addEventListener('change', (e) => UI.restoreFlow(e.target.files[0], null));
+      el.querySelector('#restore-gdrive').addEventListener('click', (e) => UI.busy(e.target, () => UI.gdrive.restoreFlow(null)).catch(UI.error));
       el.querySelector('#qb-newco').addEventListener('change', (e) => {
         const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
         UI.toast('Reading ' + files.length + ' file' + (files.length === 1 ? '' : 's') + '…');
@@ -110,7 +117,8 @@
   }
 
   /** Read, validate and restore a backup file. currentId given = may replace that company. */
-  UI.restoreFlow = (file, currentId) => {
+  UI.restoreFlow = (file, currentId, opts) => {
+    opts = opts || {};
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -129,8 +137,10 @@
       const sameId = v.data.company.id;
       OB.db.listCompanies().then((list) => {
         const exists = list.find((c) => c.id === sameId);
-        const actions = [{ label: 'Cancel', value: null }, { label: 'Restore as a new company', value: 'copy', primary: !exists }];
+        const keepId = !exists && opts.keepId;   // a new browser restoring from Google Drive: keep the company as it was, so its Drive versions continue
+        const actions = [{ label: 'Cancel', value: null }, { label: 'Restore as a new company', value: 'copy', primary: !exists && !keepId }];
         if (exists) actions.push({ label: 'Replace "' + exists.name + '"', value: 'replace', danger: true });
+        if (keepId) actions.push({ label: 'Restore "' + s.companyName + '"', value: 'same', primary: true });
         return UI.modal({
           title: 'Restore backup', wide: true,
           html: `<div class="banner ok">Backup verified: checksum and accounting integrity checks passed.</div>
@@ -144,7 +154,8 @@
           if (!mode) return;
           // replacing: one last check, with a backup of the current data offered first when it is the open company
           const canBackup = mode === 'replace' && UI.book && UI.book.company.id === exists.id;
-          return (mode !== 'replace' ? Promise.resolve('go') : UI.modal({ title: 'Replace "' + exists.name + '"?',
+          const same = mode === 'same'; if (same) mode = 'replace';   // nothing to overwrite: no second question
+          return (mode !== 'replace' || same ? Promise.resolve('go') : UI.modal({ title: 'Replace "' + exists.name + '"?',
             html: `<p>All current data in <strong>${esc(exists.name)}</strong> is overwritten by the backup. This cannot be undone.</p>${canBackup ? '<p>Download a backup of the current data first, so you can go back.</p>' : ''}`,
             actions: [{ label: 'Cancel', value: null }].concat(canBackup ? [{ label: 'Back up, then replace', value: 'backup', primary: true }] : []).concat([{ label: 'Replace', value: 'go', danger: true }]) }))
             .then((how) => { if (!how) return null; return how === 'backup' ? UI.downloadBackup().then(() => 'go') : 'go'; })

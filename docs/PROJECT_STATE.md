@@ -574,3 +574,13 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: Node 326/326; panels_ui 13/13; e2e 192/192; menubar_ui 17/17; vaultbook_ui 45/45; qbo26_ui 47/47; tally_ui 32/32; qbd_ui 13/13; docs_ui 15/15; paste_ui 19/19. calendar_ui (CU-18 timeout), close_ui and qbupdate_ui (IndexError) fail identically on the unchanged 1.69.0 base — pre-existing, not caused by this change.
 - Status: PASS in automation; NEEDS VERIFICATION by the user on their real company.
 - Next action: user reviews the PR; then look into the three pre-existing dev-suite failures.
+
+## 1.71.0 checkpoint (2026-12-11) — encrypted Google Drive backup
+- Branch `claude/project-thread-akqds1` on 1.70.0 (43f2c9a).
+- Change: opt-in backup of the open company to the user's Google Drive app-data folder, encrypted on the device with a passphrase; automatic every 5–60 minutes while open (only when changed) and Back up now; topbar status chip with Reconnect; Restore from Google Drive on the company list and in Settings (keeps the company id on a fresh browser); new "Where your data lives" text. DEC-056, docs/GOOGLE_DRIVE_BACKUP.md.
+- Files: new `app/js/gdrive.js`, `app/js/ui-gdrive.js`, `app/tests/gdrive.tests.js`, `app/tests/dev/gdrive_ui.py`, `docs/GOOGLE_DRIVE_BACKUP.md`; changed `app/js/backup.js` (createEncrypted takes an existing backup), `app/js/ui-pages.js`, `app/js/ui-settings.js`, `app/index.src.html` (scripts, CSP), `app/css/vault.css`, `app/js/schema.js` (1.71.0), `app/CHANGELOG.txt`, test runners.
+- No schema change: company databases, DATA_VERSION and IndexedDB versions unchanged; a separate small IndexedDB `OfflineBooksUS-gdrive` holds the derived key.
+- Tests: Node 332/332 (6 new gdrive); gdrive_ui 24/24 (fake Google sign-in and Drive over http://127.0.0.1); e2e 192/192; vaultbook_ui 45/45; studio_ui 40/40; menubar_ui 17/17 (before rebase).
+- Status: PASS in automation; NEEDS VERIFICATION with real Google services (needs the user's OAuth client ID).
+- Blocker: OAuth client ID must be created by the user in Google Cloud (steps in docs/GOOGLE_DRIVE_BACKUP.md).
+- Next action: user creates the client ID, sets `G.CLIENT_ID` in app/js/gdrive.js (or pastes it in Settings), then connects, backs up and restores in a second browser.

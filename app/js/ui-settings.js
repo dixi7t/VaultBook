@@ -184,7 +184,9 @@
         <h2>Restore a backup</h2>
         <p>The file is checked first (format, checksum, every transaction balances, A/R and A/P tie out). Nothing changes unless it passes and you confirm. You can restore as a separate company or replace this one.</p>
         <label class="btn">Choose backup file…<input type="file" id="bk-file" accept=".json,application/json" hidden></label>
-      </section>`;
+      </section>
+      <section class="card" id="gd-card" data-testid="gdrive-card"></section>`;
+    if (UI.gdrive) UI.gdrive.card(el.querySelector('#gd-card'));
     el.querySelector('#bk-dl').addEventListener('click', (e) => UI.busy(e.target, UI.downloadBackup).catch(UI.error));
     el.querySelector('#bk-file').addEventListener('change', (e) => UI.restoreFlow(e.target.files[0], b.company.id));
   }

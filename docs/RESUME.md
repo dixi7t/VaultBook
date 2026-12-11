@@ -466,6 +466,14 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Status:** PASS (engine); UI NOT STARTED.
 - **Next action:** phase 5 screens (see PROJECT_STATE "EBITDA phase 4 checkpoint").
 
+### 2026-12-11 — GD — Encrypted Google Drive backup (1.71.0)
+- **Change:** opt-in Drive app-data backup, client-side AES-256-GCM with passphrase key, auto + manual, versions, restore on a fresh browser.
+- **Files:** `app/js/gdrive.js`, `app/js/ui-gdrive.js`, `app/js/ui-pages.js`, `app/js/ui-settings.js`, `app/index.src.html`, `docs/GOOGLE_DRIVE_BACKUP.md`.
+- **Verification:** Node 332/332; gdrive_ui 24/24; e2e 192/192; vaultbook_ui 45/45; studio_ui 40/40.
+- **Status:** `NEEDS VERIFICATION` (real Google account + OAuth client ID).
+- **Risks/blockers:** OAuth client ID is the user's to create.
+- **Next action:** set the client ID and test connect/backup/restore for real.
+
 ### 2026-12-04 — EB — EBITDA module screens, exports and validation (1.67.0)
 - **Change:** EBITDA dashboard, mapping, adjustments workflow, forecast & pro forma and presentation screens; 10 report pages with drill-down and CSV/Excel/PDF; validation results document; user guide and changelog.
 - **Files:** `app/js/ui-ebitda.js`, `app/js/ui-reports.js`, `app/css/reports.css`, `app/index.src.html`, `app/js/schema.js`, `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`, `app/tests/dev/ebitda_ui.js`, `docs/EBITDA*.md`.

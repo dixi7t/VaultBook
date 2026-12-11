@@ -27,9 +27,9 @@
   };
   /** Backup of a protected company: the whole backup is encrypted with the company's data key.
    *  The file carries only the password- and recovery-wrapped key, so it opens with either. */
-  B.createEncrypted = function (book) {
+  B.createEncrypted = function (book, made) {
     if (!book.dek || !book.security) return Promise.reject(new Error('This company is not password protected.'));
-    var inner = B.create(book);
+    var inner = made || B.create(book);   // made: a B.create(book) result the caller already has
     return OB.sec.encryptJson(book.dek, inner, 'backup').then(function (e) {
       return {
         format: S.BACKUP_FORMAT, encrypted: true, appVersion: S.APP_VERSION, createdAt: inner.createdAt, companyName: inner.companyName,

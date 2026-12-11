@@ -526,6 +526,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: docs/REPORTS_CATALOG_AUDIT.md; planned entries 9, 10, 52, 64, 86, 96, 99, 101–107.
 - Verification needed: a CPA reviews Schedule L/M-1/M-2 on a real file; e2e/axe on a full machine.
 
+### DEC-056 — Off-device copies go to the user's own Google Drive, encrypted on the device
+- Date: 2026-12-11
+- Status: Accepted (requested by the user: "synchronize with Google like Chrome does", auto and manual)
+- Context: books live only in one browser's IndexedDB; clearing site data or switching browsers loses them. Chrome Sync is not reachable by web pages.
+- Decision: opt-in backup to the Drive app-data folder (scope drive.appdata) through Google Identity Services' token model, no backend. Encrypted before upload with a passphrase-derived key (PBKDF2-SHA256 600k, AES-256-GCM), shared across browsers through vaultbook-key.json (salt + check value). Automatic every N minutes while open (only when the backup checksum changed) plus manual; last 30 versions per company. Device state in localStorage OfflineBooksUS.gdrive.v1 and a non-extractable CryptoKey in IndexedDB OfflineBooksUS-gdrive. Company databases, DATA_VERSION and IndexedDB versions unchanged.
+- Alternatives considered: a sync server or authorization-code flow with refresh tokens (rejected: needs a backend and a client secret, AGENTS.md rule 5); plain Drive files visible in My Drive (rejected: broad drive.file/drive scopes and clutter); real two-way sync (rejected for now: conflict handling across devices risks double-entry integrity; backup + restore is safer).
+- Risks: one-hour access tokens mean a "Reconnect Drive" click after an hour or a reopen; a lost passphrase makes Drive copies unreadable; the OAuth client ID must be set up by the host; untested against real Google services until that exists.
+- Impact on requirements/tasks: docs/GOOGLE_DRIVE_BACKUP.md; app/js/gdrive.js, app/js/ui-gdrive.js; CSP in index.src.html.
+- Verification needed: connect, back up and restore with a real Google account once the client ID exists.
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded
