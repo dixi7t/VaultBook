@@ -356,7 +356,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.71.0';
+  S.APP_VERSION = '1.73.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -1889,6 +1889,74 @@
     }).then(function () { return t; });
   };
 
+  /** Bulk delete (1.72): void many transactions, each with the same checks and audit entry as one void. Nothing is
+   *  removed: every record stays as "void" for the audit trail. Order does not matter: a payment applied to a selected
+   *  invoice, or a deposit holding a selected payment, is voided first and the rest is tried again. Items that cannot be
+   *  voided are skipped with their reason. opts.asOf: transactions in a closed period are voided as of that open-period
+   *  date by a reversing entry (CPA-21) instead of being skipped. Resolves { voided: [txn], blocked: [{ id, message }] };
+   *  a storage failure stops the run and rejects with err.voided / err.blocked so the caller can report what was done. */
+  Book.prototype.voidMany = function (ids, reason, opts) {
+    var self = this, voided = [], blocked = {}, seen = {};
+    var pending = (ids || []).filter(function (id) { if (seen[id]) return false; seen[id] = 1; return true; });
+    pending.forEach(function (id) {
+      var t = self.txById[id];
+      if (!t) blocked[id] = 'Transaction not found.';
+      else if (t.status === 'void') blocked[id] = 'Already void.';
+    });
+    pending = pending.filter(function (id) { return !blocked[id]; });
+    var asOf = opts && opts.asOf;
+    var closed = function (t) { var cd = self.company.closingDate; return !!(cd && !S.TXN_TYPES[t.type].nonPosting && t.date <= cd); };
+    var one = function (id) {
+      var t = self.txById[id];
+      return self._raw_voidTransaction(id, reason, asOf && closed(t) ? { asOf: asOf } : undefined);
+    };
+    var round = function () {
+      var next = [], progress = false, chain = Promise.resolve();
+      pending.forEach(function (id) {
+        chain = chain.then(function () {
+          return one(id).then(function (r) { delete blocked[id]; voided.push(self.txById[id] || r); progress = true; },
+            function (e) { if (!e || e.name !== 'LedgerError') throw e; blocked[id] = e.message; next.push(id); });
+        });
+      });
+      return chain.then(function () { pending = next; if (progress && pending.length) return round(); });
+    };
+    var result = function () { return { voided: voided, blocked: Object.keys(blocked).map(function (id) { return { id: id, message: blocked[id] }; }) }; };
+    return round().then(function () {
+      if (!voided.length) return result();
+      var total = U.sum(voided, function (t) { return t.total || 0; });
+      var audit = self._auditEntry('bulk-void', null, 'Bulk delete: voided ' + voided.length + ' transaction' + (voided.length === 1 ? '' : 's') + ' (' + U.fmt(total, { symbol: true }) + ')' + (reason ? ' — ' + reason : ''));
+      return self._commit([{ store: 'audit', value: audit }], function () { self.audit.push(audit); }).then(result);
+    }, function (e) { var r = result(); e.voided = r.voided; e.blocked = r.blocked; throw e; });
+  };
+
+  /** Preview for bulk delete (no write): why each transaction would be skipped, judged against the whole selection
+   *  (a payment applied to a selected invoice does not block it). Returns { ok: [txn], blocked: [{ id, message }] }. */
+  Book.prototype.voidPreview = function (ids, opts) {
+    var self = this, inSet = {}, ok = [], blocked = [], asOf = opts && opts.asOf, cd = this.company.closingDate;
+    (ids || []).forEach(function (id) { inSet[id] = 1; });
+    var name = function (x) { return S.TXN_TYPES[x.type].label + ' ' + (x.number || U.fmtDate(x.date)); };
+    Object.keys(inSet).forEach(function (id) {
+      var t = self.txById[id], why = '';
+      if (!t) why = 'Transaction not found.';
+      else if (t.status === 'void') why = 'Already void.';
+      else if (self.voidedAsOf(t)) why = 'Already voided as of ' + U.fmtDate(self.voidedAsOf(t).date) + '.';
+      else {
+        var isClosed = cd && !S.TXN_TYPES[t.type].nonPosting && t.date <= cd;
+        var inc = (self.incoming[id] || []).filter(function (x) { return !inSet[x.from]; });
+        var dep = self.depositedBy[id] && self.txById[self.depositedBy[id]];
+        if (isClosed && !asOf) why = 'In a closed period (on or before ' + U.fmtDate(cd) + ').';
+        else if (isClosed && (t.applications || []).length) why = 'In a closed period and applied to other documents.';
+        else if (isClosed && (self.incoming[id] || []).length) why = 'In a closed period and other transactions are applied to it.';
+        else if (isClosed && self.inventoryMoves && self.inventoryMoves(t).length) why = 'In a closed period and moves inventory.';
+        else if (inc.length) why = 'Applied by ' + inc.map(function (x) { return self.txById[x.from] ? name(self.txById[x.from]) : 'another transaction'; }).join(', ') + ' (not selected).';
+        else if (!isClosed && t.splits.some(function (s) { return s.cleared === 'R'; })) why = 'Reconciled. Undo the reconciliation first.';
+        else if (dep && !inSet[dep.id]) why = 'Part of the deposit of ' + U.fmtDate(dep.date) + ' (not selected).';
+      }
+      if (why) blocked.push({ id: id, message: why }); else ok.push(t);
+    });
+    return { ok: ok, blocked: blocked };
+  };
+
   /** Close or reopen an estimate / purchase order by hand (no ledger effect). */
   Book.prototype.setDocStatus = function (id, status) {
     var self = this, prior = this.txById[id];
@@ -2423,7 +2491,7 @@
   /* ---------------- serialization ----------------
    * Every mutating operation runs validate→persist→apply as one unit in a queue,
    * so double clicks or concurrent calls can never both pass validation. */
-  ['saveTransaction', 'saveTransactions', 'voidTransaction', 'reverseJournal', 'postRecurring', 'postBatch', 'finishReconciliation', 'undoLastReconciliation',
+  ['saveTransaction', 'saveTransactions', 'voidTransaction', 'voidMany', 'reverseJournal', 'postRecurring', 'postBatch', 'finishReconciliation', 'undoLastReconciliation',
     'setCleared', 'saveAccount', 'saveContact', 'saveCompany', 'saveRule', 'deleteRule', 'saveRecurring', 'deleteRecurring',
     'saveClass', 'saveBudget', 'deleteBudget', 'saveReport', 'deleteReport', 'saveSalesTax', 'setDocStatus', 'applyCredit'].forEach(function (name) {
     var raw = Book.prototype[name];
@@ -17223,8 +17291,8 @@
   /** Clickable rows: the whole row opens on click, and the first cell becomes a real link so keyboard and
    *  screen-reader users can reach every row with Tab and open it with Enter. */
   UI.bindRowLinks = (el) => el.querySelectorAll('tr.click').forEach((tr) => {
-    if (!tr.querySelector('a')) { const td = tr.querySelector('td'); if (td) td.innerHTML = `<a class="row-link" href="${esc(tr.dataset.href)}">${td.innerHTML}</a>`; }
-    tr.addEventListener('click', (e) => { if (!e.target.closest('a,button,input')) location.hash = tr.dataset.href; });
+    if (!tr.querySelector('a')) { const td = tr.querySelector('td:not(.sel-col)'); if (td) td.innerHTML = `<a class="row-link" href="${esc(tr.dataset.href)}">${td.innerHTML}</a>`; }
+    tr.addEventListener('click', (e) => { if (!e.target.closest('a,button,input,td.sel-col')) location.hash = tr.dataset.href; });   // the select column ticks, it does not open
   });
 
   /* =============== Chart of accounts =============== */
@@ -17552,7 +17620,7 @@
     const page = +p.page || 0, size = 100;
     const shown = list.slice(page * size, page * size + size);
     const listTitle = p.type && S.TXN_TYPES[p.type] ? (S.TXN_TYPES[p.type].plural || S.TXN_TYPES[p.type].label + 's') : 'Transactions';   // the Invoices menu item opens "Invoices"
-    el.innerHTML = UI.page(listTitle, `${UI.columnsButton('list:transactions')}<button class="btn" id="tx-export">Export</button><button class="btn" id="tx-iif" data-testid="iif-export">Export invoices to QuickBooks (.iif)</button><button class="btn primary" id="tx-new">+ New transaction</button>`, `
+    el.innerHTML = UI.page(listTitle, `${UI.columnsButton('list:transactions')}<button class="btn" id="tx-bulkdel" data-testid="tx-bulkdel" title="Void many transactions at once, picked by filter">Delete by filter…</button><button class="btn" id="tx-export">Export</button><button class="btn" id="tx-iif" data-testid="iif-export">Export invoices to QuickBooks (.iif)</button><button class="btn primary" id="tx-new">+ New transaction</button>`, `
       <div class="toolbar wrap">
         <input type="search" id="tx-q" placeholder="Search number, memo, name, amount" value="${esc(p.q || '')}" aria-label="Search transactions">
         <select id="tx-type" aria-label="Transaction type"><option value="">All types</option>${Object.keys(S.TXN_TYPES).map((k) => `<option value="${k}"${p.type === k ? ' selected' : ''}>${esc(S.TXN_TYPES[k].label)}</option>`).join('')}</select>
@@ -17562,11 +17630,15 @@
         <select id="tx-status" aria-label="Status"><option value="posted">Posted</option><option value="void"${p.status === 'void' ? ' selected' : ''}>Voided</option><option value="all"${p.status === 'all' ? ' selected' : ''}>All</option></select>
         <button class="btn small" id="tx-apply">Apply</button>
       </div>
-      ${shown.length ? `<table class="data"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Name</th><th>Memo</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
-      ${shown.map((t) => `<tr class="click${t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(t.id)}"><td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number)}</td><td>${esc(UI.contactName(t.contactId))}</td><td class="memo">${esc(t.memo)}</td><td class="num">${UI.money(t.total)}</td><td>${UI.statusBadge(t)}</td></tr>`).join('')}
+      <div class="bd-bar" id="tx-bulkbar" data-testid="bd-bar" hidden></div>
+      ${shown.length ? `<table class="data"><thead><tr>${UI.bulk.head(shown)}<th>Date</th><th>Type</th><th>No.</th><th>Name</th><th>Memo</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
+      ${shown.map((t) => `<tr class="click${t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(t.id)}">${UI.bulk.cell(t)}<td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number)}</td><td>${esc(UI.contactName(t.contactId))}</td><td class="memo">${esc(t.memo)}</td><td class="num">${UI.money(t.total)}</td><td>${UI.statusBadge(t)}</td></tr>`).join('')}
       </tbody></table>${UI.pager(list.length, page, size, (pg) => UI.go('#/transactions?' + UI.qs(Object.assign({}, p, { page: pg }))))}` : UI.empty(b.transactions.length ? 'No transactions match these filters.' : 'No transactions yet. Create an invoice, record an expense, or bring in your bank transactions to get started.')}`);
-    UI.fillLayout(el, 'table.data', 'list:transactions', 1);
+    UI.fillLayout(el, 'table.data', 'list:transactions', 2);   // the select column and Date stay put
     UI.bindRowLinks(el);
+    UI.bulk.bind(el, { sig: JSON.stringify([from, to, p.type, p.contact, p.account, p.q, p.status]), list, shown });
+    el.querySelector('#tx-bulkdel').addEventListener('click', () => UI.bulk.byFilter());
+    if (p.bulk === '1') { history.replaceState(null, '', '#/transactions?' + UI.qs(Object.assign({}, p, { bulk: '' }))); UI.bulk.byFilter(); }
     el.querySelector('#tx-new').addEventListener('click', UI.newMenu);
     el.querySelector('#tx-range').addEventListener('change', (e) => { el.querySelector('#tx-custom').hidden = e.target.value !== 'custom'; });
     const apply = () => UI.go('#/transactions?' + UI.qs({ q: el.querySelector('#tx-q').value, type: el.querySelector('#tx-type').value, range: el.querySelector('#tx-range').value, from: el.querySelector('#tx-from').value, to: el.querySelector('#tx-to').value, account: el.querySelector('#tx-account').value, status: el.querySelector('#tx-status').value, contact: p.contact }));
@@ -18560,7 +18632,7 @@
       + grp(big(I.add, 'New', '', `#/txn/new?type=${esc(d.type)}`),
         !locked ? `<button type="submit" class="qbi-tool" data-after="view">${ic(I.save)}<span>Save</span></button>` : '',
         posted && !locked ? big(I.del, 'Delete', `data-act="voidQb" title="Void this ${word} (kept for the audit trail)"`) : '',
-        stack(posted ? mini(I.copy, 'Create a Copy', 'data-act="duplicate"') : '', canRecur ? mini(I.repeat, 'Make Recurring', 'data-act="recurring"') : ''))
+        stack(posted || (existing && existing.status === 'void') ? mini(I.copy, 'Create a Copy', 'data-act="duplicate"') : '', canRecur ? mini(I.repeat, 'Make Recurring', 'data-act="recurring"') : ''))
       + grp(posted ? big(I.print, 'Print', '', `#/print/${esc(existing.id)}`) : '',
         posted && isInv ? stack(mini(I.iif, 'QuickBooks .iif', `id="tx-iif-one" data-testid="iif-one" data-id="${esc(existing.id)}"`)) : '')
       + grp(!isInv && existing && existing.status === 'open' ? big(I.convert, 'Create Invoice', 'data-act="convert" data-testid="convert"') : '',
@@ -18582,7 +18654,7 @@
     const b = UI.book, def = S.TXN_TYPES[t.type], posted = t.status === 'posted';
     const reversed = t.reversedBy && b.txById[t.reversedBy] && b.txById[t.reversedBy].status === 'posted';
     const items = [];
-    if (posted) items.push(['duplicate', 'Duplicate']);
+    if (posted || t.status === 'void') items.push(['duplicate', 'Duplicate']);   // a voided one can be re-entered as new (1.72)
     if (posted && (!def.applies || t.type === 'invoice')) items.push(['recurring', 'Make recurring']);
     if (posted && t.type === 'journal' && !t.reversalOf && !reversed) items.push(['reverse', 'Reverse entry…']);
     if (posted && t.type === 'invoice' && !locked && b.openBalance(t) > 0) items.push(['writeoff', 'Write off as bad debt…']);
@@ -25479,7 +25551,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       ['1099 contractor summary', '#/report/t1099', 'contractor nec misc irs report'],
       ['Create transaction…', () => UI.newMenu(), 'new menu all types', 'Alt N'],
       ['Import bank statement (PDF)', '#/pdfimport', 'upload statement pdf ocr qbo ofx excel extract'],
-      ['Bank feed', '#/bankfeed', 'bank feed review match categorize transactions'], ['Calendar', '#/calendar', 'calendar due dates deadlines bills invoices payroll tax 941 1099 sales tax reminders to-do todo cash forecast schedule ics outlook google'], ['Doc Center', '#/docs', 'documents receipts bills attachments inbox scan missing receipts clean up package zip cpa audit'], ['Paste entries', '#/paste', 'paste copy excel bulk entries batch multiple journal checks deposits ledger grid repeat monthly'], ['Close the books', '#/close', 'close month year end checklist prepare review sign off autopilot flux reconcile client questions'], ['Import bank file', '#/bankfeed?import=1', 'upload csv ofx qbo statement transactions'], ['Send to QuickBooks Desktop', '#/qbsend', 'quickbooks export invoices payments connector batch sync'], ['Payroll from paystubs', '#/payroll', 'payroll paystub pay stub paycheck journal entry gross up wages withholding'], ['Payroll settings', '#/payroll?tab=settings', 'payroll accounts employer taxes futa suta'], ['QuickBooks Desktop', '#/qbd', 'quickbooks desktop connector import everything export read snapshot months send tie out'], ['QuickBooks tie-out report', '#/qbd/tieout', 'quickbooks tie out balances compare import'],
+      ['Bank feed', '#/bankfeed', 'bank feed review match categorize transactions'], ['Calendar', '#/calendar', 'calendar due dates deadlines bills invoices payroll tax 941 1099 sales tax reminders to-do todo cash forecast schedule ics outlook google'], ['Doc Center', '#/docs', 'documents receipts bills attachments inbox scan missing receipts clean up package zip cpa audit'], ['Delete transactions in bulk', '#/transactions?bulk=1', 'bulk delete void many multiple entries remove batch select all by filter date range vendor customer account'], ['Paste entries', '#/paste', 'paste copy excel bulk entries batch multiple journal checks deposits ledger grid repeat monthly'], ['Close the books', '#/close', 'close month year end checklist prepare review sign off autopilot flux reconcile client questions'], ['Import bank file', '#/bankfeed?import=1', 'upload csv ofx qbo statement transactions'], ['Send to QuickBooks Desktop', '#/qbsend', 'quickbooks export invoices payments connector batch sync'], ['Payroll from paystubs', '#/payroll', 'payroll paystub pay stub paycheck journal entry gross up wages withholding'], ['Payroll settings', '#/payroll?tab=settings', 'payroll accounts employer taxes futa suta'], ['QuickBooks Desktop', '#/qbd', 'quickbooks desktop connector import everything export read snapshot months send tie out'], ['QuickBooks tie-out report', '#/qbd/tieout', 'quickbooks tie out balances compare import'],
       ['Post due recurring transactions', '#/recurring', 'schedule repeat'],
       ['Reconcile an account', '#/reconcile', 'bank statement'],
       ['Download backup', () => UI.downloadBackup(), 'save export json'],
@@ -27141,6 +27213,207 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 })();
 
 ;
+/* == js/ui-bulk.js == */
+/* VaultBook — bulk delete on the Transactions list (1.72).
+ * "Delete" in VaultBook means void: the record stays (status void) for the audit trail and stops counting in every
+ * report, exactly like the Delete button on one transaction. Ways to pick many:
+ *   - a checkbox per row, a header checkbox for the page, Shift+click for a range;
+ *   - "Select all N matching" for every row that matches the filters (all pages);
+ *   - keyboard in the list: Space ticks the row, Shift+Space ticks a range, Ctrl+A selects all matching,
+ *     Delete opens the review, Esc clears;
+ *   - "Delete by filter…": type, dates, name, account and text, with a live count and total.
+ * Every way ends in one review (count, total, by type, what will be skipped and why), then a 10-second Undo before
+ * anything is written. The engine (Book.voidMany) re-checks each item: closed periods, reconciled lines, applied
+ * payments and deposits are never voided behind the person's back. */
+(function () {
+  'use strict';
+  const OB = window.OB, UI = OB.ui, U = OB.util, S = OB.schema, R = OB.reports;
+  const esc = U.esc;
+  const UNDO_SECONDS = 10;
+  const st = { sig: '', ids: new Set(), anchor: '' };   // selection survives paging; a new filter starts fresh
+  let pending = null, escHooked = false;                                   // { ids, timer, el } while the Undo window is open
+
+  const money = (n) => U.fmt(n, { symbol: true });
+  const pickable = (t) => t && t.status === 'posted' && !UI.book.voidedAsOf(t);
+
+  UI.bulk = {
+    sel: st,
+    /** Header cell and row cell for the select column (first column of the list). */
+    head: (shown) => {
+      const can = shown.filter(pickable);
+      const all = can.length && can.every((t) => st.ids.has(t.id));
+      return `<th class="sel-col" data-col="Select"><input type="checkbox" id="tx-selpage" aria-label="Select all on this page"${all ? ' checked' : ''}${can.length ? '' : ' disabled'}></th>`;
+    },
+    cell: (t) => `<td class="sel-col">${pickable(t) && !(pending && pending.ids.includes(t.id)) ? `<input type="checkbox" data-sel="${esc(t.id)}" aria-label="Select ${esc(UI.typeLabel(t.type) + ' ' + (t.number || U.fmtDate(t.date)))}"${st.ids.has(t.id) ? ' checked' : ''}>` : ''}</td>`,
+    /** Wire the list: o = { sig, list, shown } (list = every matching row, shown = this page). */
+    bind: (el, o) => {
+      // Esc with rows ticked clears them; it does not also go Back (ui-keys runs first, in the capture phase)
+      if (!escHooked && UI.keys && UI.keys.escLocal) { escHooked = true; UI.keys.escLocal.push((t) => !!(st.ids.size && t && t.closest && t.closest('#tx-bulktable'))); }
+      if (st.sig !== o.sig) { st.sig = o.sig; st.ids.clear(); st.anchor = ''; }
+      const b = UI.book, all = o.list.filter(pickable), shownIds = o.shown.filter(pickable).map((t) => t.id);
+      if (pending) el.querySelectorAll('tr.click').forEach((tr) => { if (pending.ids.includes(tr.dataset.href.split('/').pop())) tr.classList.add('bd-pending'); });
+      const bar = el.querySelector('#tx-bulkbar');
+      const paint = () => {
+        el.querySelectorAll('[data-sel]').forEach((x) => { x.checked = st.ids.has(x.dataset.sel); x.closest('tr').classList.toggle('selected', x.checked); });
+        const pg = el.querySelector('#tx-selpage'); if (pg) pg.checked = shownIds.length > 0 && shownIds.every((id) => st.ids.has(id));
+        if (!bar) return;
+        const n = st.ids.size;
+        bar.hidden = !n;
+        if (!n) { bar.innerHTML = ''; return; }
+        const total = U.sum([...st.ids], (id) => (b.txById[id] || {}).total || 0);
+        const more = all.length > n ? ` <button type="button" class="btn ghost small" id="bd-all" data-testid="bd-all">Select all ${all.length} matching</button>` : '';
+        bar.innerHTML = `<span class="bd-count" role="status"><b>${n}</b> selected · ${esc(money(total))}</span>${more}
+          <button type="button" class="btn small danger" id="bd-del" data-testid="bd-del">Delete selected…</button>
+          <button type="button" class="btn ghost small" id="bd-clear">Clear</button><span class="muted small bd-keys">Space tick · Shift range · Ctrl+A all · Del delete · Esc clear</span>`;
+      };
+      const tick = (id, on, shift) => {
+        if (shift && st.anchor && shownIds.includes(st.anchor) && shownIds.includes(id)) {
+          const a = shownIds.indexOf(st.anchor), z = shownIds.indexOf(id);
+          shownIds.slice(Math.min(a, z), Math.max(a, z) + 1).forEach((x) => { if (on) st.ids.add(x); else st.ids.delete(x); });
+        } else if (on) st.ids.add(id); else st.ids.delete(id);
+        st.anchor = id;
+      };
+      const selectAll = () => { all.forEach((t) => st.ids.add(t.id)); paint(); };
+      const del = () => { if (st.ids.size) UI.bulk.review([...st.ids]); };
+      el.querySelectorAll('td.sel-col').forEach((td) => td.addEventListener('click', (e) => {
+        const cb = td.querySelector('[data-sel]');
+        if (!cb) return;
+        if (e.target !== cb) cb.checked = !cb.checked;   // a click beside the box ticks it too
+        tick(cb.dataset.sel, cb.checked, e.shiftKey); paint();
+      }));
+      el.querySelectorAll('td.sel-col').forEach((td) => td.addEventListener('mousedown', (e) => { if (e.shiftKey) e.preventDefault(); }));   // Shift+click ticks, it does not select text
+      const pg = el.querySelector('#tx-selpage');
+      if (pg) pg.addEventListener('change', () => { shownIds.forEach((id) => { if (pg.checked) st.ids.add(id); else st.ids.delete(id); }); paint(); });
+      if (bar) bar.addEventListener('click', (e) => {
+        if (e.target.closest('#bd-all')) selectAll();
+        else if (e.target.closest('#bd-del')) del();
+        else if (e.target.closest('#bd-clear')) { st.ids.clear(); st.anchor = ''; paint(); }
+      });
+      // keyboard inside the list only (never while typing in a field)
+      const table = el.querySelector('table.data');
+      if (table) table.id = 'tx-bulktable';
+      if (table) table.addEventListener('keydown', (e) => {
+        if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
+        const tr = e.target.closest('tr'), cb = tr && tr.querySelector('[data-sel]');
+        if (e.key === ' ' && cb && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); tick(cb.dataset.sel, !st.ids.has(cb.dataset.sel), e.shiftKey); paint(); return; }
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll(); return; }
+        if (e.key === 'Delete' && st.ids.size && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); del(); return; }
+        if (e.key === 'Escape' && st.ids.size) { e.preventDefault(); e.stopPropagation(); st.ids.clear(); st.anchor = ''; paint(); }
+      });
+      paint();
+    },
+
+    /** Review dialog → Undo window → Book.voidMany. */
+    review: (ids) => {
+      const b = UI.book;
+      if (pending) { UI.toast('Wait for the current delete to finish, or undo it.', 'error'); return Promise.resolve(false); }
+      const cd = b.company.closingDate;
+      const pv = b.voidPreview(ids);
+      const closedBlocked = cd ? pv.blocked.filter((x) => /closed period/.test(x.message)).length : 0;
+      const minAsOf = cd ? U.addDays(cd, 1) : '';
+      const html = (asOf) => {
+        const p = asOf ? b.voidPreview(ids, { asOf }) : pv;
+        const byType = {};
+        p.ok.forEach((t) => { const k = UI.typeLabel(t.type); byType[k] = byType[k] || { n: 0, total: 0 }; byType[k].n++; byType[k].total += t.total || 0; });
+        const dates = p.ok.map((t) => t.date).sort();
+        const rows = Object.keys(byType).sort().map((k) => `<tr><td>${esc(k)}</td><td class="num">${byType[k].n}</td><td class="num">${esc(money(byType[k].total))}</td></tr>`).join('');
+        const skip = p.blocked.slice(0, 12).map((x) => { const t = b.txById[x.id]; return `<li><b>${esc(t ? UI.typeLabel(t.type) + ' ' + (t.number || '') + ' · ' + U.fmtDate(t.date) + ' · ' + money(t.total) : x.id)}</b> — ${esc(x.message)}</li>`; }).join('');
+        return `<div data-testid="bd-summary">${p.ok.length ? `<p><b>${p.ok.length}</b> transaction${p.ok.length === 1 ? '' : 's'} totalling <b>${esc(money(U.sum(p.ok, (t) => t.total || 0)))}</b> will be voided${dates.length ? `, dated ${esc(U.fmtDate(dates[0]))} – ${esc(U.fmtDate(dates[dates.length - 1]))}` : ''}.</p>
+          <table class="data bd-types"><thead><tr><th>Type</th><th class="num">Count</th><th class="num">Amount</th></tr></thead><tbody>${rows}</tbody></table>` : '<p><b>None of the selected transactions can be deleted.</b></p>'}
+          ${p.blocked.length ? `<div class="banner warn bd-skip"><p><b>${p.blocked.length} will be skipped:</b></p><ul>${skip}</ul>${p.blocked.length > 12 ? `<p class="muted small">and ${p.blocked.length - 12} more.</p>` : ''}</div>` : ''}</div>`;
+      };
+      const big = ids.length >= 25;
+      return UI.modal({
+        title: 'Delete ' + ids.length + ' transaction' + (ids.length === 1 ? '' : 's') + '?', wide: true, cls: 'bd-modal',
+        html: `<div id="bd-body">${html('')}</div>
+          ${closedBlocked ? `<label class="check"><input type="checkbox" id="bd-asof-on"> Void the ${closedBlocked} in the closed period with a reversing entry dated</label> <input type="date" id="bd-asof" aria-label="Reversing entry date" min="${esc(minAsOf)}" value="${esc(U.today() > cd ? U.today() : minAsOf)}">
+            <p class="muted small">The originals stay as reported in the closed period (on or before ${esc(U.fmtDate(cd))}); the reversal posts in the open period.</p>` : ''}
+          <label class="field"><span>Reason (saved in the audit trail)</span><input id="bd-reason" maxlength="200" placeholder="For example: imported twice"></label>
+          ${big ? `<label class="field"><span>Type <b>DELETE</b> to confirm ${ids.length} transactions</span><input id="bd-typed" autocomplete="off" spellcheck="false"></label>` : ''}
+          <p class="muted small">Deleted transactions are voided, not erased: they stay in the Voided list and the audit trail, and you can re-enter one with Create a Copy. You get ${UNDO_SECONDS} seconds to undo.</p>`,
+        actions: [{ label: 'Cancel', value: null }, { label: 'Delete', danger: true, collect: (m) => {
+          const on = m.querySelector('#bd-asof-on'), asOf = on && on.checked ? m.querySelector('#bd-asof').value : '';
+          if (on && on.checked && (!U.isDate(asOf) || asOf <= cd)) { UI.toast('Choose a reversing date after ' + U.fmtDate(cd) + '.', 'error'); return false; }
+          const p = asOf ? b.voidPreview(ids, { asOf }) : pv;
+          if (!p.ok.length) { UI.toast('Nothing to delete.', 'error'); return false; }
+          const typed = m.querySelector('#bd-typed');
+          if (typed && typed.value.trim().toUpperCase() !== 'DELETE') { UI.toast('Type DELETE to confirm.', 'error'); typed.focus(); return false; }
+          return { asOf, reason: m.querySelector('#bd-reason').value.trim(), ids: p.ok.map((t) => t.id) };
+        } }],
+        onMount: (m) => {
+          const on = m.querySelector('#bd-asof-on'), d = m.querySelector('#bd-asof');
+          const re = () => { m.querySelector('#bd-body').innerHTML = html(on.checked && U.isDate(d.value) && d.value > cd ? d.value : ''); };
+          if (on) { on.addEventListener('change', re); d.addEventListener('change', re); }
+        }
+      }).then((v) => { if (v) start(v); return !!v; });
+    },
+
+    /** Delete by filter: pick the rows with their own filters, see the count and total, then review. */
+    byFilter: () => {
+      const b = UI.book;
+      const types = Object.keys(S.TXN_TYPES).map((k) => `<option value="${k}">${esc(S.TXN_TYPES[k].label)}</option>`).join('');
+      let matches = [];
+      return UI.modal({
+        title: 'Delete by filter', wide: true, cls: 'bd-modal',
+        html: `<form id="bd-f" class="form-grid" autocomplete="off" onsubmit="return false">
+          <label class="field"><span>Type</span><select name="type"><option value="">All types</option>${types}</select></label>
+          <label class="field"><span>From</span><input type="date" name="from"></label>
+          <label class="field"><span>To</span><input type="date" name="to"></label>
+          <div class="field"><span>Customer or vendor</span>${UI.comboHtml('contact', 'any', '', 'name="contactId"', { placeholder: 'Anyone', label: 'Customer or vendor' })}</div>
+          <div class="field"><span>Account</span>${UI.comboHtml('account', 'any', '', 'name="accountId"', { placeholder: 'Any account', label: 'Account' })}</div>
+          <label class="field"><span>Number, memo or amount contains</span><input type="search" name="q"></label></form>
+          <p id="bd-fcount" class="bd-fcount" role="status" data-testid="bd-fcount"></p>
+          <p class="muted small">Only posted transactions are picked. The next step shows the total and anything that will be skipped.</p>`,
+        actions: [{ label: 'Cancel', value: null }, { label: 'Review…', primary: true, collect: () => {
+          if (!matches.length) { UI.toast('No transactions match.', 'error'); return false; }
+          return matches.map((t) => t.id);
+        } }],
+        onMount: (m) => {
+          const f = m.querySelector('#bd-f');
+          const run = () => {
+            const v = Object.fromEntries(new FormData(f).entries());
+            const any = v.type || v.from || v.to || v.contactId || v.accountId || v.q;
+            matches = any ? R.transactionList(b, { type: v.type, from: v.from, to: v.to, contactId: v.contactId, accountId: v.accountId, search: v.q, status: 'posted' }).filter(pickable) : [];
+            m.querySelector('#bd-fcount').innerHTML = !any ? 'Set at least one filter.' : matches.length
+              ? `<b>${matches.length}</b> transaction${matches.length === 1 ? '' : 's'} match · ${esc(money(U.sum(matches, (t) => t.total || 0)))}` : 'No transactions match.';
+          };
+          f.addEventListener('input', run); f.addEventListener('change', run);
+          new MutationObserver(run).observe(f, { attributes: true, subtree: true, attributeFilter: ['value'] });   // combo picks set the hidden value
+          run();
+        }
+      }).then((ids) => ids ? UI.bulk.review(ids) : false);
+    }
+  };
+
+  /* ---------- Undo window: nothing is written until it closes ---------- */
+  function start(v) {
+    const host = document.getElementById('toasts');
+    const box = document.createElement('div');
+    box.className = 'toast bd-undo'; box.setAttribute('role', 'status'); box.dataset.testid = 'bd-undo';
+    let left = UNDO_SECONDS;
+    const label = () => `Deleting ${v.ids.length} transaction${v.ids.length === 1 ? '' : 's'} in ${left}s`;
+    box.innerHTML = `<span class="bd-undo-msg">${esc(label())}</span><button type="button" class="btn small" data-undo>Undo</button><button type="button" class="btn ghost small" data-now>Delete now</button>`;
+    host.appendChild(box);
+    pending = { ids: v.ids, el: box };
+    st.ids.clear(); st.anchor = '';
+    UI.render();
+    const tickT = setInterval(() => { left--; const s = box.querySelector('.bd-undo-msg'); if (s) s.textContent = label(); if (left <= 0) commit(); }, 1000);
+    const end = () => { clearInterval(tickT); box.remove(); pending = null; };
+    const commit = () => {
+      if (!pending) return;
+      end();
+      UI.book.voidMany(v.ids, v.reason, v.asOf ? { asOf: v.asOf } : undefined).then((r) => {
+        UI.toast('Deleted (voided) ' + r.voided.length + ' transaction' + (r.voided.length === 1 ? '' : 's') + '.' + (r.blocked.length ? ' ' + r.blocked.length + ' skipped: ' + r.blocked[0].message + (r.blocked.length > 1 ? ' …' : '') : ''), r.blocked.length ? 'error' : 'ok');
+        UI.render();
+      }, (e) => { UI.error(e); if (e.voided) UI.toast(e.voided.length + ' were voided before the error.', 'error'); UI.render(); });
+    };
+    box.querySelector('[data-undo]').addEventListener('click', () => { end(); UI.toast('Nothing was deleted.'); UI.render(); });
+    box.querySelector('[data-now]').addEventListener('click', commit);
+    box.querySelector('[data-undo]').focus({ preventScroll: true });
+  }
+})();
+
+;
 /* == js/ui-windows.js == */
 /* OfflineBooks US — Multi-window (MDI) manager.
    Adds top tabs + bottom taskbar with layout toggle and session persistence.
@@ -27207,8 +27480,14 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   const hashOf = (w) => w.hash || '#/gateway';
   // one tab per page: #/settings?tab=backup reuses the Settings tab, #/gateway?m=vouchers the Gateway tab
   // (only one-level pages: #/txn/new?type=bill never reuses a new-invoice tab)
-  const basePath = (h) => { const p = String(h || '').split('?')[0]; return /^#\/[^/]+$/.test(p) ? p : String(h || ''); };
-  const findByHash = (hash) => WM.list.find((w) => w.hash === hash) || WM.list.find((w) => basePath(w.hash) === basePath(hash));
+  // 1.71: the Gateway ("Get things done") and the dashboard ("Business overview") are two views of one Home window,
+  // switched by the tabs on the page, so the window strip no longer repeats them as two tabs
+  const HOME_VIEWS = ['#/gateway', '#/dashboard'];
+  const basePath = (h) => { const p = String(h || '').split('?')[0]; return HOME_VIEWS.includes(p) ? '#/gateway' : /^#\/[^/]+$/.test(p) ? p : String(h || ''); };
+  const isHome = (w) => !!w && basePath(w.hash) === '#/gateway';
+  WM.isHome = isHome;
+  const findByHash = (hash) => { const cur = WM.list.find((w) => w.id === WM.activeId);   // the window in front keeps its own page (two Home windows after +)
+    return WM.list.find((w) => w.hash === hash) || (cur && basePath(cur.hash) === basePath(hash) ? cur : null) || WM.list.find((w) => basePath(w.hash) === basePath(hash)); };
   const MAX_RESTORED = 10;   // tabs brought back after a reload: the Gateway, the active tab and the most recent others
   const findById = (id) => WM.list.find((w) => w.id === id);
   /* Unsaved-changes protection (BUG-002): a window action that leaves or re-renders the
@@ -27219,7 +27498,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   // Titles come from route name; are later refreshed from <h1> after render.
   const titleFromRoute = (routeName, id) => {
     const map = {
-      gateway: 'Gateway', dashboard: 'Dashboard', snapshot: 'Company Snapshot',
+      gateway: 'Home', dashboard: 'Home', snapshot: 'Company Snapshot',
       accounts: 'Chart of Accounts', pdfimport: 'Import Statement',
       import: 'Import Bank CSV', reconcile: 'Reconcile',
       rules: 'Bank Rules', customers: 'Customers', vendors: 'Vendors',
@@ -27276,7 +27555,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     // Prevent closing last window
     if (WM.list.length === 1) {
       // Keep dashboard as the base
-      WM.list[0] = { id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true };
+      WM.list[0] = { id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true };
       WM.activeId = WM.list[0].id;
       UI._allowNav = true;
       if (location.hash !== '#/gateway') location.hash = '#/gateway'; else UI.render();
@@ -27309,7 +27588,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   };
 
   WM.closeAll = () => leaving(() => {
-    WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true }];
+    WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true }];
     WM.activeId = WM.list[0].id;
     UI._allowNav = true;
     if (location.hash !== '#/gateway') location.hash = '#/gateway'; else UI.render();
@@ -27346,7 +27625,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
   /** Open a fresh Dashboard window (new-tab button, Ctrl+T where the browser passes it through). */
   WM.newTab = () => leaving(() => {
-    const fresh = { id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: false };
+    const fresh = { id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: false };
     WM.list.push(fresh); WM.activeId = fresh.id;
     UI._allowNav = true;
     if (location.hash !== '#/gateway') location.hash = '#/gateway'; else UI.render();
@@ -27380,10 +27659,10 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       </button>`;
     }).join('');
 
-    const home = WM.list.find((w) => w.hash === '#/gateway') || WM.list.find((w) => w.pinned), cur = WM.list.find((w) => w.id === WM.activeId);
+    const home = WM.list.find((w) => w.pinned && isHome(w)) || WM.list.find(isHome) || WM.list.find((w) => w.pinned), cur = WM.list.find((w) => w.id === WM.activeId);
     const atHome = !cur || (home && cur.id === home.id);
     const ctl = atHome ? '' : `<span class="win-ctl" role="group" aria-label="Window">`
-      + (home ? `<button class="win-ctl-b" data-focus="${home.id}" title="Go to the Gateway (this window stays open)" data-testid="win-home"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M3.5 9.5 10 4l6.5 5.5M5.5 8v8h9V8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Home</span></button>` : '')
+      + (home ? `<button class="win-ctl-b" data-focus="${home.id}" title="Go to Home (this window stays open)" data-testid="win-home"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M3.5 9.5 10 4l6.5 5.5M5.5 8v8h9V8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Home</span></button>` : '')
       + (cur && !cur.pinned ? `<button class="win-ctl-b" data-close="${cur.id}" title="Close this window (Esc)" data-testid="win-close-active"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Close</span></button>` : '')
       + '</span>';
     tabs.innerHTML = html + `<button class="win-newtab" id="win-newtab" title="New window" aria-label="New window">+</button>` + ctl;
@@ -27519,6 +27798,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   function syncTitle() {
     const w = findById(WM.activeId);
     if (!w) return;
+    if (isHome(w)) { if (w.title !== 'Home' || w.iconKey !== 'gateway') { w.title = 'Home'; w.iconKey = 'gateway'; renderChrome(); save(); } return; }
     const h1 = document.querySelector('#main h1');
     if (h1 && h1.textContent.trim()) {
       const t = h1.textContent.trim();
@@ -27583,15 +27863,19 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     if (data && data.list.length) {
       WM.list = data.list.map((w) => ({ ...w, id: w.id || makeId() }));
       // drop duplicates of one page (older versions opened a new tab for each Settings or Gateway section)
-      WM.list = WM.list.filter((w, i, a) => a.findIndex((x) => basePath(x.hash) === basePath(w.hash)) === i || w.id === data.activeId);
+      WM.list = WM.list.filter((w, i, a) => a.findIndex((x) => basePath(x.hash) === basePath(w.hash)) === i || (w.id === data.activeId && !isHome(w)));
+      // an older Gateway tab and Business overview tab become the one Home window, showing the view that was active
+      const homes = data.list.filter(isHome), keptHome = WM.list.find(isHome), act = data.list.find((w) => w.id === data.activeId);
+      if (keptHome) { keptHome.pinned = true; if (homes.length > 1 && isHome(act)) { keptHome.hash = act.hash; data.activeId = keptHome.id; } }
+      WM.list.forEach((w) => { if (isHome(w)) { w.title = 'Home'; w.iconKey = 'gateway'; } });
       if (WM.list.length > MAX_RESTORED) WM.list = WM.list.filter((w, i, a) => w.pinned || w.id === data.activeId || i >= a.length - (MAX_RESTORED - 2));
       WM.activeId = data.activeId && findById(data.activeId) ? data.activeId : WM.list[0].id;
       // ensure dashboard pinned entry exists first
-      if (!WM.list.some((w) => basePath(w.hash) === '#/gateway' && w.pinned)) {
-        WM.list.unshift({ id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true });
+      if (!WM.list.some((w) => isHome(w) && w.pinned)) {
+        WM.list.unshift({ id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true });
       }
     } else {
-      WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true }];
+      WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true }];
       WM.activeId = WM.list[0].id;
     }
     renderChrome();
@@ -27647,7 +27931,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
 ;
 /* == js/ui-menubar.js == */
-/* VaultBook 1.51.0: menu bar (File ... Help) and icon toolbar across the top. Every item opens a screen that already
+/* VaultBook 1.51.0: menu bar (File ... Help) and icon toolbar across the top (1.71: the toolbar is the person's choice). Every item opens a screen that already
  * exists; the side menu is now a View choice. Icons are taken from the side menu links so there is one icon set. */
 (function () {
   'use strict';
@@ -27680,7 +27964,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       ['Import', cmd('O'), 'Alt+O'], ['Export', cmd('X'), 'Alt+X'], SEP, ['Print', cmd('P'), 'Alt+P'], SEP, ['Lock company', $('btn-lock').hidden ? '' : click('btn-lock')], ['Settings', '#/settings']],
     Edit: () => [['Search or go to', () => UI.openPalette(), 'Ctrl+K'], ['Find transactions', '#/find'], SEP, ['Change the period', click('st-period'), 'Alt+F2'], ['New', click('st-new'), 'F10']],
     View: () => [['Home', '#/dashboard'], ['Gateway', '#/gateway'], ['Calendar', '#/calendar'], ['Company Snapshot', '#/snapshot'], SEP,
-      [sideOff() ? 'Show the side menu' : 'Hide the side menu', click('nav-toggle'), 'Ctrl+\\'], tabsItem(), tbItem(), fkItem(), [$('theme-toggle').getAttribute('aria-label'), click('theme-toggle')]],
+      [sideOff() ? 'Show the side menu' : 'Hide the side menu', click('nav-toggle'), 'Ctrl+\\'], tabsItem(), tbItem(), ['Customize the toolbar…', () => customizeTools()], fkItem(), [$('theme-toggle').getAttribute('aria-label'), click('theme-toggle')]],
     Lists: () => [['Chart of accounts', '#/accounts'], ['Products & services', '#/items'], ['Customers', '#/customers'], ['Vendors', '#/vendors'], ['Classes', '#/classes'], SEP, ['Recurring', '#/recurring'], ['Bank rules', '#/rules']],
     Company: () => [['Calendar', '#/calendar'], ['Doc Center', '#/docs'], ['Budgets', '#/budgets'], SEP, ['Company Snapshot', '#/snapshot'], ['Lists and settings', () => UI.gearMenu && UI.gearMenu(), 'Ctrl+Alt+L']],
     Customers: () => [['Customers', '#/customers'], ['Invoices', '#/transactions?type=invoice'], SEP, ['Create invoice', '#/txn/new?type=invoice', 'F8'], ['Receive payment', '#/txn/new?type=payment'],
@@ -27745,18 +28029,141 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     e.preventDefault(); e.stopPropagation();
   });
 
-  /* ---------- icon toolbar ---------- */
-  const TOOLS = [['Home', '#/dashboard'], ['Calendar', '#/calendar'], SEP, ['Customers', '#/customers'], ['Vendors', '#/vendors'], ['Payroll', '#/payroll'], SEP,
-    ['Bank feed', '#/bankfeed'], ['Reconcile', '#/reconcile'], ['Close books', '#/close'], ['Reports', '#/reports'], SEP, ['Paste entries', '#/paste'], ['Docs', '#/docs'], ['Snapshot', '#/snapshot'], SEP,
-    ['Send to QBD', '#/qbsend?tab=date'], ['Backup', '#/settings?tab=backup']];
+  /* ---------- icon toolbar (1.71: the person picks the buttons, their order and dividers) ---------- */
+  /* every shortcut the toolbar can hold: [label, href, fallback icon when the side menu has no link for it] */
+  const PLUS = '<path d="M5.5 2.8h6l3.5 3.5v10.9h-9.5z"/><path d="M10 9v5.5M7.3 11.8h5.4"/>';
+  const CATALOG = [['Home', '#/dashboard'], ['Gateway', '#/gateway'], ['Calendar', '#/calendar'], ['Snapshot', '#/snapshot'],
+    ['Customers', '#/customers'], ['Invoices', '#/transactions?type=invoice'], ['Create invoice', '#/txn/new?type=invoice', PLUS], ['Receive payment', '#/txn/new?type=payment', PLUS],
+    ['Vendors', '#/vendors'], ['Bills', '#/transactions?type=bill'], ['Enter bill', '#/txn/new?type=bill', PLUS], ['Pay bills', '#/txn/new?type=billPayment', PLUS], ['Record expense', '#/txn/new?type=expense', PLUS], ['Write check', '#/txn/new?type=check', PLUS],
+    ['Payroll', '#/payroll'], ['1099 setup', '#/1099'],
+    ['Bank feed', '#/bankfeed'], ['Import statement', '#/pdfimport'], ['Reconcile', '#/reconcile'], ['Bank rules', '#/rules'], ['Transactions', '#/transactions'], ['Make deposit', '#/txn/new?type=deposit', PLUS], ['Transfer', '#/txn/new?type=transfer', PLUS],
+    ['Chart of accounts', '#/accounts'], ['Products', '#/items'], ['Classes', '#/classes'], ['Recurring', '#/recurring'], ['Budgets', '#/budgets'],
+    ['Reports', '#/reports'], ['Profit and loss', '#/report/pnl', '<path d="M4 16.5V9M8.5 16.5V4M13 16.5v-6M17 16.5H3"/>'], ['Balance sheet', '#/report/bs', '<path d="M10 3v14M4 6h12M5 6l-2 5h4zM15 6l-2 5h4zM7 17h6"/>'],
+    ['Close books', '#/close'], ['Journal entry', '#/txn/new?type=journal', PLUS], ['Reclassify', '#/reclassify'], ['Paste entries', '#/paste'], ['Find', '#/find', '<circle cx="9" cy="9" r="5.5"/><path d="M13 13l4 4"/>'],
+    ['Docs', '#/docs'], ['Send to QBD', '#/qbsend?tab=date'], ['QuickBooks Desktop', '#/qbd'], ['Import from QuickBooks', '#/migrate'], ['Backup', '#/settings?tab=backup'], ['Settings', '#/settings']];
+  const DIV = '|';
+  const DEFAULT_TOOLS = ['#/dashboard', '#/calendar', DIV, '#/customers', '#/vendors', '#/payroll', DIV, '#/bankfeed', '#/reports', '#/reconcile', '#/close', DIV,
+    '#/paste', '#/docs', '#/snapshot', DIV, '#/qbsend?tab=date', '#/settings?tab=backup'];
+  const byHref = (h) => CATALOG.find((c) => c[1] === h);
+  /* the saved choice, cleaned: unknown shortcuts and repeats dropped, no divider at either end or two in a row */
+  const tidy = (list) => {
+    const out = [];
+    (Array.isArray(list) ? list : []).forEach((h) => { if (h === DIV ? out.length && out[out.length - 1] !== DIV : byHref(h) && out.indexOf(h) < 0) out.push(h); });
+    while (out[out.length - 1] === DIV) out.pop();
+    return out;
+  };
+  const toolList = () => { const v = OB.prefs.get('toolbarItems'); return Array.isArray(v) ? tidy(v) : DEFAULT_TOOLS.slice(); };
+  const iconFor = (c) => {
+    const h = c[1], q = (sel) => document.querySelector('#sidebar a[href' + sel + '] svg');
+    const s = q('="' + h + '"') || q('="' + h.split('?')[0] + '"') || q('^="' + h.split('?')[0] + '?"');   // the side link may open another tab of the same screen
+    return s ? s.outerHTML : `<svg viewBox="0 0 20 20" aria-hidden="true">${c[2] || '<rect x="3.5" y="3.5" width="13" height="13" rx="2"/>'}</svg>`;
+  };
   const tb = document.createElement('div');
   tb.id = 'tbar'; tb.className = 'tbar'; tb.setAttribute('role', 'toolbar'); tb.setAttribute('aria-label', 'Main toolbar'); tb.dataset.testid = 'toolbar';
-  tb.innerHTML = TOOLS.map((x) => { if (!x) return '<i aria-hidden="true"></i>'; const s = document.querySelector('#sidebar a[href="' + x[1] + '"] svg') || document.querySelector('#sidebar a[href="' + x[1].split('?')[0] + '"] svg') || document.querySelector('#sidebar a[href^="' + x[1].split('?')[0] + '?"] svg');   // the side link may open another tab of the same screen
-    return `<a href="${x[1]}">${s ? s.outerHTML : ''}<span>${x[0]}</span></a>`; }).join('');
   topbar.insertBefore(tb, topbar.firstChild);
+  /* the button that opens the editor sits outside the strip, so it never drops out when the buttons do not fit */
+  const tbEdit = document.createElement('button');
+  tbEdit.type = 'button'; tbEdit.id = 'tbar-edit'; tbEdit.className = 'tbar-edit'; tbEdit.dataset.testid = 'toolbar-customize';
+  tbEdit.title = 'Customize the toolbar: add, remove or reorder buttons'; tbEdit.setAttribute('aria-label', 'Customize the toolbar');
+  tbEdit.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h7"/><path d="M15 12.5v5M12.5 15h5"/></svg>';
+  tb.after(tbEdit);
   const name = (h) => h.slice(2).split(/[/?]/)[0];
-  const mark = () => { const n = name(location.hash || '#/dashboard'); tb.querySelectorAll('a').forEach((a) => { if (name(a.getAttribute('href')) === n) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
-  window.addEventListener('hashchange', mark); mark();
+  const mark = () => { const cur = location.hash || '#/dashboard', n = name(cur); tb.querySelectorAll('a').forEach((a) => { const h = a.getAttribute('href'); if (/^#\/txn\//.test(h) ? cur === h : name(h) === n) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
+  const drawTools = () => {
+    tb.innerHTML = toolList().map((h) => { if (h === DIV) return '<i aria-hidden="true"></i>'; const c = byHref(h); return `<a href="${esc(h)}" draggable="true">${iconFor(c)}<span>${esc(c[0])}</span></a>`; }).join('');
+    mark();
+  };
+  const saveTools = (list) => { const t = tidy(list); OB.prefs.set('toolbarItems', JSON.stringify(t) === JSON.stringify(DEFAULT_TOOLS) ? null : t); drawTools(); };
+  drawTools();
+  window.addEventListener('hashchange', mark);
+
+  /* drag a button along the toolbar to move it; the editor does the same with the keyboard */
+  let dragHref = null;
+  tb.addEventListener('dragstart', (e) => { const a = e.target.closest && e.target.closest('a'); if (!a) return; dragHref = a.getAttribute('href'); a.classList.add('tb-dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragHref); });
+  tb.addEventListener('dragover', (e) => { if (!dragHref) return; e.preventDefault(); const a = e.target.closest('a'); tb.querySelectorAll('.tb-drop').forEach((x) => { if (x !== a) x.classList.remove('tb-drop'); }); if (a && a.getAttribute('href') !== dragHref) a.classList.add('tb-drop'); });
+  tb.addEventListener('drop', (e) => {
+    if (!dragHref) return; e.preventDefault();
+    const a = e.target.closest('a'), to = a && a.getAttribute('href'), list = toolList();
+    if (to && to !== dragHref) {
+      const from = list.indexOf(dragHref); list.splice(from, 1);
+      const r = a.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      list.splice(list.indexOf(to) + (after ? 1 : 0), 0, dragHref); saveTools(list);
+    }
+  });
+  tb.addEventListener('dragend', () => { dragHref = null; tb.querySelectorAll('.tb-dragging,.tb-drop').forEach((x) => x.classList.remove('tb-dragging', 'tb-drop')); });
+
+  /* right-click a button: remove it, or open the editor */
+  const tbMenu = (x, y, href) => {
+    document.querySelectorAll('.tb-ctx').forEach((n) => n.remove());
+    const c = href && byHref(href), m = document.createElement('div');
+    m.className = 'tb-ctx mb-menu'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Toolbar');
+    m.innerHTML = (c ? `<button type="button" role="menuitem" data-k="remove"><span>Remove “${esc(c[0])}” from the toolbar</span></button>` : '')
+      + '<button type="button" role="menuitem" data-k="edit"><span>Customize the toolbar…</span></button><button type="button" role="menuitem" data-k="reset"><span>Reset the toolbar to default</span></button>'
+      + '<hr><button type="button" role="menuitem" data-k="hide"><span>Hide the toolbar</span></button>';
+    document.body.appendChild(m);
+    const r = m.getBoundingClientRect();
+    m.style.position = 'fixed'; m.style.left = Math.min(x, innerWidth - r.width - 6) + 'px'; m.style.top = Math.min(y, innerHeight - r.height - 6) + 'px';
+    const done = () => { m.remove(); document.removeEventListener('mousedown', onDoc, true); document.removeEventListener('keydown', onEsc, true); };
+    const onDoc = (e) => { if (!m.contains(e.target)) done(); };
+    const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } };
+    document.addEventListener('mousedown', onDoc, true); document.addEventListener('keydown', onEsc, true);
+    m.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-k]'); if (!b) return; done();
+      if (b.dataset.k === 'remove') saveTools(toolList().filter((h) => h !== href));
+      else if (b.dataset.k === 'edit') customizeTools();
+      else if (b.dataset.k === 'reset') saveTools(DEFAULT_TOOLS);
+      else { OB.prefs.set('toolbar', false); applyTb(); }
+    });
+    const f = m.querySelector('[role=menuitem]'); if (f) f.focus();
+  };
+  tb.addEventListener('contextmenu', (e) => { e.preventDefault(); const a = e.target.closest('a'); tbMenu(e.clientX, e.clientY, a && a.getAttribute('href')); });
+  tbEdit.addEventListener('click', () => customizeTools());
+
+  /* the editor: the buttons in order (drag, or ↑ ↓ to move, × to remove), a list to add from, a divider, and Reset */
+  function customizeTools() {
+    const row = (h) => { const c = h === DIV ? null : byHref(h), label = c ? c[0] : 'Divider';
+      return `<li class="tb-row${c ? '' : ' tb-div'}" data-h="${esc(h)}" draggable="true"><span class="tb-grip" aria-hidden="true">⋮⋮</span>${c ? iconFor(c) : '<span class="tb-divline" aria-hidden="true"></span>'}<span class="tb-name">${esc(label)}</span>
+        <button type="button" class="btn small ghost" data-mv="-1" aria-label="Move ${esc(label)} up (left on the toolbar)">↑</button><button type="button" class="btn small ghost" data-mv="1" aria-label="Move ${esc(label)} down (right on the toolbar)">↓</button>
+        <button type="button" class="btn small ghost" data-rm aria-label="Remove ${esc(label)}">×</button></li>`; };
+    const html = `<p class="muted small">Pick the buttons for the toolbar. Drag a row (or use ↑ ↓) to change the order; the top of the list is the left of the toolbar. You can also drag buttons on the toolbar itself, or right-click one to remove it.</p>
+      <ol class="tb-list" id="tb-list" data-testid="toolbar-list">${toolList().map(row).join('')}</ol>
+      <p class="tb-empty muted small" hidden>No buttons. The toolbar will be empty until you add some.</p>
+      <div class="tb-add"><label for="tb-pick">Add a button</label><select id="tb-pick" data-testid="toolbar-pick"></select>
+        <button type="button" class="btn small" id="tb-addbtn" data-testid="toolbar-add">Add</button><button type="button" class="btn small ghost" id="tb-adddiv" data-testid="toolbar-add-divider">Add divider</button></div>`;
+    return UI.modal({ title: 'Customize the toolbar', html, cls: 'tb-modal', onMount: (m) => {
+      const list = m.querySelector('#tb-list'), pick = m.querySelector('#tb-pick');
+      const cur = () => [...list.children].map((li) => li.dataset.h);
+      const sync = () => {
+        const have = cur(), left = CATALOG.filter((c) => have.indexOf(c[1]) < 0);
+        pick.innerHTML = left.length ? left.map((c) => `<option value="${esc(c[1])}">${esc(c[0])}</option>`).join('') : '<option value="">Every button is on the toolbar</option>';
+        pick.disabled = m.querySelector('#tb-addbtn').disabled = !left.length;
+        m.querySelector('.tb-empty').hidden = have.some((h) => h !== DIV);
+      };
+      const add = (h) => { list.insertAdjacentHTML('beforeend', row(h)); sync(); list.lastElementChild.scrollIntoView({ block: 'nearest' }); };
+      m.querySelector('#tb-addbtn').addEventListener('click', () => { if (pick.value) add(pick.value); pick.focus(); });
+      m.querySelector('#tb-adddiv').addEventListener('click', () => add(DIV));
+      list.addEventListener('click', (e) => {
+        const li = e.target.closest('li'); if (!li) return;
+        if (e.target.closest('[data-rm]')) { const nx = li.nextElementSibling || li.previousElementSibling; li.remove(); sync(); const f = nx ? nx.querySelector('[data-rm]') : pick; if (f) f.focus(); return; }
+        const mv = e.target.closest('[data-mv]'); if (!mv) return;
+        const to = +mv.dataset.mv < 0 ? li.previousElementSibling : li.nextElementSibling; if (!to) return;
+        if (+mv.dataset.mv < 0) to.before(li); else to.after(li); mv.focus();
+      });
+      let drag = null;
+      list.addEventListener('dragstart', (e) => { drag = e.target.closest('li'); if (!drag) return; drag.classList.add('tb-dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', drag.dataset.h); });
+      list.addEventListener('dragover', (e) => {
+        if (!drag) return; e.preventDefault();
+        const li = e.target.closest('li'); if (!li || li === drag) return;
+        const r = li.getBoundingClientRect(); if (e.clientY > r.top + r.height / 2) li.after(drag); else li.before(drag);
+      });
+      list.addEventListener('drop', (e) => { if (drag) e.preventDefault(); });
+      list.addEventListener('dragend', () => { if (drag) drag.classList.remove('tb-dragging'); drag = null; });
+      sync();
+    }, actions: [{ label: 'Reset to default', value: 'reset' }, { label: 'Cancel', value: null }, { label: 'Save', primary: true, collect: (m) => [...m.querySelectorAll('#tb-list li')].map((li) => li.dataset.h) }] })
+      .then((v) => { if (!v) return; saveTools(v === 'reset' ? DEFAULT_TOOLS : v); if (tbOff()) { OB.prefs.set('toolbar', true); applyTb(); } });
+  }
+  UI.customizeToolbar = customizeTools;
+  UI.toolbarItems = toolList;
 })();
 
 ;

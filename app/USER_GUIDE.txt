@@ -196,6 +196,16 @@ Open the customer payment -> More -> Record bounced payment. Enter the date
 and any bank fee and customer fee. The payment stays as it was; a new charge
 puts the amount back on the customer's balance and takes it out of the bank.
 
+DELETE MANY TRANSACTIONS AT ONCE
+Transactions (or Invoices, Bills ...): tick the rows to delete. Shift+click
+ticks a range; the box in the header ticks the page; "Select all N matching"
+ticks every row that matches the filters. In the list, Space ticks a row,
+Ctrl+A selects all matching, Delete opens the review and Esc clears. Or use
+"Delete by filter..." (type, dates, name, account, text). The review shows
+the count, total and anything that will be skipped and why; you then have
+10 seconds to Undo. Deleted transactions are voided, not erased: find them
+under Status: Voided, and re-enter one with Create a Copy.
+
 VOID AS OF A LATER DATE
 A transaction in a closed or reconciled period can be voided "as of" a date
 in an open period: the original stays in its period as reported and a

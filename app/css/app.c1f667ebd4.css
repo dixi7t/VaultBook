@@ -888,6 +888,22 @@ table.lines-table.qbi-lines col.c-item { width: 30%; }
 .plain-link { color: inherit; }
 .field-static { margin: 0; padding: .45rem 0; color: var(--text-2); }   /* a fixed value shown as text, not a greyed-out box */
 
+/* Bulk delete on the Transactions list (1.72) */
+table.data th.sel-col, table.data td.sel-col { width: 2.25rem; text-align: center; cursor: default; }
+table.data td.sel-col input, table.data th.sel-col input { width: 1rem; height: 1rem; margin: 0; cursor: pointer; accent-color: var(--accent); }
+table.data tr.selected td { background: var(--accent-soft); }
+table.data tr.bd-pending td { opacity: .45; text-decoration: line-through; }
+.bd-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; margin: 0 0 .75rem; padding: .5rem .75rem; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--accent-soft); }
+.bd-bar[hidden] { display: none; }
+.bd-bar .bd-count { font-variant-numeric: tabular-nums; }
+.bd-bar .bd-keys { margin-left: auto; }
+.bd-modal .bd-types { margin: .25rem 0 .9rem; }
+.bd-modal .bd-skip ul { max-height: 11rem; overflow: auto; }
+.bd-modal .bd-fcount { font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.toast.bd-undo { display: flex; align-items: center; gap: .6rem; }
+.toast.bd-undo .bd-undo-msg { flex: 1; font-variant-numeric: tabular-nums; }
+#toasts .toast.bd-undo .btn.ghost { color: var(--on-sidebar); text-decoration: underline; }
+
 /* == css/theme.css == */
 /* OfflineBooks US 2.0 — premium visual layer ("Executive Precision").
    Loaded after app.css: overrides tokens and refines every component. Visual only. */
@@ -2892,7 +2908,28 @@ table.dc-inbox td.dc-name { width: 13rem; } table.dc-inbox td.dc-name a { displa
 .st-period kbd { display: none; }
 .topbar .cmdbar { position: absolute; left: .5rem; top: 0; width: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 @media (max-width: 760px) { .mbar, .topbar > .tbar { display: none; } }
-.toolbar-off .topbar > .tbar { display: none; }   /* View › Hide the toolbar */   /* phones keep the slide-in side menu */
+.toolbar-off .topbar > .tbar { display: none; }
+/* 1.71: the person's own toolbar — the edit button beside it, drag feedback, and the Customize the toolbar dialog */
+.topbar > .tbar-edit { order: 0; flex: 0 0 auto; align-self: center; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 36px; margin-left: -.35rem; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-3); cursor: pointer; }
+.topbar > .tbar-edit svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.topbar > .tbar-edit:hover { background: var(--st-top-hover); color: var(--text); }
+.topbar > .tbar-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.toolbar-off .topbar > .tbar-edit, .no-company .tbar-edit { display: none; }
+@media (max-width: 760px) { .topbar > .tbar-edit { display: none; } }
+.tbar a.tb-dragging { opacity: .45; }
+.tbar a.tb-drop { box-shadow: inset 0 0 0 2px var(--accent); }
+.tb-ctx { z-index: 1000; }
+.tb-list { list-style: none; margin: .6rem 0; padding: 0; max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+.tb-row { display: flex; align-items: center; gap: .45rem; padding: .25rem .4rem; border-bottom: 1px solid var(--line-subtle); background: var(--surface); cursor: grab; }
+.tb-row:last-child { border-bottom: 0; }
+.tb-row.tb-dragging { opacity: .5; background: var(--accent-soft); }
+.tb-row svg { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; color: var(--text-2); }
+.tb-grip { color: var(--text-3); letter-spacing: -2px; font-size: .8rem; user-select: none; }
+.tb-name { flex: 1; min-width: 0; }
+.tb-div .tb-name { color: var(--text-3); font-style: italic; }
+.tb-divline { display: inline-block; width: 18px; height: 0; border-top: 1px dashed var(--line-strong); }
+.tb-add { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.tb-add select { flex: 1; min-width: 180px; }   /* View › Hide the toolbar */   /* phones keep the slide-in side menu */
 
 /* ---------- top bar: white, search field, period, + New ---------- */
 .topbar { height: 54px; padding: 0 .75rem 0 .5rem; gap: .5rem; background: var(--st-top); color: var(--st-top-text); border-bottom: 1px solid var(--st-top-line); }
@@ -3927,7 +3964,8 @@ b.out { color: var(--text); }
 :is(.m-page, .m-tabbar, .m-sheet) :focus-visible { outline-offset: 3px; }
 
 /* == css/gate.css == */
-/* VaultBook passcode screen (js/gate.js), modelled on the iOS passcode screen. */
+/* VaultBook passcode screen (js/gate.js). Desktop: sign-in panel in VaultBook colours (.vbg-desk).
+ * Phones and tablets: round keypad (.vbg-pad-mode). */
 html.vb-locked body > *:not(#vb-gate) { display: none !important; }
 html.vb-locked, html.vb-locked body { background: var(--g-bg); overflow: hidden; }
 :root {
@@ -3967,4 +4005,37 @@ html.vb-locked, html.vb-locked body { background: var(--g-bg); overflow: hidden;
 .vbg-out { opacity: 0; transform: scale(1.06); pointer-events: none; }
 @media (max-height: 600px) { .vbg-mark { display: none; } .vbg-dots { margin: 18px 0 22px; } .vbg-pad { gap: 10px 22px; } .vbg-key, .vbg-del { width: 66px; height: 66px; } .vbg-pad { grid-template-columns: repeat(3, 66px); } .vbg-key { font-size: 30px; } }
 @media (prefers-reduced-motion: reduce) { .vbg, .vbg-dots i, .vbg-key { transition: none; } .vbg-shake .vbg-dots { animation: none; } .vbg-out { transform: none; } }
+
+/* ---------- desktop: clock + sign-in card ---------- */
+html.vb-locked:has(.vbg-desk), html.vb-locked:has(.vbg-desk) body { background: #f3f3f3; }
+.vbg.vbg-desk { flex-direction: column; justify-content: flex-start; padding: 56px 24px 32px; background: #f3f3f3; color: #1b1b1d;
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, "Helvetica Neue", Arial, sans-serif; -webkit-user-select: auto; user-select: auto; }
+.vbd-clock { text-align: center; margin-bottom: 26px; }
+.vbd-time { display: inline-flex; align-items: baseline; gap: 6px; font-size: 64px; line-height: 1; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: #1b1b1d; }
+.vbd-ampm { font-size: 22px; font-weight: 500; letter-spacing: 0; color: #4a4a4f; }
+.vbd-date { margin-top: 10px; font-size: 15px; color: #55555a; }
+.vbd-card { width: 420px; max-width: 100%; display: flex; flex-direction: column; align-items: center; padding: 28px 30px 22px; background: #ffffff;
+  border: 1px solid #e4e4e7; border-radius: 8px; box-shadow: 0 6px 20px -8px rgba(0, 0, 0, .14); }
+.vbd-lock { width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid #d4d4d8; border-radius: 6px; background: #f4f4f5; color: #1b1b1d; }
+.vbd-lock svg { width: 18px; height: 18px; }
+.vbd-lock svg rect { fill: none; stroke: currentColor; stroke-width: 2; }
+.vbd-t { margin: 16px 0 0; font-size: 20px; line-height: 1.3; font-weight: 600; color: #1b1b1d; }
+.vbd-s { margin: 6px 0 20px; font-size: 13.5px; color: #55555a; text-align: center; }
+.vbg-desk .vbd-in, .vbg-desk .vbd-in:focus { width: 100%; height: 46px; box-sizing: border-box; padding: 0 12px; margin: 0; border: 1px solid #d4d4d8; border-radius: 6px; background: #fff;
+  color: #1b1b1d; font: inherit; font-size: 18px; text-align: center; letter-spacing: .3em; outline: none; box-shadow: none; transition: border-color .15s, box-shadow .15s; }
+.vbg-desk .vbd-in:focus { border-color: #1b1b1d; box-shadow: 0 0 0 3px rgba(27, 27, 29, .1); }
+.vbg-desk .vbd-in::placeholder { letter-spacing: normal; font-size: 14px; color: #6b6b70; }
+.vbg-desk .vbd-in:disabled { background: #f4f4f5; cursor: not-allowed; }
+.vbd-msg { min-height: 18px; margin: 6px 0 4px; font-size: 13px; color: #55555a; text-align: center; }
+.vbd-bad .vbd-in, .vbg-desk.vbg-wait .vbd-in { border-color: #c4271b !important; }
+.vbd-bad .vbd-msg, .vbg-desk.vbg-wait .vbd-msg { color: #c4271b; }
+.vbg-desk .vbd-go { width: 100%; height: 46px; margin: 0; border: 0; border-radius: 6px; background: #18181b; color: #fff; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; box-shadow: none; transition: background .15s; }
+.vbg-desk .vbd-go:hover:not(:disabled) { background: #2e2e33; }
+.vbg-desk .vbd-go:disabled { opacity: .45; cursor: not-allowed; }
+.vbg-desk .vbd-go:focus-visible { outline: 2px solid #18181b; outline-offset: 2px; }
+.vbd-by { margin: 34px 0 0; font-size: 12px; letter-spacing: .06em; color: #6b6b70; }
+.vbg-desk.vbg-shake .vbd-in { animation: vbg-shake .42s cubic-bezier(.36, .07, .19, .97); }
+.vbg-desk.vbg-out { transform: none; }
+@media (max-height: 640px) { .vbg.vbg-desk { padding-top: 28px; } .vbd-time { font-size: 48px; } .vbd-clock { margin-bottom: 18px; } }
+@media (prefers-reduced-motion: reduce) { .vbg-desk.vbg-shake .vbd-in { animation: none; } }
 

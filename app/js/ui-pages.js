@@ -201,8 +201,8 @@
   /** Clickable rows: the whole row opens on click, and the first cell becomes a real link so keyboard and
    *  screen-reader users can reach every row with Tab and open it with Enter. */
   UI.bindRowLinks = (el) => el.querySelectorAll('tr.click').forEach((tr) => {
-    if (!tr.querySelector('a')) { const td = tr.querySelector('td'); if (td) td.innerHTML = `<a class="row-link" href="${esc(tr.dataset.href)}">${td.innerHTML}</a>`; }
-    tr.addEventListener('click', (e) => { if (!e.target.closest('a,button,input')) location.hash = tr.dataset.href; });
+    if (!tr.querySelector('a')) { const td = tr.querySelector('td:not(.sel-col)'); if (td) td.innerHTML = `<a class="row-link" href="${esc(tr.dataset.href)}">${td.innerHTML}</a>`; }
+    tr.addEventListener('click', (e) => { if (!e.target.closest('a,button,input,td.sel-col')) location.hash = tr.dataset.href; });   // the select column ticks, it does not open
   });
 
   /* =============== Chart of accounts =============== */
@@ -530,7 +530,7 @@
     const page = +p.page || 0, size = 100;
     const shown = list.slice(page * size, page * size + size);
     const listTitle = p.type && S.TXN_TYPES[p.type] ? (S.TXN_TYPES[p.type].plural || S.TXN_TYPES[p.type].label + 's') : 'Transactions';   // the Invoices menu item opens "Invoices"
-    el.innerHTML = UI.page(listTitle, `${UI.columnsButton('list:transactions')}<button class="btn" id="tx-export">Export</button><button class="btn" id="tx-iif" data-testid="iif-export">Export invoices to QuickBooks (.iif)</button><button class="btn primary" id="tx-new">+ New transaction</button>`, `
+    el.innerHTML = UI.page(listTitle, `${UI.columnsButton('list:transactions')}<button class="btn" id="tx-bulkdel" data-testid="tx-bulkdel" title="Void many transactions at once, picked by filter">Delete by filter…</button><button class="btn" id="tx-export">Export</button><button class="btn" id="tx-iif" data-testid="iif-export">Export invoices to QuickBooks (.iif)</button><button class="btn primary" id="tx-new">+ New transaction</button>`, `
       <div class="toolbar wrap">
         <input type="search" id="tx-q" placeholder="Search number, memo, name, amount" value="${esc(p.q || '')}" aria-label="Search transactions">
         <select id="tx-type" aria-label="Transaction type"><option value="">All types</option>${Object.keys(S.TXN_TYPES).map((k) => `<option value="${k}"${p.type === k ? ' selected' : ''}>${esc(S.TXN_TYPES[k].label)}</option>`).join('')}</select>
@@ -540,11 +540,15 @@
         <select id="tx-status" aria-label="Status"><option value="posted">Posted</option><option value="void"${p.status === 'void' ? ' selected' : ''}>Voided</option><option value="all"${p.status === 'all' ? ' selected' : ''}>All</option></select>
         <button class="btn small" id="tx-apply">Apply</button>
       </div>
-      ${shown.length ? `<table class="data"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Name</th><th>Memo</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
-      ${shown.map((t) => `<tr class="click${t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(t.id)}"><td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number)}</td><td>${esc(UI.contactName(t.contactId))}</td><td class="memo">${esc(t.memo)}</td><td class="num">${UI.money(t.total)}</td><td>${UI.statusBadge(t)}</td></tr>`).join('')}
+      <div class="bd-bar" id="tx-bulkbar" data-testid="bd-bar" hidden></div>
+      ${shown.length ? `<table class="data"><thead><tr>${UI.bulk.head(shown)}<th>Date</th><th>Type</th><th>No.</th><th>Name</th><th>Memo</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
+      ${shown.map((t) => `<tr class="click${t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(t.id)}">${UI.bulk.cell(t)}<td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number)}</td><td>${esc(UI.contactName(t.contactId))}</td><td class="memo">${esc(t.memo)}</td><td class="num">${UI.money(t.total)}</td><td>${UI.statusBadge(t)}</td></tr>`).join('')}
       </tbody></table>${UI.pager(list.length, page, size, (pg) => UI.go('#/transactions?' + UI.qs(Object.assign({}, p, { page: pg }))))}` : UI.empty(b.transactions.length ? 'No transactions match these filters.' : 'No transactions yet. Create an invoice, record an expense, or bring in your bank transactions to get started.')}`);
-    UI.fillLayout(el, 'table.data', 'list:transactions', 1);
+    UI.fillLayout(el, 'table.data', 'list:transactions', 2);   // the select column and Date stay put
     UI.bindRowLinks(el);
+    UI.bulk.bind(el, { sig: JSON.stringify([from, to, p.type, p.contact, p.account, p.q, p.status]), list, shown });
+    el.querySelector('#tx-bulkdel').addEventListener('click', () => UI.bulk.byFilter());
+    if (p.bulk === '1') { history.replaceState(null, '', '#/transactions?' + UI.qs(Object.assign({}, p, { bulk: '' }))); UI.bulk.byFilter(); }
     el.querySelector('#tx-new').addEventListener('click', UI.newMenu);
     el.querySelector('#tx-range').addEventListener('change', (e) => { el.querySelector('#tx-custom').hidden = e.target.value !== 'custom'; });
     const apply = () => UI.go('#/transactions?' + UI.qs({ q: el.querySelector('#tx-q').value, type: el.querySelector('#tx-type').value, range: el.querySelector('#tx-range').value, from: el.querySelector('#tx-from').value, to: el.querySelector('#tx-to').value, account: el.querySelector('#tx-account').value, status: el.querySelector('#tx-status').value, contact: p.contact }));
