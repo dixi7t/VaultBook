@@ -1,4 +1,4 @@
-"""VaultBook 1.51.0 — menu bar and icon toolbar at the top (File ... Help), side menu off by default, Home is the dashboard.
+"""VaultBook 1.51.0 — menu bar and icon toolbar at the top (File ... Help), both side panels open by default (1.70), Home is the dashboard.
 Run: python3 tests/dev/menubar_ui.py"""
 import asyncio, os, tempfile
 from playwright.async_api import async_playwright
@@ -18,7 +18,7 @@ async def main():
         await pg.wait_for_function("OB.ui.book && OB.ui.book.company.name === 'Menu Test'", timeout=30000); await pg.wait_for_timeout(300)
         names = await ev("[...document.querySelectorAll('#mbar .mb-top')].map((b) => b.textContent)")
         check('MB-02 the menu bar shows the thirteen menus', names == MENUS and await pg.is_visible('#mbar'), names)
-        check('MB-03 a new company opens on Home (the dashboard) with the side menu hidden', await ev("location.hash") == '#/dashboard' and not await pg.is_visible('#sidebar'), await ev("location.hash"))
+        check('MB-03 a new company opens on Home (the dashboard) with both side panels shown (1.70)', await ev("location.hash") == '#/dashboard' and await pg.is_visible('#sidebar') and await pg.is_visible('#fkeys'), await ev("location.hash"))
         check('MB-04 the company name shows on the menu bar', await ev("document.getElementById('mb-co').textContent") == 'Menu Test')
         await pg.click('#mbar .mb-top >> text=Banking')
         check('MB-05 a click opens a menu', await pg.is_visible('#mbar .mb-menu') and await ev("document.querySelector('#mbar .mb-top[aria-expanded=true]').textContent") == 'Banking')
@@ -32,10 +32,10 @@ async def main():
         await pg.click('#tbar a[href="#/bankfeed"]'); await pg.wait_for_timeout(300)
         check('MB-09 the toolbar opens Bank feed and marks it', await ev("location.hash") == '#/bankfeed' and await ev("document.querySelector('#tbar a[href=\"#/bankfeed\"]').getAttribute('aria-current')") == 'page')
         check('MB-10 toolbar buttons carry an icon and a label', await ev("[...document.querySelectorAll('#tbar a')].every((a) => a.querySelector('svg') && a.textContent.trim())") and await pg.locator('#tbar a').count() >= 12)
-        await pg.click('#mbar .mb-top >> text=View'); await pg.click('#mbar .mb-menu >> text=Show the side menu'); await pg.wait_for_timeout(150)
-        shown = await pg.is_visible('#sidebar')
         await pg.click('#mbar .mb-top >> text=View'); await pg.click('#mbar .mb-menu >> text=Hide the side menu'); await pg.wait_for_timeout(150)
-        check('MB-11 View shows and hides the side menu', shown and not await pg.is_visible('#sidebar'))
+        hidden = not await pg.is_visible('#sidebar')
+        await pg.click('#mbar .mb-top >> text=View'); await pg.click('#mbar .mb-menu >> text=Show the side menu'); await pg.wait_for_timeout(150)
+        check('MB-11 View hides and shows the side menu', hidden and await pg.is_visible('#sidebar'))
         await pg.click('#mbar .mb-top >> text=Window')
         wins = await ev("[...document.querySelectorAll('#mbar .mb-menu [data-win]')].map((b) => b.textContent.trim())")
         check('MB-12 Window lists the open screens', len(wins) >= 2 and any('Bank feed' in w for w in wins), wins)

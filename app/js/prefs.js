@@ -7,7 +7,7 @@
   'use strict';
   var OB = root.OB = root.OB || {};
   var KEY = 'OfflineBooksUS.prefs.v1';
-  var DEFAULTS = { theme: 'system', density: 'comfortable', sidebarCollapsed: true, tables: {} };
+  var DEFAULTS = { theme: 'system', density: 'comfortable', sidebarCollapsed: false, tables: {} };
   var mem = null, persistent = true;
 
   function load() {

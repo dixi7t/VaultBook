@@ -493,3 +493,10 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 325/325; reportcenter_ui 42/42; e2e 192/192; build --check OK.
 - **Status:** NEEDS VERIFICATION (CPA review on a real company).
 - **Next action:** see PROJECT_STATE "1.69.0 checkpoint".
+
+### 2026-12-11 — UI — Side panels open by default, company setting (1.70.0)
+- **Change:** Left menu and right key panel open when a company opens; Settings > Company "Side panels when this company opens" (both / left / right / none); toggles still work and survive reloads in the same tab.
+- **Files:** `app/js/ui-core.js`, `app/js/ledger.js`, `app/js/ui-settings.js`, `app/js/prefs.js`, tests.
+- **Verification:** Node 326/326; panels_ui 13/13; e2e 192/192; menubar_ui 17/17. calendar/close/qbupdate dev suites fail the same way on the 1.69.0 base.
+- **Status:** NEEDS VERIFICATION (user check on real company).
+- **Next action:** see PROJECT_STATE "1.70.0 checkpoint".

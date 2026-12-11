@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.69.0 Reports Center by business area and 25 new reports on branch claude/project-thread-rfgtcv, data format 8)
+- Last update: 2026-12-11 (app 1.70.0 side panels open by default + company setting, branch claude/project-thread-3kqjmg, data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -566,3 +566,11 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 3. Run the axe audit with axe-core 4.10.2 where npm is reachable; add `#/designer` and the export dialogs.
 4. Consider compressing statement/designer Excel exports with `X.buildAsync`.
 5. FR-007 scope; earlier queue: QA-002, CONTACT-001, MIG-005, ENTRY-002, AUD-004.
+
+## 1.70.0 checkpoint (2026-12-11) — side panels open by default, company setting
+- Branch `claude/project-thread-3kqjmg` on 1.69.0 (d7da160).
+- Change: left menu and right function-key panel both show when a company opens. New company field `company.panels` (`both` default when unset, `left`, `right`, `none`) in Settings > Company; applied in `UI.openCompany` via `UI.applyPanelDefaults`, once per company per browser tab (sessionStorage `VaultBook.panelsAppliedFor`), so reloads keep in-session toggles; closing the company clears it. Touch screens keep their own key-panel choice. No schema/format change (an extra field on the company record; kept in backups).
+- Files: `app/js/ui-core.js`, `app/js/ledger.js` (saveCompany), `app/js/ui-settings.js`, `app/js/prefs.js` (sidebarCollapsed default false), `app/js/schema.js`, `app/CHANGELOG.txt`, tests `app/tests/engine.tests.js`, `app/tests/dev/panels_ui.py` (new), `app/tests/dev/menubar_ui.py` (MB-03/MB-11 now expect panels open).
+- Tests: Node 326/326; panels_ui 13/13; e2e 192/192; menubar_ui 17/17; vaultbook_ui 45/45; qbo26_ui 47/47; tally_ui 32/32; qbd_ui 13/13; docs_ui 15/15; paste_ui 19/19. calendar_ui (CU-18 timeout), close_ui and qbupdate_ui (IndexError) fail identically on the unchanged 1.69.0 base — pre-existing, not caused by this change.
+- Status: PASS in automation; NEEDS VERIFICATION by the user on their real company.
+- Next action: user reviews the PR; then look into the three pre-existing dev-suite failures.
