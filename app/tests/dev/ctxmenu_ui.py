@@ -48,8 +48,8 @@ async def main():
         await go('#/transactions?range=all'); await pg.wait_for_selector(row(ids['inv']))
         await rclick(row(ids['inv']) + ' td:nth-child(3)')
         m = await menu()
-        want = ['Open invoice', 'Print invoice…', 'Download PDF', 'Email invoice…', 'Receive payment', 'Write off as bad debt…', 'Duplicate', 'Make recurring…', 'Transaction journal (debits and credits)', 'Audit history', 'Delete invoice…', 'Void…']
-        check('CM-01 right-click an invoice row: Open, Print, PDF, Email, Receive payment, More-menu items, Delete, Void', m == want, m)
+        want = ['Open invoice', 'Print invoice…', 'Download PDF', 'Email invoice…', 'Receive payment', 'Write off as bad debt…', 'Duplicate', 'Make recurring…', 'Reclassify…', 'Transaction journal (debits and credits)', 'Audit history', 'Delete invoice…', 'Void…']
+        check('CM-01 right-click an invoice row: Open, Print, PDF, Email, Receive payment, More-menu items, Reclassify, Delete, Void', m == want, m)
         check('CM-02 the menu names the entry and the list did not navigate', 'Invoice' in await ev("document.querySelector('.ctx-menu .ctx-head').textContent") and (await ev('location.hash')).startswith('#/transactions'))
         if SHOT: await pg.screenshot(path=os.path.join(SHOT, 'ctx-invoice-row.png'))
         await pg.keyboard.press('Escape'); await pg.wait_for_timeout(100)

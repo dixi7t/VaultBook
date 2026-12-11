@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.78.0: right-click menu (PR 15, was 1.75.0) merged onto main 1.77.1; data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.78.1: Reclassify in the right-click menu, on main 1.78.0 with PRs 15 and 16 merged; data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -645,3 +645,11 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Status: PASS in automation; NEEDS VERIFICATION by the user on their real company.
 - Next action: user reviews the PR. Possible follow-ups: right-click on customers, vendors, items and accounts.
 - Renumbered 1.78.0 when main (1.77.1) was merged into the branch.
+
+## 1.78.1 checkpoint (2026-12-11) — Reclassify in the right-click menu
+- Branch `claude/project-thread-mw7msz` on main 1.78.0 (PR 16 .qbw fix as 1.77.1, PR 15 right-click menu as 1.78.0, both merged).
+- Change: the right-click menu adds "Reclassify…" (More group) when `UI.reclassPick.rowFor(t, tr)` finds a reclassifiable line: the row's own line (data-rk/racc/rsi) or the single category line. `UI.reclassPick.one` opens the existing review for that one line; bank/credit-card rows default to the other side as the register does. Audit source "Right-click in <screen>".
+- Files: `app/js/ui-ctxmenu.js`, `app/js/ui-reclass-pick.js`, `app/js/schema.js` (1.78.1), CHANGELOG, USER_GUIDE, tests `dev/reclass_pick_ui.py` (RP-14…16; RP-11 now waits for the long register to draw), `dev/ctxmenu_ui.py` (CM-01 list), rebuilt index.html + bundles.
+- Tests: reclass_pick_ui 17/17 three runs in a row; ctxmenu_ui 26/26; bulkdelete_ui 21/21; Node 354/354; e2e 192/192; build --check OK.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user tries right-click > Reclassify on a real company.

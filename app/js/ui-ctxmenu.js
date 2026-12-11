@@ -28,7 +28,7 @@
       const tr = el.closest('tr');
       if (tr) { const ids = [...new Set([...tr.querySelectorAll('a[href^="#/txn/"]')].map((a) => idFromHref(a.getAttribute('href'))).filter(Boolean))]; if (ids.length === 1) id = ids[0]; }
     }
-    if (id && b.txById[id]) return { t: b.txById[id], onForm: false };
+    if (id && b.txById[id]) return { t: b.txById[id], onForm: false, tr: el.closest('tr') };
     // the open form (not its fields), when nothing more specific was hit
     const r = UI.current || {};
     if (r.name === 'txn' && r.id && r.id !== 'new' && b.txById[r.id] && el.closest('#main')) return { t: b.txById[r.id], onForm: true };
@@ -36,7 +36,7 @@
   }
 
   /** Items for one transaction: [label, fn, cls?] with null for a divider. Conditions mirror the form's own buttons. */
-  function itemsFor(t, onForm) {
+  function itemsFor(t, onForm, tr) {
     const b = UI.book, A = UI.txnActions || {}, def = S.TXN_TYPES[t.type] || {}, label = UI.typeLabel(t.type), word = label.toLowerCase();
     const posted = t.status === 'posted', isVoid = t.status === 'void';
     const cd = b.company.closingDate, closed = !!(cd && t.date <= cd);
@@ -67,6 +67,9 @@
     const more = [];
     if (posted || isVoid) more.push(['Duplicate', go('#/txn/new?type=' + t.type + '&copy=' + encodeURIComponent(t.id))]);
     if (posted && (!def.applies || t.type === 'invoice') && A.recurring) more.push(['Make recurring…', () => A.recurring(t)]);
+    // 1.78.1: move this line to another account, class or name (the Reclassify review, with Undo in its History)
+    const rc = UI.reclassPick && UI.reclassPick.rowFor(t, onForm ? null : tr);
+    if (rc) more.push(['Reclassify…', () => UI.reclassPick.one(rc, (UI.current && UI.current.name) === 'txn' ? 'Right-click on ' + label + (t.number ? ' ' + t.number : '') : 'Right-click in ' + ((document.querySelector('#main h1') || {}).textContent || 'a list'))]);
     if (more.length) items.push(null, ...more);
     items.push(null);
     if (t.type !== 'journal' && A.journal) items.push(['Transaction journal (debits and credits)', () => A.journal(t)]);
@@ -108,7 +111,7 @@
   function close() { document.querySelectorAll('.ctx-menu').forEach((n) => { if (n._done) n._done(); else n.remove(); }); }
   function show(x, y, hit, back) {
     close();
-    const t = hit.t, list = itemsFor(t, hit.onForm);
+    const t = hit.t, list = itemsFor(t, hit.onForm, hit.tr);
     if (!list.length) return false;
     const m = document.createElement('div');
     m.className = 'ctx-menu mb-menu'; m.setAttribute('role', 'menu'); m.setAttribute('data-overlay', '');   // ui-keys: Esc and the row cursor leave it alone m.dataset.testid = 'ctx-menu';

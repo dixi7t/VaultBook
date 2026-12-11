@@ -210,7 +210,9 @@ RIGHT-CLICK A TRANSACTION
 Right-click a transaction in any list, register or report row, or on the open
 form, to see what you can do with it: open, print, download the PDF, email,
 receive payment (invoice), pay bill (bill), convert to invoice (estimate),
-duplicate, make recurring, see the journal and audit history, delete or void.
+duplicate, make recurring, reclassify the line, see the journal and audit
+history, delete or void. Reclassify uses the same review as the Reclassify
+button; undo it from Reclassify > History.
 On the keyboard, press Shift+F10 or the menu key on a row. Delete uses the
 same review and Undo as deleting many. In text fields, and with Ctrl held,
 you get the browser's own menu.
