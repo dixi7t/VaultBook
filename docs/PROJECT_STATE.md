@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.72.0 bulk delete on the Transactions list, branch claude/project-thread-arly5e, data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.73.0 demo company on the start screen, branch claude/project-thread-lljxvq, data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -590,3 +590,11 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: Node 326/326; panels_ui 13/13; e2e 192/192; menubar_ui 17/17; vaultbook_ui 45/45; qbo26_ui 47/47; tally_ui 32/32; qbd_ui 13/13; docs_ui 15/15; paste_ui 19/19. calendar_ui (CU-18 timeout), close_ui and qbupdate_ui (IndexError) fail identically on the unchanged 1.69.0 base — pre-existing, not caused by this change.
 - Status: PASS in automation; NEEDS VERIFICATION by the user on their real company.
 - Next action: user reviews the PR; then look into the three pre-existing dev-suite failures.
+
+## 1.73.0 checkpoint (2026-12-11) — demo company (merged after 1.72.0; was 1.71.0 on its branch)
+- Branch `claude/project-thread-lljxvq` on 1.70.0 (43f2c9a).
+- Change: start screen "Load demo company" (Alt+L) creates Brightline Home Systems (Demo) as its own company and fills it with `OB.demo.populate` (new `app/js/demo.js`): January of last year to today, fixed seed, everything posted through the normal engine (saveTransaction, paySalesTax, recordDepreciation, disposeFixedAsset, writeOffInvoice, recordBouncedPayment, assessFinanceCharges, receiveDeposit, importBankLines/postBankLine, finishReconciliation, EBITDA workflow, budgets, recurring, saved reports), then closes last year. Existing "Add sample data" checkbox unchanged. No schema/format change.
+- Files: `app/js/demo.js` (new), `app/js/ui-pages.js`, `app/js/ui-tally.js` (Alt+L), `app/css/theme.css`, `app/index.src.html`, `app/js/schema.js`, `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`, `app/tests/demo.tests.js` (new), `app/tests/run-node.js`, `app/tests/tests.html`.
+- Tests: Node 331/331 (DM-01…05: no skipped steps, integrity, Report Reconciliation and cash flow tie for both years, FA register ties, no negative cash or stock, every R.(book, opts) report runs, feature coverage, deterministic, early-January and mid-year dates, backup validates); browser tests.html 326/331 (the 5 "Failed to fetch" file:// failures are pre-existing); e2e 191/192 (only failure: manifest CORS console error under file:// with full Chromium, environmental); Playwright check: demo loads in ~3 s in Chromium, 22 screens/reports open with no console errors.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user reviews the PR and loads the demo in their browser.

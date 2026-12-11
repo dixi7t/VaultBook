@@ -513,3 +513,5 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 332/332; bulkdelete_ui 21/21; e2e 192/192; axe 0 violations on the new screens.
 - **Status:** NEEDS VERIFICATION (user check on real company).
 - **Next action:** see PROJECT_STATE "1.72.0 checkpoint".
+## Resume after 1.71.0
+Next: the user loads the demo company from the start screen (Alt+L) and reviews it; tweak demo content on request (see PROJECT_STATE "1.71.0 checkpoint").
