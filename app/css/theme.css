@@ -328,6 +328,9 @@ kbd { font-size: max(11px, .68rem); font-weight: 600; padding: .08rem .4rem; bor
 .welcome { padding: 3.5rem 2rem; animation: page-in .45s var(--ease) both; }
 .welcome-head h1 { font-weight: 800; letter-spacing: -.03em; }
 .welcome-grid { gap: 1.3rem; }
+.demo-offer { margin-top: 1.1rem; padding-top: 1rem; border-top: 1px solid var(--line, #e3e6ea); }
+.demo-offer h3 { font-size: 1rem; margin: 0 0 .35rem; }
+.demo-offer p { margin: 0 0 .7rem; }
 .company-open { border-radius: 10px; padding: .8rem .7rem; transition: background-color var(--dur-1), transform var(--dur-1) var(--ease); }
 .company-open:hover { transform: translateX(2px); background: var(--accent-soft); }
 .unlock { border-radius: 20px; box-shadow: var(--shadow-3); }

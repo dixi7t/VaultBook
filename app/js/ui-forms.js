@@ -920,7 +920,7 @@
       + grp(big(I.add, 'New', '', `#/txn/new?type=${esc(d.type)}`),
         !locked ? `<button type="submit" class="qbi-tool" data-after="view">${ic(I.save)}<span>Save</span></button>` : '',
         posted && !locked ? big(I.del, 'Delete', `data-act="voidQb" title="Void this ${word} (kept for the audit trail)"`) : '',
-        stack(posted ? mini(I.copy, 'Create a Copy', 'data-act="duplicate"') : '', canRecur ? mini(I.repeat, 'Make Recurring', 'data-act="recurring"') : ''))
+        stack(posted || (existing && existing.status === 'void') ? mini(I.copy, 'Create a Copy', 'data-act="duplicate"') : '', canRecur ? mini(I.repeat, 'Make Recurring', 'data-act="recurring"') : ''))
       + grp(posted ? big(I.print, 'Print', '', `#/print/${esc(existing.id)}`) : '',
         posted && isInv ? stack(mini(I.iif, 'QuickBooks .iif', `id="tx-iif-one" data-testid="iif-one" data-id="${esc(existing.id)}"`)) : '')
       + grp(!isInv && existing && existing.status === 'open' ? big(I.convert, 'Create Invoice', 'data-act="convert" data-testid="convert"') : '',
@@ -942,7 +942,7 @@
     const b = UI.book, def = S.TXN_TYPES[t.type], posted = t.status === 'posted';
     const reversed = t.reversedBy && b.txById[t.reversedBy] && b.txById[t.reversedBy].status === 'posted';
     const items = [];
-    if (posted) items.push(['duplicate', 'Duplicate']);
+    if (posted || t.status === 'void') items.push(['duplicate', 'Duplicate']);   // a voided one can be re-entered as new (1.72)
     if (posted && (!def.applies || t.type === 'invoice')) items.push(['recurring', 'Make recurring']);
     if (posted && t.type === 'journal' && !t.reversalOf && !reversed) items.push(['reverse', 'Reverse entry…']);
     if (posted && t.type === 'invoice' && !locked && b.openBalance(t) > 0) items.push(['writeoff', 'Write off as bad debt…']);

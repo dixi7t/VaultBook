@@ -356,7 +356,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.71.0';
+  S.APP_VERSION = '1.74.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -1889,6 +1889,74 @@
     }).then(function () { return t; });
   };
 
+  /** Bulk delete (1.72): void many transactions, each with the same checks and audit entry as one void. Nothing is
+   *  removed: every record stays as "void" for the audit trail. Order does not matter: a payment applied to a selected
+   *  invoice, or a deposit holding a selected payment, is voided first and the rest is tried again. Items that cannot be
+   *  voided are skipped with their reason. opts.asOf: transactions in a closed period are voided as of that open-period
+   *  date by a reversing entry (CPA-21) instead of being skipped. Resolves { voided: [txn], blocked: [{ id, message }] };
+   *  a storage failure stops the run and rejects with err.voided / err.blocked so the caller can report what was done. */
+  Book.prototype.voidMany = function (ids, reason, opts) {
+    var self = this, voided = [], blocked = {}, seen = {};
+    var pending = (ids || []).filter(function (id) { if (seen[id]) return false; seen[id] = 1; return true; });
+    pending.forEach(function (id) {
+      var t = self.txById[id];
+      if (!t) blocked[id] = 'Transaction not found.';
+      else if (t.status === 'void') blocked[id] = 'Already void.';
+    });
+    pending = pending.filter(function (id) { return !blocked[id]; });
+    var asOf = opts && opts.asOf;
+    var closed = function (t) { var cd = self.company.closingDate; return !!(cd && !S.TXN_TYPES[t.type].nonPosting && t.date <= cd); };
+    var one = function (id) {
+      var t = self.txById[id];
+      return self._raw_voidTransaction(id, reason, asOf && closed(t) ? { asOf: asOf } : undefined);
+    };
+    var round = function () {
+      var next = [], progress = false, chain = Promise.resolve();
+      pending.forEach(function (id) {
+        chain = chain.then(function () {
+          return one(id).then(function (r) { delete blocked[id]; voided.push(self.txById[id] || r); progress = true; },
+            function (e) { if (!e || e.name !== 'LedgerError') throw e; blocked[id] = e.message; next.push(id); });
+        });
+      });
+      return chain.then(function () { pending = next; if (progress && pending.length) return round(); });
+    };
+    var result = function () { return { voided: voided, blocked: Object.keys(blocked).map(function (id) { return { id: id, message: blocked[id] }; }) }; };
+    return round().then(function () {
+      if (!voided.length) return result();
+      var total = U.sum(voided, function (t) { return t.total || 0; });
+      var audit = self._auditEntry('bulk-void', null, 'Bulk delete: voided ' + voided.length + ' transaction' + (voided.length === 1 ? '' : 's') + ' (' + U.fmt(total, { symbol: true }) + ')' + (reason ? ' — ' + reason : ''));
+      return self._commit([{ store: 'audit', value: audit }], function () { self.audit.push(audit); }).then(result);
+    }, function (e) { var r = result(); e.voided = r.voided; e.blocked = r.blocked; throw e; });
+  };
+
+  /** Preview for bulk delete (no write): why each transaction would be skipped, judged against the whole selection
+   *  (a payment applied to a selected invoice does not block it). Returns { ok: [txn], blocked: [{ id, message }] }. */
+  Book.prototype.voidPreview = function (ids, opts) {
+    var self = this, inSet = {}, ok = [], blocked = [], asOf = opts && opts.asOf, cd = this.company.closingDate;
+    (ids || []).forEach(function (id) { inSet[id] = 1; });
+    var name = function (x) { return S.TXN_TYPES[x.type].label + ' ' + (x.number || U.fmtDate(x.date)); };
+    Object.keys(inSet).forEach(function (id) {
+      var t = self.txById[id], why = '';
+      if (!t) why = 'Transaction not found.';
+      else if (t.status === 'void') why = 'Already void.';
+      else if (self.voidedAsOf(t)) why = 'Already voided as of ' + U.fmtDate(self.voidedAsOf(t).date) + '.';
+      else {
+        var isClosed = cd && !S.TXN_TYPES[t.type].nonPosting && t.date <= cd;
+        var inc = (self.incoming[id] || []).filter(function (x) { return !inSet[x.from]; });
+        var dep = self.depositedBy[id] && self.txById[self.depositedBy[id]];
+        if (isClosed && !asOf) why = 'In a closed period (on or before ' + U.fmtDate(cd) + ').';
+        else if (isClosed && (t.applications || []).length) why = 'In a closed period and applied to other documents.';
+        else if (isClosed && (self.incoming[id] || []).length) why = 'In a closed period and other transactions are applied to it.';
+        else if (isClosed && self.inventoryMoves && self.inventoryMoves(t).length) why = 'In a closed period and moves inventory.';
+        else if (inc.length) why = 'Applied by ' + inc.map(function (x) { return self.txById[x.from] ? name(self.txById[x.from]) : 'another transaction'; }).join(', ') + ' (not selected).';
+        else if (!isClosed && t.splits.some(function (s) { return s.cleared === 'R'; })) why = 'Reconciled. Undo the reconciliation first.';
+        else if (dep && !inSet[dep.id]) why = 'Part of the deposit of ' + U.fmtDate(dep.date) + ' (not selected).';
+      }
+      if (why) blocked.push({ id: id, message: why }); else ok.push(t);
+    });
+    return { ok: ok, blocked: blocked };
+  };
+
   /** Close or reopen an estimate / purchase order by hand (no ledger effect). */
   Book.prototype.setDocStatus = function (id, status) {
     var self = this, prior = this.txById[id];
@@ -2423,7 +2491,7 @@
   /* ---------------- serialization ----------------
    * Every mutating operation runs validate→persist→apply as one unit in a queue,
    * so double clicks or concurrent calls can never both pass validation. */
-  ['saveTransaction', 'saveTransactions', 'voidTransaction', 'reverseJournal', 'postRecurring', 'postBatch', 'finishReconciliation', 'undoLastReconciliation',
+  ['saveTransaction', 'saveTransactions', 'voidTransaction', 'voidMany', 'reverseJournal', 'postRecurring', 'postBatch', 'finishReconciliation', 'undoLastReconciliation',
     'setCleared', 'saveAccount', 'saveContact', 'saveCompany', 'saveRule', 'deleteRule', 'saveRecurring', 'deleteRecurring',
     'saveClass', 'saveBudget', 'deleteBudget', 'saveReport', 'deleteReport', 'saveSalesTax', 'setDocStatus', 'applyCredit'].forEach(function (name) {
     var raw = Book.prototype[name];
@@ -15559,6 +15627,791 @@
 })(typeof window !== 'undefined' ? window : globalThis);
 
 ;
+/* == js/demo.js == */
+/* VaultBook — demo company (1.71.0).
+ * OB.demo.populate(book, { today, onProgress }) fills a new, empty company with a realistic smart-home installer:
+ * January of last year through today, posted through the normal engine and validation (nothing is written around it).
+ * It touches every VaultBook feature so each screen and report has something to show: customers and jobs, vendors
+ * (1099), products and inventory, estimates, sales orders, invoices, sales receipts, payments, deposits, credit memos,
+ * refunds, bills, purchase orders, vendor credits, bill payments, checks, credit card charges, transfers, payroll,
+ * a loan, prepaid insurance, fixed assets with depreciation and a disposal, sales tax with two agencies, billable
+ * costs, a customer deposit, a bad debt, a bounced payment, a finance charge, inventory adjustments, classes,
+ * budgets, reconciliations, bank and card feed lines to review, rules, recurring templates, memorized reports,
+ * EBITDA mapping, adjustments and a forecast, and a closed prior year.
+ * The data is generated from a fixed seed, so the same day always gives the same books. Pure engine code: no DOM. */
+(function (root) {
+  'use strict';
+  var OB = root.OB = root.OB || {};
+  var U = OB.util;
+
+  var D = OB.demo = {};
+  D.NAME = 'Brightline Home Systems (Demo)';
+  D.PREPARER = 'Alex Rivera';      // demo bookkeeper named on EBITDA adjustments and scenarios
+  D.APPROVER = 'Jordan Blake';     // demo owner who approves them
+
+  /** Company settings for D.create (the new-company form's fields). */
+  D.companyOptions = function () { return { name: D.NAME, basis: 'accrual', fiscalYearStartMonth: 1, ein: '84-0000000' }; };
+
+  /* Small seeded random generator (mulberry32): the demo is the same every time for the same day. */
+  function rng(seed) {
+    var a = seed >>> 0;
+    return function () { a = (a + 0x6D2B79F5) >>> 0; var t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+
+  /**
+   * Fill an empty company with the demo books. Resolves { transactions, contacts, items, warnings }.
+   * opts.today (YYYY-MM-DD, default today); opts.onProgress(done, total, label) is called as it works.
+   */
+  D.populate = function (book, opts) {
+    opts = opts || {};
+    var today = opts.today || U.today();
+    var Y = +today.slice(0, 4), START = (Y - 1) + '-01-01', PRIOR_END = (Y - 1) + '-12-31';
+    var rand = rng(20261211);
+    var r = function (lo, hi) { return lo + rand() * (hi - lo); };
+    var ri = function (lo, hi) { return Math.floor(r(lo, hi + 1)); };
+    var pick = function (arr) { return arr[Math.floor(rand() * arr.length)]; };
+    var cents = function (dollars) { return Math.round(dollars * 100); };
+    var round5 = function (c) { return Math.round(c / 500) * 500; };     // to the nearest $5
+    var warnings = [];
+    var A = {}, C = {}, V = {}, I = {}, K = {}, TAX = {}, FA = {}, T = {}, CLS = {};   // accounts, customers, vendors, items, classes, sales taxes, assets, named transactions
+    var acc = function (name) { var a = book.accounts.find(function (x) { return x.name === name; }); if (!a) throw new Error('Demo: missing account ' + name); return a.id; };
+    var monthDay = function (ym, d) { var last = +U.monthEnd(ym + '-01').slice(8, 10); return ym + '-' + String(Math.min(d, last)).padStart(2, '0'); };
+    var months = [];
+    for (var ms = START; ms <= today; ms = U.addMonths(ms, 1)) months.push(ms.slice(0, 7));
+    var checkNo = 2101;
+    var nextCheck = function () { return String(checkNo++); };
+
+    /* ---------------- step queue: setup first, then dated events in date order ---------------- */
+    var setup = [], events = [], seq = 0;
+    var later = function (date, label, fn) { if (date <= today) events.push({ date: date, n: seq++, label: label, fn: fn }); };
+    var save = function (draft) { return book.saveTransaction(draft); };
+
+    /* ================= setup: company, accounts, lists ================= */
+    setup.push(function () {
+      return book.saveCompany({ legalName: 'Brightline Home Systems, Inc.', address: '2200 Aspen Ridge Parkway, Suite 140\nLakewood, CO 80228',
+        phone: '(303) 555-0142', email: 'office@brightline.example', defaultTerms: 30, useClasses: true, useBudgets: true, use1099: true,
+        taxForm: '1120S', financeCharge: { apr: 18, minCharge: 500, graceDays: 15, onFinanceCharges: false },
+        customerMessages: ['Thank you for choosing Brightline Home Systems!', 'Your system is covered by our one-year workmanship warranty.', 'Questions? Call (303) 555-0142.'] });
+    });
+    var NEW_ACCOUNTS = [
+      ['1610', 'Website & Software', 'oa', '', 'Capitalized website and software (amortized)'],
+      ['1690', 'Accumulated Amortization', 'oa', '', 'Amortization of website and software'],
+      ['2250', 'Accrued Liabilities', 'ocl', '', 'Expenses incurred but not yet billed'],
+      ['2310', 'Federal Withholding & FICA', 'ocl', 'Payroll Liabilities', 'Federal income tax withheld, Social Security and Medicare'],
+      ['2320', 'State Withholding', 'ocl', 'Payroll Liabilities', 'Colorado income tax withheld'],
+      ['2330', 'Unemployment Taxes', 'ocl', 'Payroll Liabilities', 'FUTA and Colorado unemployment'],
+      ['4200', 'Monitoring Subscriptions', 'income', '', 'Monthly alarm and camera monitoring plans'],
+      ['4500', 'Sales Discounts', 'income', '', 'Loyalty and promotional discounts'],
+      ['5100', 'Inventory Shrinkage', 'cogs', '', 'Damaged, lost or miscounted stock'],
+      ['6660', 'Wages & Salaries', 'expense', 'Payroll Expenses', 'Gross wages and officer salary'],
+      ['6670', 'Payroll Taxes', 'expense', 'Payroll Expenses', 'Employer Social Security, Medicare and unemployment taxes'],
+      ['8050', 'Amortization', 'oe', '', 'Amortization of website and software'],
+      ['8300', 'State Income Tax', 'oe', '', 'Colorado entity-level income tax (PTET election)']
+    ];
+    NEW_ACCOUNTS.forEach(function (x) {
+      setup.push(function () { return book.saveAccount({ number: x[0], name: x[1], type: x[2], parentId: x[3] ? acc(x[3]) : '', description: x[4] }); });
+    });
+    setup.push(function () {
+      ['Checking', 'Savings', 'Petty Cash', 'Accounts Receivable (A/R)', 'Undeposited Funds', 'Inventory Asset', 'Prepaid Expenses', 'Furniture and Equipment', 'Vehicles',
+        'Accumulated Depreciation', 'Website & Software', 'Accumulated Amortization', 'Accounts Payable (A/P)', 'Business Credit Card', 'Sales Tax Payable', 'Payroll Liabilities',
+        'Federal Withholding & FICA', 'State Withholding', 'Unemployment Taxes', 'Accrued Liabilities', 'Loan Payable', 'Opening Balance Equity', "Owner's Investment", "Owner's Draw",
+        'Retained Earnings', 'Sales', 'Services', 'Monitoring Subscriptions', 'Sales Discounts', 'Cost of Goods Sold', 'Inventory Shrinkage', 'Advertising & Marketing',
+        'Bank Charges & Fees', 'Car & Truck', 'Contractors', 'Insurance', 'Legal & Professional Services', 'Meals', 'Office Supplies & Software', 'Rent & Lease',
+        'Repairs & Maintenance', 'Taxes & Licenses', 'Travel', 'Utilities', 'Payroll Expenses', 'Wages & Salaries', 'Payroll Taxes', 'Interest Earned', 'Depreciation',
+        'Amortization', 'Interest Expense', 'State Income Tax'].forEach(function (n) { A[n] = acc(n); });
+      // 1099 boxes and income tax lines (Form 1120-S)
+      var map = {}; map[A.Contractors] = 'NEC1'; map[A['Legal & Professional Services']] = 'NEC1'; map[A['Rent & Lease']] = 'MISC1';
+      var lines = {};
+      book.accounts.forEach(function (a) { var s = OB.Book.suggestTaxLine ? OB.Book.suggestTaxLine('1120S', a) : ''; if (s) lines[a.id] = s; });
+      return book.saveCompany({ map1099: map, taxLines: lines });
+    });
+    // classes: three lines of business
+    [['Residential', 'Homes and condos'], ['Commercial', 'Offices, clinics, HOAs and apartments'], ['Monitoring', 'Monthly monitoring plans']].forEach(function (x) {
+      setup.push(function () { return book.saveClass({ name: x[0], description: x[1] }).then(function (c) { K[x[0]] = c.id; }); });
+    });
+    // sales tax: two combined rates, three agencies
+    setup.push(function () {
+      return book.saveSalesTax({ name: 'Lakewood, CO', makeDefault: true, components: [
+        { name: 'Colorado state', agency: 'Colorado Department of Revenue', rate: '2.9' }, { name: 'RTD and Jefferson County', agency: 'Colorado Department of Revenue', rate: '1.6' },
+        { name: 'City of Lakewood', agency: 'City of Lakewood', rate: '3' }] }).then(function (t) { TAX.lakewood = t.id; });
+    });
+    setup.push(function () {
+      return book.saveSalesTax({ name: 'Arvada, CO', components: [
+        { name: 'Colorado state', agency: 'Colorado Department of Revenue', rate: '2.9' }, { name: 'RTD and Jefferson County', agency: 'Colorado Department of Revenue', rate: '1.6' },
+        { name: 'City of Arvada', agency: 'City of Arvada', rate: '3.46' }] }).then(function (t) { TAX.arvada = t.id; });
+    });
+    // price level for builders
+    setup.push(function () { return book.savePriceLevel({ name: 'Builder pricing', method: 'pct', pct: -10 }).then(function (pl) { K.builder = pl.id; }); });
+    // products and services
+    var ITEMS = [
+      { key: 'labor', name: 'Installation Labor', type: 'service', income: 'Services', price: 115, description: 'Installation labor (per hour)' },
+      { key: 'design', name: 'System Design Consultation', type: 'service', income: 'Services', price: 250, description: 'On-site walkthrough and system design' },
+      { key: 'service', name: 'Service Call', type: 'service', income: 'Services', price: 129, description: 'Troubleshooting visit (first hour)' },
+      { key: 'monitor', name: 'Monitoring Plan', type: 'service', income: 'Monitoring Subscriptions', price: 39.99, description: 'Professional monitoring — monthly' },
+      { key: 'thermo', name: 'Smart Thermostat T9', sku: 'BL-T9', type: 'inventory', income: 'Sales', price: 229, cost: 112, reorder: 10, taxable: true },
+      { key: 'camera', name: 'HD Security Camera', sku: 'BL-CAM4', type: 'inventory', income: 'Sales', price: 149, cost: 68, reorder: 20, taxable: true },
+      { key: 'doorbell', name: 'Video Doorbell Pro', sku: 'BL-DB2', type: 'inventory', income: 'Sales', price: 179, cost: 79, reorder: 12, taxable: true },
+      { key: 'lock', name: 'Smart Lock Deadbolt', sku: 'BL-LK1', type: 'inventory', income: 'Sales', price: 219, cost: 95, reorder: 8, taxable: true },
+      { key: 'panel', name: 'Alarm Control Panel', sku: 'BL-AP7', type: 'inventory', income: 'Sales', price: 399, cost: 180, reorder: 5, taxable: true },
+      { key: 'sensor', name: 'Glass Break Sensor', sku: 'BL-GB1', type: 'inventory', income: 'Sales', price: 45, cost: 18, reorder: 15, taxable: true },
+      { key: 'kit', name: 'Cable & Mounting Kit', sku: 'BL-KIT', type: 'noninventory', income: 'Sales', expense: 'Cost of Goods Sold', price: 35, cost: 12, taxable: true },
+      { key: 'trip', name: 'Trip Charge', type: 'othercharge', income: 'Services', price: 49, description: 'Travel outside the metro service area' },
+      { key: 'discount', name: 'Loyalty Discount', type: 'discount', income: 'Sales Discounts', description: 'Returning-customer discount' }
+    ];
+    ITEMS.forEach(function (x) {
+      setup.push(function () {
+        var inv = x.type === 'inventory';
+        return book.saveItem({ name: x.name, sku: x.sku || '', type: x.type, description: x.description || x.name, purchaseDescription: inv || x.cost ? x.name : '',
+          incomeAccountId: A[x.income], expenseAccountId: inv ? A['Cost of Goods Sold'] : x.expense ? A[x.expense] : '', assetAccountId: inv ? A['Inventory Asset'] : '',
+          price: x.price === undefined ? '' : cents(x.price), cost: x.cost === undefined ? '' : cents(x.cost), taxable: !!x.taxable, trackQty: inv, reorderPoint: inv ? x.reorder : '' })
+          .then(function (it) { I[x.key] = it; });
+      });
+    });
+    // customers and jobs
+    var CUSTOMERS = [
+      { key: 'aspen', name: 'Aspen Grove Apartments', terms: 30, email: 'manager@aspengrove.example', phone: '(303) 555-0187', contactName: 'Priya Natarajan', address: '880 Aspen Grove Way\nLakewood, CO 80226', cls: 'Commercial', tax: 'lakewood', creditLimit: '25000' },
+      { key: 'harlow', name: 'Harlow Family', terms: 15, email: 'maya.harlow@mail.example', phone: '(720) 555-0123', contactName: 'Maya Harlow', address: '14 Willow Bend Court\nLakewood, CO 80227', cls: 'Residential', tax: 'lakewood' },
+      { key: 'redrocks', name: 'Red Rocks Dental', terms: 30, email: 'office@redrocksdental.example', phone: '(303) 555-0166', contactName: 'Dr. Sam Okafor', address: '7400 W Alameda Ave\nLakewood, CO 80226', cls: 'Commercial', tax: 'lakewood', discountPct: 2, discountDays: 10 },
+      { key: 'juniper', name: 'Juniper Creek HOA', terms: 30, email: 'board@junipercreek.example', phone: '(303) 555-0190', contactName: 'Lena Fischer', address: 'PO Box 4410\nArvada, CO 80001', cls: 'Commercial', tax: 'arvada' },
+      { key: 'schools', name: 'Lakewood Unified Schools', terms: 45, email: 'facilities@lakewoodschools.example', phone: '(303) 555-0101', contactName: 'Facilities Office', address: '1829 Denver West Dr\nGolden, CO 80401', cls: 'Commercial', exempt: { number: 'CO-98-00412', state: 'CO', reason: 'government' } },
+      { key: 'peak', name: 'Peak Builders LLC', terms: 30, email: 'ap@peakbuilders.example', phone: '(720) 555-0150', contactName: 'Marco Bianchi', address: '5600 Ward Rd\nArvada, CO 80002', cls: 'Residential', tax: 'arvada', builder: true },
+      { key: 'ortiz', name: 'Daniel Ortiz', terms: 0, email: 'dortiz@mail.example', phone: '(720) 555-0177', address: '310 Cedar Ln\nLakewood, CO 80228', cls: 'Residential', tax: 'lakewood' },
+      { key: 'mesa', name: 'Mesa Coffee Roasters', terms: 15, email: 'owner@mesacoffee.example', phone: '(303) 555-0133', contactName: 'Tess Mahoney', address: '42 Union Blvd\nLakewood, CO 80228', cls: 'Commercial', tax: 'lakewood' },
+      { key: 'chen', name: 'Chen Residence', terms: 15, email: 'wei.chen@mail.example', phone: '(720) 555-0109', contactName: 'Wei Chen', address: '9 Summit View Dr\nArvada, CO 80004', cls: 'Residential', tax: 'arvada' },
+      { key: 'walkin', name: 'Walk-in Customer', terms: 0, cls: 'Residential', tax: 'lakewood' }
+    ];
+    CUSTOMERS.forEach(function (x) {
+      setup.push(function () {
+        return book.saveContact({ kind: 'customer', name: x.name, terms: x.terms, email: x.email || '', phone: x.phone || '', address: x.address || '', contactName: x.contactName || '',
+          creditLimit: x.creditLimit || '', salesTaxId: x.tax ? TAX[x.tax] : '', taxExempt: !!x.exempt, exemptCert: x.exempt || undefined,
+          discountPct: x.discountPct || undefined, discountDays: x.discountDays || undefined, priceLevelId: x.builder ? K.builder : undefined })
+          .then(function (c) { C[x.key] = c.id; CLS[c.id] = x.cls; });
+      });
+    });
+    var JOBS = [
+      { key: 'aspenC', parent: 'aspen', name: 'Building C Retrofit', status: 'in progress', start: -5, type: 'Retrofit' },
+      { key: 'lot12', parent: 'peak', name: 'Ridgeview Lot 12', status: 'closed', start: -16, end: -11, type: 'New construction' },
+      { key: 'lot14', parent: 'peak', name: 'Ridgeview Lot 14', status: 'in progress', start: -4, type: 'New construction' },
+      { key: 'lot17', parent: 'peak', name: 'Ridgeview Lot 17', status: 'awarded', start: 1, type: 'New construction' }
+    ];
+    JOBS.forEach(function (x) {
+      setup.push(function () {
+        var ym = function (k) { return U.addMonths(U.monthStart(today), k); };
+        return book.saveContact({ kind: 'customer', name: x.name, parentId: C[x.parent], terms: 30, jobStatus: x.status, jobType: x.type, jobStart: ym(x.start), jobEnd: x.end ? U.monthEnd(ym(x.end)) : '' })
+          .then(function (c) { C[x.key] = c.id; });
+      });
+    });
+    // vendors (agency vendors are named exactly as the sales tax agencies, so Pay Sales Tax finds them)
+    var VENDORS = [
+      { key: 'northstar', name: 'Northstar Electronics Wholesale', terms: 30, email: 'orders@northstar.example', phone: '(800) 555-0111', accountNo: 'BL-44817' },
+      { key: 'granite', name: 'Granite Peak Properties', terms: 0, email: 'leasing@granitepeak.example', is1099: true, taxId: '84-0000001', w9: true },
+      { key: 'power', name: 'Front Range Power & Gas', terms: 15 },
+      { key: 'telecom', name: 'Rocky Mountain Telecom', terms: 0 },
+      { key: 'alpine', name: 'Alpine Wiring Co.', terms: 30, email: 'billing@alpinewiring.example', is1099: true, taxId: '84-0000002', w9: true },
+      { key: 'morales', name: 'Jake Morales', terms: 15, is1099: true, taxId: '', w9: false, address: '77 Kipling St\nLakewood, CO 80215' },
+      { key: 'cpa', name: 'Summit CPA Group', terms: 15, is1099: true, taxId: '84-0000003', w9: true },
+      { key: 'law', name: 'Hartwell & Lane LLP', terms: 30, is1099: true, taxId: '84-0000004', w9: true },
+      { key: 'fuel', name: 'Fleetline Fuel', terms: 0 },
+      { key: 'office', name: 'Paper Trail Office Supply', terms: 0 },
+      { key: 'software', name: 'CloudSuite Software', terms: 0 },
+      { key: 'ads', name: 'Front Range Digital Ads', terms: 0 },
+      { key: 'insure', name: 'Colorado Mutual Insurance', terms: 0 },
+      { key: 'bank', name: 'First Mesa Bank', terms: 0 },
+      { key: 'web', name: 'Pixel Forge Studio', terms: 15 },
+      { key: 'irs', name: 'Internal Revenue Service', terms: 0 },
+      { key: 'cdor', name: 'Colorado Department of Revenue', terms: 0 },
+      { key: 'lakewood', name: 'City of Lakewood', terms: 0 },
+      { key: 'arvada', name: 'City of Arvada', terms: 0 },
+      { key: 'cdle', name: 'Colorado Dept. of Labor & Employment', terms: 0 }
+    ];
+    VENDORS.forEach(function (x) {
+      setup.push(function () {
+        return book.saveContact({ kind: 'vendor', name: x.name, terms: x.terms, email: x.email || '', phone: x.phone || '', address: x.address || '', accountNo: x.accountNo || '',
+          is1099: !!x.is1099, taxId: x.taxId || '', w9OnFile: x.is1099 ? !!x.w9 : undefined }).then(function (v) { V[x.key] = v.id; });
+      });
+    });
+    // bank rules (feed categorization)
+    [['FRONT RANGE POWER', 'out', 'Utilities', 'power'], ['FLEETLINE', 'out', 'Car & Truck', 'fuel'], ['COFFEE', 'out', 'Meals', ''], ['SERVICE FEE', 'out', 'Bank Charges & Fees', 'bank'],
+      ['CLOUDSUITE', 'out', 'Office Supplies & Software', 'software'], ['INTEREST PAID', 'in', 'Interest Earned', '']].forEach(function (x) {
+      setup.push(function () { return book.saveRule({ name: x[0], contains: x[0], direction: x[1], accountId: A[x[2]], contactId: x[3] ? V[x[3]] : '' }); });
+    });
+    // payroll settings: which accounts paystub journal entries use
+    setup.push(function () {
+      if (!book.savePayroll) return null;
+      var w = A['Wages & Salaries'], tx = A['Payroll Taxes'], f = A['Federal Withholding & FICA'], s = A['State Withholding'], u = A['Unemployment Taxes'];
+      return book.savePayroll({ accounts: { wages: w, taxExpense: tx, fed: f, ss: f, medicare: f, state: s, local: s, otherTax: s, retirement: A['Payroll Liabilities'], benefits: A['Payroll Liabilities'],
+        garnish: A['Payroll Liabilities'], otherDed: A['Payroll Liabilities'], futa: u, suta: u, net: A.Checking }, employer: { fica: true, futa: { rate: '0.6', base: '7000' }, suta: { rate: '1.7', base: '25000' } }, detail: 'summary' });
+    });
+
+    /* ================= opening balances (the day before the demo starts) ================= */
+    var OPEN = U.addDays(START, -1);
+    setup.push(function () { return book.setOpeningBalance(A.Checking, OPEN, cents(88500)); });
+    setup.push(function () { return book.setOpeningBalance(A.Savings, OPEN, cents(25000)); });
+    setup.push(function () { return book.setOpeningBalance(A['Petty Cash'], OPEN, cents(300)); });
+    setup.push(function () { return book.setOpeningBalance(A['Loan Payable'], OPEN, cents(26400)); });
+    // fixed assets already owned: cost on the books, then catch-up depreciation through the opening date
+    var OWNED = [
+      { key: 'van1', name: 'Service Van #1', acct: 'Vehicles', inService: (Y - 3) + '-06-01', cost: 42000, salvage: 6000, life: 60 },
+      { key: 'van0', name: 'Service Van (2019)', acct: 'Vehicles', inService: (Y - 7) + '-04-01', cost: 31000, salvage: 4000, life: 60 },
+      { key: 'tools', name: 'Install Tools & Test Equipment', acct: 'Furniture and Equipment', inService: (Y - 2) + '-03-01', cost: 9800, salvage: 0, life: 60 },
+      { key: 'furniture', name: 'Office Furniture', acct: 'Furniture and Equipment', inService: (Y - 4) + '-09-01', cost: 6200, salvage: 0, life: 84 }
+    ];
+    OWNED.forEach(function (x) {
+      setup.push(function () { return book.setOpeningBalance(A[x.acct], OPEN, cents(x.cost)); });
+    });
+    OWNED.forEach(function (x) {
+      setup.push(function () {
+        return book.saveFixedAsset({ name: x.name, accountId: A[x.acct], accumAccountId: A['Accumulated Depreciation'], expenseAccountId: A.Depreciation, inService: x.inService,
+          cost: cents(x.cost), salvage: cents(x.salvage), method: 'SL', lifeMonths: x.life, taxMethod: 'MACRS', taxClass: x.acct === 'Vehicles' ? 5 : 7 }).then(function (a) { FA[x.key] = a.id; });
+      });
+    });
+    setup.push(function () { return book.depreciationDue(OPEN).length ? book.recordDepreciation(OPEN) : null; });
+
+    /* ================= helpers for dated events ================= */
+    var clsOf = function (cid) { var c = book.contactById[cid]; while (c && !CLS[c.id] && c.parentId) c = book.contactById[c.parentId]; return c && CLS[c.id] ? K[CLS[c.id]] : ''; };
+    var taxOf = function (cid) { var c = book.contactById[cid]; while (c && c.parentId && !c.salesTaxId && !c.taxExempt) c = book.contactById[c.parentId]; return c && !c.taxExempt ? (c.salesTaxId || TAX.lakewood) : ''; };
+    var termsOf = function (cid) { var c = book.contactById[cid]; while (c && c.parentId && c.terms === undefined) c = book.contactById[c.parentId]; return c && c.terms !== undefined && c.terms !== '' ? +c.terms : 30; };
+    var itemLine = function (key, qty, cid, extra) {
+      var it = I[key], rate = cid && book.priceFor ? book.priceFor(it.id, cid) : it.price;
+      return Object.assign({ itemId: it.id, accountId: it.incomeAccountId, description: it.description || it.name, qty: qty, rate: rate === null || rate === undefined ? it.price : rate, taxable: !!it.taxable, classId: clsOf(cid) }, extra || {});
+    };
+    var onHand = function (key, date) { var st = book.inventoryState ? book.inventoryState(date) : null; var s = st && st[I[key].id]; return s ? s.qty : 0; };
+    var invoice = function (date, cid, lines, more) {
+      var terms = termsOf(cid);
+      return save(Object.assign({ type: 'invoice', date: date, contactId: cid, terms: terms, dueDate: U.addDays(date, terms), taxId: taxOf(cid), lines: lines, classId: clsOf(cid) }, more || {}));
+    };
+    var pay = function (date, inv, amount, opts) {
+      opts = opts || {};
+      var open = book.openBalance(book.txById[inv.id]); amount = Math.min(amount === undefined ? open : amount, open);
+      if (!(amount > 0)) return Promise.resolve(null);
+      return save({ type: 'payment', date: date, contactId: inv.contactId, accountId: opts.toBank ? A.Checking : A['Undeposited Funds'], amount: amount,
+        number: opts.ref || (opts.toBank ? 'ACH' : String(ri(1000, 9999))), memo: opts.memo || '', applications: [{ txnId: inv.id, amount: amount }] });
+    };
+    var bill = function (date, vid, lines, more) {
+      var v = book.contactById[vid], terms = v && v.terms !== undefined && v.terms !== '' ? +v.terms : 30;
+      return save(Object.assign({ type: 'bill', date: date, contactId: vid, terms: terms, dueDate: U.addDays(date, terms), lines: lines }, more || {}));
+    };
+    var payBill = function (date, b, opts) {
+      opts = opts || {};
+      var open = book.openBalance(book.txById[b.id]); if (!(open > 0)) return Promise.resolve(null);
+      return save({ type: 'billPayment', date: date, contactId: b.contactId, accountId: opts.card ? A['Business Credit Card'] : A.Checking, amount: open,
+        number: opts.card ? '' : nextCheck(), toBePrinted: !!opts.toBePrinted, applications: [{ txnId: b.id, amount: open }] });
+    };
+    var expense = function (date, vid, account, amount, opts) {
+      opts = opts || {};
+      return save({ type: opts.check ? 'check' : 'expense', date: date, contactId: vid || '', accountId: opts.card ? A['Business Credit Card'] : (opts.from || A.Checking),
+        number: opts.check ? nextCheck() : '', memo: opts.memo || '', lines: [{ accountId: account, amount: amount, description: opts.memo || '', classId: opts.classId || '' }] });
+    };
+    var growth = function (ym) { var k = months.indexOf(ym); return 1 + 0.018 * Math.max(0, k); };
+    var SEASON = [0.78, 0.82, 0.95, 1.02, 1.08, 1.12, 1.1, 1.06, 1.0, 1.04, 1.15, 1.25];   // holiday rush in Nov/Dec
+    var season = function (ym) { return SEASON[+ym.slice(5, 7) - 1]; };
+
+    /* ================= monthly activity ================= */
+    var jobInvoices = [], monitoring = ['juniper', 'aspen', 'redrocks', 'harlow', 'chen'], MON_QTY = { juniper: 64, aspen: 36, redrocks: 1, harlow: 1, chen: 1 };
+    var INSTALL = [   // job templates: items + labor hours
+      { cust: ['harlow', 'chen', 'ortiz', 'walkin'], items: [['thermo', 1, 2], ['doorbell', 1, 1], ['lock', 0, 2]], hours: [3, 6] },
+      { cust: ['harlow', 'chen', 'ortiz'], items: [['camera', 2, 4], ['panel', 1, 1], ['sensor', 2, 4], ['kit', 1, 2]], hours: [5, 9] },
+      { cust: ['redrocks', 'mesa', 'aspen', 'juniper'], items: [['camera', 4, 10], ['panel', 1, 1], ['kit', 2, 4], ['lock', 0, 3]], hours: [10, 22] },
+      { cust: ['schools'], items: [['camera', 6, 14], ['kit', 3, 6], ['panel', 1, 2]], hours: [14, 30] },
+      { cust: ['lot12', 'lot14'], items: [['thermo', 2, 3], ['doorbell', 1, 1], ['lock', 2, 3], ['camera', 2, 4], ['kit', 1, 2]], hours: [8, 14] }
+    ];
+    var lotFor = function (ym) { var k = months.indexOf(ym); return k < 10 ? 'lot12' : 'lot14'; };
+
+    months.forEach(function (ym, k) {
+      var g = growth(ym) * season(ym), first = ym + '-01', end = U.monthEnd(first), mm = +ym.slice(5, 7);
+      // -- rent (bill on the 1st, paid by check on the 2nd)
+      later(monthDay(ym, 1), 'Rent', function () {
+        return bill(monthDay(ym, 1), V.granite, [{ accountId: A['Rent & Lease'], amount: cents(k < 12 ? 4200 : 4410), description: 'Office and warehouse rent — ' + U.monthLabel(first) }])
+          .then(function (b) { return payBill(monthDay(ym, 2), b); });
+      });
+      // -- monitoring plans invoiced on the 2nd; paid during the month
+      monitoring.forEach(function (key) {
+        later(monthDay(ym, 2), 'Monitoring', function () {
+          return invoice(monthDay(ym, 2), C[key], [itemLine('monitor', MON_QTY[key], C[key], { classId: K.Monitoring, description: 'Monitoring plan — ' + U.monthLabel(first) })], { memo: 'Monthly monitoring' })
+            .then(function (inv) { T['mon' + key + ym] = inv; });
+        });
+        var payDay = key === 'juniper' ? ri(24, 40) : key === 'aspen' ? ri(12, 20) : ri(3, 14);
+        later(U.addDays(monthDay(ym, 2), payDay), 'Monitoring payment', function () {
+          var inv = T['mon' + key + ym]; if (!inv) return null;
+          if (key === 'chen' && k >= months.length - 4) return null;   // Chen stopped paying (disputed) — shows up in collections
+          return pay(U.addDays(monthDay(ym, 2), payDay), inv, undefined, { toBank: key === 'aspen' || key === 'redrocks' });
+        });
+      });
+      // -- restock: purchase order on the 3rd, bill from it on the 8th, paid at terms
+      later(monthDay(ym, k === 0 ? 2 : 3), 'Purchase order', function () {
+        var d = monthDay(ym, k === 0 ? 2 : 3), lines = [];
+        ['thermo', 'camera', 'doorbell', 'lock', 'panel', 'sensor'].forEach(function (key) {
+          var it = I[key], have = onHand(key, d), target = Math.round((it.reorderPoint || 5) * 6 * g);
+          var q = Math.max(0, target - have); if (k === 0) q = target + it.reorderPoint;
+          if (key === 'sensor') q = k % 6 === 0 && k <= 12 ? 60 - have : 0;   // sensors are bought in bulk now and then (one runs low for Stock Status)
+          if (q > 0) lines.push({ itemId: it.id, accountId: it.assetAccountId, description: it.name, qty: q, rate: Math.round(it.cost * (k >= 12 ? 1.04 : 1)) });
+        });
+        if (!lines.length) return null;
+        return save({ type: 'purchaseOrder', date: d, contactId: V.northstar, number: book.nextNumber('purchaseOrder'), memo: 'Monthly restock', lines: lines }).then(function (po) { T['po' + ym] = po; });
+      });
+      later(monthDay(ym, k === 0 ? 3 : 8), 'Bill from PO', function () {
+        var po = T['po' + ym]; if (!po) return null;
+        if (k === months.length - 1) return null;    // this month's order is still open (on order in Stock Status)
+        var lines = po.lines.map(function (l, i) { return { itemId: l.itemId, accountId: l.accountId, description: l.description, qty: l.qty, rate: l.rate, amount: l.amount, srcLine: i }; });
+        return bill(monthDay(ym, k === 0 ? 3 : 8), V.northstar, lines, { sourceId: po.id, number: 'NS-' + (55100 + k * 7), memo: 'Restock — ' + po.number }).then(function (b) { T['nsbill' + ym] = b; });
+      });
+      later(U.addDays(monthDay(ym, k === 0 ? 3 : 8), 29), 'Pay Northstar', function () {
+        var b = T['nsbill' + ym]; if (!b) return null;
+        if (T.vcredit && !T.vcreditUsed && book.openBalance(book.txById[T.vcredit.id]) > 0) {
+          // apply the vendor credit to this bill first
+          var vc = book.txById[T.vcredit.id], amt = Math.min(book.openBalance(vc), book.openBalance(book.txById[b.id]));
+          T.vcreditUsed = true;
+          return book.applyCredit(vc.id, b.id, amt, U.addDays(monthDay(ym, 8), 29)).then(function () { return payBill(U.addDays(monthDay(ym, 8), 29), b); });
+        }
+        return payBill(U.addDays(monthDay(ym, k === 0 ? 3 : 8), 29), b, { toBePrinted: k === months.length - 2 });
+      });
+      // -- installation jobs: 4–6 a month, some from estimates
+      var nJobs = Math.max(6, Math.round(r(9, 12) * g));
+      for (var j = 0; j < nJobs; j++) (function (j) {
+        var tpl = INSTALL[j % INSTALL.length], key = tpl.cust[ri(0, tpl.cust.length - 1)];
+        if (tpl === INSTALL[4]) key = lotFor(ym);
+        if (key === 'schools' && mm % 3 !== 1) key = 'aspen';
+        if (key === 'mesa' && (k < 6 || k > 7)) key = 'redrocks';
+        if (key === 'aspen' && k >= months.length - 5) key = 'aspenC';
+        var day = ri(5, 26), date = monthDay(ym, day), cid = function () { return C[key]; };
+        var items = tpl.items.map(function (x) { return [x[0], Math.round(ri(x[1], x[2]) * 1.2)]; }).filter(function (x) { return x[1] > 0; });
+        var hours = Math.round(ri(tpl.hours[0], tpl.hours[1]) * 1.25);
+        var fromEstimate = j % 3 === 0;
+        var build = function () {
+          var lines = items.map(function (x) { return itemLine(x[0], x[1], cid()); });
+          lines.push(itemLine('labor', hours, cid()));
+          if (j % 4 === 1) lines.push(itemLine('trip', 1, cid()));
+          if (tpl === INSTALL[2] || tpl === INSTALL[3]) lines.unshift(itemLine('design', 1, cid()));
+          if (key === 'harlow' && j % 2 === 0) lines.push({ itemId: I.discount.id, accountId: I.discount.incomeAccountId, description: 'Loyalty discount', amount: -cents(50), classId: clsOf(cid()) });
+          return lines;
+        };
+        if (fromEstimate) later(U.addDays(date, -9) < first ? first : U.addDays(date, -9), 'Estimate', function () {
+          var d = U.addDays(date, -9) < first ? first : U.addDays(date, -9);
+          return save({ type: 'estimate', date: d, contactId: cid(), number: book.nextNumber('estimate'), taxId: taxOf(cid()), memo: 'Quote for installation', classId: clsOf(cid()), lines: build() })
+            .then(function (e) { T['est' + ym + j] = e; });
+        });
+        later(date, 'Job invoice', function () {
+          // skip lines the warehouse cannot cover today (stock arrives with the next bill)
+          items = items.filter(function (x) { return x[0] !== 'sensor' || onHand('sensor', date) >= x[1]; });   // no sensors in stock: leave them off
+          var short = items.some(function (x) { return I[x[0]].trackQty && onHand(x[0], date) < x[1]; });
+          if (short) return null;
+          var est = T['est' + ym + j];
+          var more = { number: book.nextNumber('invoice'), memo: 'Installation' };
+          var lines = build();
+          if (est) { more.sourceId = est.id; lines = est.lines.map(function (l, i) { return Object.assign({}, l, { srcLine: i }); }).filter(function (l) { return l.itemId !== I.sensor.id || onHand('sensor', date) >= l.qty; }); }
+          return invoice(date, cid(), lines, more).then(function (inv) {
+            jobInvoices.push(inv); T['job' + ym + j] = inv;
+            if (k === 3 && j === 0) return book.saveTransaction(Object.assign({}, inv, { memo: 'Installation — customer asked for an itemized copy' }));   // an edited invoice for Voided/Changed
+          });
+        });
+        // payment: customers pay at different speeds; recent invoices stay open for the aging reports
+        var lag = key === 'redrocks' ? ri(6, 10) : key === 'schools' ? ri(38, 55) : key === 'juniper' ? ri(25, 48) : key === 'walkin' || key === 'ortiz' ? ri(0, 6) : key === 'mesa' ? 999 : ri(10, 34);
+        later(U.addDays(date, lag), 'Job payment', function () {
+          var inv = T['job' + ym + j]; if (!inv) return null;
+          if (key === 'chen' && k >= months.length - 4) return null;
+          var t = book.txById[inv.id], open = book.openBalance(t);
+          var partial = key === 'aspenC' && j % 2 === 0 ? Math.round(open / 2) : undefined;
+          return pay(U.addDays(date, lag), inv, partial, { toBank: key === 'redrocks' || key === 'aspen' || key === 'aspenC' || key === 'schools' }).then(function (p) { if (p && key === 'ortiz' && !T.ortizPay) T.ortizPay = p; });
+        });
+      })(j);
+      // -- walk-in counter sales (sales receipts) to Undeposited Funds
+      for (var w = 0; w < 3; w++) (function (w) {
+        var date = monthDay(ym, 6 + w * 8 + ri(0, 3));
+        later(date, 'Counter sale', function () {
+          var key = pick(['camera', 'doorbell', 'thermo', 'lock']), q = ri(1, 3);
+          if (onHand(key, date) < q) return null;
+          return save({ type: 'salesReceipt', date: date, contactId: C.walkin, accountId: A['Undeposited Funds'], number: book.nextNumber('salesReceipt'), taxId: TAX.lakewood, classId: K.Residential,
+            memo: 'Counter sale', lines: [itemLine(key, q, C.walkin), itemLine('kit', 1, C.walkin)] });
+        });
+      })(w);
+      // -- deposits of Undeposited Funds every week
+      [7, 14, 21, 28].forEach(function (day) {
+        var date = monthDay(ym, day);
+        later(date, 'Bank deposit', function () {
+          var items = book.undepositedItems().filter(function (t) { return t.date <= date; });
+          if (!items.length) return null;
+          return save({ type: 'deposit', date: date, accountId: A.Checking, memo: 'Deposit', lines: items.map(function (t) { return { accountId: A['Undeposited Funds'], amount: book.undepositedAmount(t), fromTxnId: t.id, contactId: t.contactId, description: (t.number || '') + ' ' + (book.contactById[t.contactId] || {}).name }; }) });
+        });
+      });
+      // -- utilities (autopay from checking) and phone/internet (card)
+      later(monthDay(ym, 15), 'Utilities', function () { return expense(monthDay(ym, 15), V.power, A.Utilities, round5(cents(r(420, 520) * (mm <= 2 || mm === 12 ? 1.35 : mm >= 6 && mm <= 8 ? 1.2 : 1))) + ri(0, 99), { memo: 'Electric and gas' }); });
+      later(monthDay(ym, 5), 'Phone and internet', function () { return expense(monthDay(ym, 5), V.telecom, A.Utilities, cents(k < 12 ? 289 : 309), { card: true, memo: 'Phone and internet' }); });
+      // -- card spending: fuel, supplies, meals, software, ads
+      for (var f = 0; f < 4; f++) (function (f) { var d = monthDay(ym, 3 + f * 7); later(d, 'Fuel', function () { return expense(d, V.fuel, A['Car & Truck'], cents(r(62, 128)), { card: true, memo: 'Fuel — vans' }); }); })(f);
+      later(monthDay(ym, 11), 'Supplies', function () { return expense(monthDay(ym, 11), V.office, A['Office Supplies & Software'], cents(r(45, 210)), { card: true, memo: 'Office supplies' }); });
+      later(monthDay(ym, 9), 'Software', function () { return expense(monthDay(ym, 9), V.software, A['Office Supplies & Software'], cents(k < 12 ? 180 : 195), { card: true, memo: 'Scheduling and design software' }); });
+      later(monthDay(ym, 18), 'Meals', function () { return expense(monthDay(ym, 18), '', A.Meals, cents(r(38, 140)), { card: true, memo: 'Client lunch' }); });
+      later(monthDay(ym, 6), 'Advertising', function () { return expense(monthDay(ym, 6), V.ads, A['Advertising & Marketing'], round5(cents(r(450, 900) * season(ym))), { card: true, memo: 'Online ads' }); });
+      if (mm % 4 === 2) later(monthDay(ym, 21), 'Van repair', function () { return expense(monthDay(ym, 21), '', A['Repairs & Maintenance'], cents(r(180, 760)), { card: true, memo: 'Van maintenance' }); });
+      if (mm === 3 || mm === 9) later(monthDay(ym, 16), 'Travel', function () { return expense(monthDay(ym, 16), '', A.Travel, cents(r(600, 1200)), { card: true, memo: 'Manufacturer training trip' }); });
+      // -- credit card payment: pay last month's balance on the 24th
+      later(monthDay(ym, 24), 'Card payment', function () {
+        var bal = -book.rawBalance(A['Business Credit Card'], U.addDays(first, -1));
+        if (!(bal > 0)) return null;
+        return save({ type: 'transfer', date: monthDay(ym, 24), accountId: A.Checking, toAccountId: A['Business Credit Card'], amount: bal, memo: 'Credit card payment' });
+      });
+      // -- subcontractor: Alpine Wiring billed for builder jobs (billable to the job), paid at 30 days
+      later(monthDay(ym, 12), 'Subcontractor bill', function () {
+        var job = C[lotFor(ym)], amt = round5(cents(r(1400, 3200) * g));
+        return bill(monthDay(ym, 12), V.alpine, [{ accountId: A.Contractors, amount: amt, description: 'Low-voltage prewire', billable: true, contactId: job, classId: K.Residential }], { number: 'AW-' + (3300 + k) })
+          .then(function (b) { T['alpine' + ym] = b; });
+      });
+      later(monthDay(ym, 12 + 30) > end ? U.addDays(monthDay(ym, 12), 30) : end, 'Pay Alpine', function () {
+        var b = T['alpine' + ym]; if (!b) return null;
+        if (k === months.length - 3) return null;    // one bill left overdue for the A/P aging
+        return payBill(U.addDays(monthDay(ym, 12), 30), b);
+      });
+      // -- re-bill last month's subcontract costs to the builder (leave the latest unbilled)
+      later(monthDay(ym, 27), 'Bill costs to builder', function () {
+        var src = T['alpine' + U.addMonths(first, -1).slice(0, 7)];
+        if (!src || k >= months.length - 1) return null;
+        var t = book.txById[src.id], job = t.lines[0].contactId;
+        return invoice(monthDay(ym, 27), job, [{ accountId: A.Contractors, amount: t.lines[0].amount, description: 'Prewire subcontract (at cost)', billOf: t.id + ':0', classId: K.Residential },
+          { accountId: A.Services, amount: Math.round(t.lines[0].amount * 0.15), description: 'Project management (15% of subcontract)', classId: K.Residential }],
+          { number: book.nextNumber('invoice'), memo: 'Reimbursable costs' }).then(function (inv) { T['rebill' + ym] = inv; });
+      });
+      later(U.addDays(monthDay(ym, 27), 21), 'Builder pays costs', function () { var inv = T['rebill' + ym]; return inv ? pay(U.addDays(monthDay(ym, 27), 21), inv) : null; });
+      // -- payroll: semi-monthly journal entries (15th and month end), split by class
+      [15, 31].forEach(function (day) {
+        var date = day === 31 ? end : monthDay(ym, 15);
+        later(date, 'Payroll', function () {
+          var gross = round5(cents(r(7800, 8300) * growth(ym))), yr = date.slice(0, 4), ytd = U.sum(book.posted().filter(function (t) { return t.date.slice(0, 4) === yr && /^Payroll/.test(t.memo || ''); }), function (t) { return U.sum(t.jlines || [], function (l) { return l.accountId === A['Wages & Salaries'] ? l.debit : 0; }); });
+          var fed = Math.round(gross * 0.105), ss = Math.round(gross * 0.062), med = Math.round(gross * 0.0145), st = Math.round(gross * 0.044);
+          var unempBase = Math.max(0, Math.min(gross, cents(4 * 7000) - ytd)), futa = Math.round(unempBase * 0.006), suta = Math.round(Math.max(0, Math.min(gross, cents(4 * 25000) - ytd)) * 0.017);
+          var erTax = ss + med + futa + suta, net = gross - fed - ss - med - st;
+          var part = U.allocate(gross, [45, 40, 15]), tpart = U.allocate(erTax, [45, 40, 15]);
+          var jl = [];
+          ['Residential', 'Commercial', 'Monitoring'].forEach(function (c, i) { jl.push({ accountId: A['Wages & Salaries'], debit: part[i], memo: 'Gross wages', classId: K[c] }); });
+          ['Residential', 'Commercial', 'Monitoring'].forEach(function (c, i) { if (tpart[i]) jl.push({ accountId: A['Payroll Taxes'], debit: tpart[i], memo: 'Employer taxes', classId: K[c] }); });
+          jl.push({ accountId: A['Federal Withholding & FICA'], credit: fed + 2 * ss + 2 * med, memo: 'Federal withholding, Social Security and Medicare' });
+          jl.push({ accountId: A['State Withholding'], credit: st, memo: 'Colorado withholding' });
+          if (futa + suta) jl.push({ accountId: A['Unemployment Taxes'], credit: futa + suta, memo: 'FUTA and SUTA' });
+          jl.push({ accountId: A.Checking, credit: net, memo: 'Net pay (direct deposit)' });
+          return save({ type: 'journal', date: date, number: book.nextNumber('journal'), memo: 'Payroll — period ending ' + U.fmtDate(date), jlines: jl });
+        });
+      });
+      // -- payroll tax deposits: federal on the 15th, state on the 20th (last month's balance), unemployment quarterly
+      later(monthDay(ym, 15), 'Federal payroll tax deposit', function () {
+        var due = book.accountBalance(A['Federal Withholding & FICA'], U.addDays(first, -1));
+        if (!(due > 0)) return null;
+        return save({ type: 'check', date: monthDay(ym, 15), contactId: V.irs, accountId: A.Checking, number: 'EFTPS', memo: 'Form 941 deposit', lines: [{ accountId: A['Federal Withholding & FICA'], amount: due, description: 'Federal payroll taxes — ' + U.monthLabel(U.addMonths(first, -1)) }] });
+      });
+      later(monthDay(ym, 20), 'State withholding', function () {
+        var due = book.accountBalance(A['State Withholding'], U.addDays(first, -1));
+        if (!(due > 0)) return null;
+        return save({ type: 'check', date: monthDay(ym, 20), contactId: V.cdor, accountId: A.Checking, number: 'EFT', memo: 'Colorado withholding', lines: [{ accountId: A['State Withholding'], amount: due, description: 'State withholding — ' + U.monthLabel(U.addMonths(first, -1)) }] });
+      });
+      if (mm % 3 === 1) later(monthDay(ym, 28), 'Unemployment taxes', function () {
+        var due = book.accountBalance(A['Unemployment Taxes'], U.addDays(first, -1));
+        if (!(due > 0)) return null;
+        return save({ type: 'check', date: monthDay(ym, 28), contactId: V.cdle, accountId: A.Checking, number: 'EFT', memo: 'FUTA / SUTA', lines: [{ accountId: A['Unemployment Taxes'], amount: due, description: 'Unemployment taxes — prior quarter' }] });
+      });
+      // -- sales tax: pay last month's tax to each agency on the 20th
+      later(monthDay(ym, 20), 'Sales tax', function () {
+        if (!book.paySalesTax || !OB.reports.salesTaxByAgency) return null;
+        var rep = OB.reports.salesTaxByAgency(book, { from: START, to: U.addDays(first, -1) });
+        var items = rep.rows.filter(function (x) { return x.due > 0; }).map(function (x) { return { agency: x.agency, amount: x.due }; });
+        if (!items.length) return null;
+        return book.paySalesTax({ date: monthDay(ym, 20), accountId: A.Checking, items: items, period: U.monthLabel(U.addMonths(first, -1)) });
+      });
+      // -- van loan: payment on the 10th, split interest / principal
+      later(monthDay(ym, 10), 'Loan payment', function () {
+        var bal = book.accountBalance(A['Loan Payable'], monthDay(ym, 9)); if (!(bal > 0)) return null;
+        var interest = Math.round(bal * 0.0725 / 12), payment = Math.min(bal + interest, cents(k >= 6 ? 1590 : 820)), principal = payment - interest;
+        return save({ type: 'check', date: monthDay(ym, 10), contactId: V.bank, accountId: A.Checking, number: 'ACH', memo: 'Vehicle loan payment',
+          lines: [{ accountId: A['Loan Payable'], amount: principal, description: 'Principal' }, { accountId: A['Interest Expense'], amount: interest, description: 'Interest' }] });
+      });
+      // -- insurance: annual premium prepaid in January, expensed monthly
+      if (mm === 1) later(monthDay(ym, 5), 'Insurance premium', function () {
+        return save({ type: 'check', date: monthDay(ym, 5), contactId: V.insure, accountId: A.Checking, number: nextCheck(), memo: 'Annual business insurance', lines: [{ accountId: A['Prepaid Expenses'], amount: cents(k < 12 ? 7800 : 8280), description: 'General liability, auto and property — 12 months' }] });
+      });
+      later(end, 'Insurance expense', function () {
+        var amt = book.accountBalance(A['Prepaid Expenses'], end); var monthsLeft = 13 - mm, x = Math.round(amt / monthsLeft);
+        if (!(x > 0)) return null;
+        return save({ type: 'journal', date: end, number: book.nextNumber('journal'), memo: 'Insurance expense for ' + U.monthLabel(first), jlines: [{ accountId: A.Insurance, debit: x }, { accountId: A['Prepaid Expenses'], credit: x }] });
+      });
+      // -- bank fees and savings interest
+      later(monthDay(ym, 28), 'Bank fees', function () { return expense(monthDay(ym, 28), V.bank, A['Bank Charges & Fees'], cents(r(38, 96)), { memo: 'Monthly service fee and card processing' }); });
+      later(end, 'Savings interest', function () {
+        var bal = book.accountBalance(A.Savings, end), x = Math.round(bal * 0.0125 / 12); if (!(x > 0)) return null;
+        return save({ type: 'deposit', date: end, accountId: A.Savings, memo: 'Interest paid', lines: [{ accountId: A['Interest Earned'], amount: x, description: 'Interest paid' }] });
+      });
+      // -- quarterly: move cash to savings, owner distribution, accountant
+      if (mm % 3 === 0) {
+        later(monthDay(ym, 26), 'Transfer to savings', function () { return save({ type: 'transfer', date: monthDay(ym, 26), accountId: A.Checking, toAccountId: A.Savings, amount: cents(6000), memo: 'Reserve transfer' }); });
+        later(monthDay(ym, 27), 'Owner distribution', function () { return expense(monthDay(ym, 27), '', A["Owner's Draw"], cents(7500), { check: true, memo: 'Shareholder distribution' }); });
+        later(monthDay(ym, 14), 'Accountant', function () {
+          return bill(monthDay(ym, 14), V.cpa, [{ accountId: A['Legal & Professional Services'], amount: cents(mm === 3 ? 2400 : 950), description: mm === 3 ? 'Tax return preparation' : 'Quarterly bookkeeping review' }]).then(function (b) { T['cpa' + ym] = b; });
+        });
+        later(monthDay(ym, 28), 'Pay accountant', function () { var b = T['cpa' + ym]; return b ? payBill(monthDay(ym, 28), b) : null; });
+        later(monthDay(ym, 15), 'State income tax', function () { return expense(monthDay(ym, 15), V.cdor, A['State Income Tax'], cents(mm === 3 ? 1650 : 1100), { check: true, memo: 'Colorado estimated income tax' }); });
+      }
+      // -- occasional independent installer (1099 vendor without a W-9 on file)
+      if (mm === 5 || mm === 10) later(monthDay(ym, 17), 'Independent installer', function () { return expense(monthDay(ym, 17), V.morales, A.Contractors, cents(mm === 5 ? 1350 : 980), { check: true, memo: 'Weekend install crew', classId: K.Commercial }); });
+      // -- inventory shrinkage count each quarter
+      if (mm % 3 === 0) later(end, 'Inventory count', function () {
+        if (onHand('camera', end) < 2) return null;
+        return save({ type: 'invAdjust', date: end, number: book.nextNumber('invAdjust'), accountId: A['Inventory Shrinkage'], memo: 'Quarterly stock count', adjustments: [{ itemId: I.camera.id, qty: -1, memo: 'Damaged in the warehouse', auto: true, value: -Math.round(book.inventoryState(end)[I.camera.id].avg) }] });
+      });
+      // -- depreciation and amortization from the Fixed Asset Register at month end
+      later(end, 'Depreciation', function () { return book.depreciationDue(end).some(function (x) { return x.due > 0; }) ? book.recordDepreciation(end) : null; });
+    });
+
+    /* ================= one-time events ================= */
+    var mo = function (k, d) { return months[k] ? monthDay(months[k], d) : '9999-12-31'; };
+    var last = months.length - 1;
+    // year-end accrual of December utilities, reversed on January 1
+    later(PRIOR_END, 'Year-end accrual', function () {
+      return save({ type: 'journal', date: PRIOR_END, number: book.nextNumber('journal'), memo: 'Accrue December contract labor not yet billed', jlines: [{ accountId: A.Contractors, debit: cents(1250), classId: K.Commercial }, { accountId: A['Accrued Liabilities'], credit: cents(1250) }] })
+        .then(function (je) { T.accrual = je; });
+    });
+    later(Y + '-01-01', 'Reverse accrual', function () { return T.accrual ? book.reverseJournal(T.accrual.id, Y + '-01-01') : null; });
+    // a second van, bought in June of last year: down payment by check, the rest financed
+    later(mo(5, 14), 'New van', function () {
+      return save({ type: 'check', date: mo(5, 14), contactId: V.bank, accountId: A.Checking, number: nextCheck(), memo: 'Service Van #2 — down payment', lines: [{ accountId: A.Vehicles, amount: cents(8500), description: 'Service Van #2 down payment' }] })
+        .then(function () { return save({ type: 'journal', date: mo(5, 14), number: book.nextNumber('journal'), memo: 'Service Van #2 — loan proceeds paid to dealer', jlines: [{ accountId: A.Vehicles, debit: cents(38000) }, { accountId: A['Loan Payable'], credit: cents(38000) }] }); })
+        .then(function () { return book.saveFixedAsset({ name: 'Service Van #2', accountId: A.Vehicles, accumAccountId: A['Accumulated Depreciation'], expenseAccountId: A.Depreciation, inService: mo(5, 14), cost: cents(46500), salvage: cents(7000), method: 'SL', lifeMonths: 60, taxMethod: 'MACRS', taxClass: 5 }); })
+        .then(function (a) { FA.van2 = a.id; });
+    });
+    // website rebuild, capitalized and amortized over three years
+    later(mo(2, 9), 'Website', function () {
+      return bill(mo(2, 9), V.web, [{ accountId: A['Website & Software'], amount: cents(12600), description: 'Website rebuild with online booking' }], { number: 'PF-2207' })
+        .then(function (b) { T.webBill = b; return book.saveFixedAsset({ name: 'Website rebuild', accountId: A['Website & Software'], accumAccountId: A['Accumulated Amortization'], expenseAccountId: A.Amortization, inService: mo(2, 9), cost: cents(12600), salvage: 0, method: 'SL', lifeMonths: 36 }); });
+    });
+    later(mo(2, 23), 'Pay web studio', function () { return T.webBill ? payBill(mo(2, 23), T.webBill) : null; });
+    // the 2019 van is sold this year (gain on sale)
+    later(mo(14, 18), 'Sell old van', function () {
+      return book.disposeFixedAsset(FA.van0, { date: mo(14, 18), proceeds: cents(6800), depositAccountId: A.Checking }).then(function (x) { T.disposal = x.disposal; });
+    });
+    // customer returns two cameras: credit memo applied to the open invoice
+    later(mo(4, 20), 'Credit memo', function () {
+      var inv = jobInvoices.filter(function (t) { var x = book.txById[t.id]; return x.date <= mo(4, 20) && book.openBalance(x) > cents(400) && x.lines.some(function (l) { return l.itemId === I.camera.id; }); }).pop();
+      if (!inv) return null;
+      var t = book.txById[inv.id], line = t.lines.find(function (l) { return l.itemId === I.camera.id; });
+      return save({ type: 'creditMemo', date: mo(4, 20), contactId: t.contactId, number: book.nextNumber('creditMemo'), taxId: t.taxId, fromInvoiceId: t.id, memo: 'Returned two cameras (wrong model)', classId: t.classId,
+        lines: [{ itemId: I.camera.id, accountId: line.accountId, description: 'Returned — ' + line.description, qty: 2, rate: line.rate, taxable: line.taxable, classId: line.classId }] })
+        .then(function (cm) { var open = Math.min(book.openBalance(book.txById[cm.id]), book.openBalance(book.txById[t.id])); return book.applyCredit(cm.id, t.id, open, mo(4, 20)); });
+    });
+    // overpayment refunded: a credit memo and a refund check
+    later(mo(9, 8), 'Credit and refund', function () {
+      return save({ type: 'creditMemo', date: mo(9, 8), contactId: C.harlow, number: book.nextNumber('creditMemo'), memo: 'Goodwill credit — delayed install', classId: K.Residential,
+        lines: [{ itemId: I.labor.id, accountId: I.labor.incomeAccountId, description: 'Goodwill credit', qty: 2, rate: I.labor.price, classId: K.Residential }] })
+        .then(function (cm) { return save({ type: 'customerRefund', date: mo(9, 12), contactId: C.harlow, accountId: A.Checking, number: nextCheck(), amount: book.openBalance(book.txById[cm.id]), memo: 'Refund of goodwill credit', applications: [{ txnId: cm.id, amount: book.openBalance(book.txById[cm.id]) }] }); });
+    });
+    // defective panels returned to the supplier: vendor credit, used on the next Northstar bill
+    later(mo(7, 16), 'Vendor credit', function () {
+      if (onHand('panel', mo(7, 16)) < 2) return null;
+      return save({ type: 'vendorCredit', date: mo(7, 16), contactId: V.northstar, number: 'RMA-7781', memo: 'Two defective alarm panels returned',
+        lines: [{ itemId: I.panel.id, accountId: I.panel.assetAccountId, description: 'Alarm Control Panel — RMA', qty: 2, rate: I.panel.cost }] }).then(function (vc) { T.vcredit = vc; });
+    });
+    // retainer from Aspen Grove for the Building C retrofit, applied on the first progress invoice
+    later(mo(last - 5, 4), 'Customer deposit', function () {
+      if (!book.receiveDeposit) return null;
+      return book.receiveDeposit({ date: mo(last - 5, 4), contactId: C.aspenC, accountId: A.Checking, amount: cents(5000), memo: 'Retainer — Building C retrofit' }).then(function (sr) { T.retainer = sr; });
+    });
+    later(mo(last - 4, 3), 'Progress invoice with deposit', function () {
+      var dep = book.depositAccount ? book.depositAccount() : null; if (!dep || !T.retainer) return null;
+      if (onHand('camera', mo(last - 4, 3)) < 12 || onHand('panel', mo(last - 4, 3)) < 2) return null;
+      return invoice(mo(last - 4, 3), C.aspenC, [itemLine('camera', 12, C.aspenC), itemLine('panel', 2, C.aspenC), itemLine('labor', 24, C.aspenC),
+        { accountId: dep.id, amount: -cents(5000), description: 'Less retainer received', contactId: C.aspenC, classId: K.Commercial }], { number: book.nextNumber('invoice'), memo: 'Building C — phase 1' })
+        .then(function (inv) { T.aspenPhase1 = inv; });
+    });
+    later(mo(last - 3, 2), 'Phase 1 payment', function () { return T.aspenPhase1 ? pay(mo(last - 3, 2), T.aspenPhase1, undefined, { toBank: true }) : null; });
+    // Mesa Coffee Roasters never paid: written off as bad debt
+    later(mo(13, 30), 'Bad debt', function () {
+      var open = book.transactions.filter(function (t) { return t.type === 'invoice' && t.status === 'posted' && t.contactId === C.mesa && book.openBalance(t) > 0; });
+      return open.reduce(function (p, t) { return p.then(function () { return book.writeOffInvoice(t.id, { date: mo(13, 30), memo: 'Customer closed; balance uncollectible' }); }); }, Promise.resolve());
+    });
+    // Daniel Ortiz's check bounced: charge back with a fee, then he paid again
+    later(mo(6, 25), 'Bounced payment', function () {
+      if (!T.ortizPay || !book.recordBouncedPayment) return null;
+      return book.recordBouncedPayment(T.ortizPay.id, { date: U.addDays(T.ortizPay.date, 6) > mo(6, 25) ? mo(6, 25) : U.addDays(T.ortizPay.date, 6), bankFee: cents(15), customerFee: cents(25) })
+        .then(function () { var ch = book.transactions.find(function (t) { return t.status === 'posted' && t.bounceOf === T.ortizPay.id; }); T.bounce = ch; });
+    });
+    later(mo(7, 4), 'Repayment after bounce', function () { return T.bounce ? pay(mo(7, 4), T.bounce, undefined, { ref: 'Cashier check' }) : null; });
+    // finance charge on Chen Residence's overdue balance, two weeks ago
+    later(U.addDays(today, -14), 'Finance charge', function () {
+      if (!book.financeChargePreview) return null;
+      var asOf = U.addDays(today, -14), fc = book.company.financeCharge;
+      var rows = book.financeChargePreview({ asOf: asOf, apr: fc.apr, minCharge: fc.minCharge, graceDays: fc.graceDays }).filter(function (x) { return x.contactId === C.chen; });
+      return rows.length ? book.assessFinanceCharges(rows, { asOf: asOf }) : null;
+    });
+    // legal settlement this year (an EBITDA add-back)
+    later(mo(16, 11), 'Legal settlement', function () {
+      return bill(mo(16, 11), V.law, [{ accountId: A['Legal & Professional Services'], amount: cents(8500), description: 'Settlement of former employee wage claim', classId: K.Commercial },
+        { accountId: A['Legal & Professional Services'], amount: cents(2150), description: 'Legal fees — wage claim', classId: K.Commercial }], { number: 'HL-1042' })
+        .then(function (b) { T.settlement = b; return payBill(mo(16, 25), b); });
+    });
+    // a check written by mistake and voided
+    later(mo(15, 6), 'Voided check', function () {
+      return expense(mo(15, 6), V.office, A['Office Supplies & Software'], cents(312.4), { check: true, memo: 'Printer toner' })
+        .then(function (t) { return book.voidTransaction(t.id, 'Paid by card instead; check destroyed'); });
+    });
+    // open documents at the end: an estimate, a sales order, and the lot 17 bid
+    later(U.addDays(today, -6), 'Open estimate', function () {
+      return save({ type: 'estimate', date: U.addDays(today, -6), contactId: C.juniper, number: book.nextNumber('estimate'), taxId: TAX.arvada, classId: K.Commercial, memo: 'Clubhouse camera upgrade',
+        lines: [itemLine('camera', 8, C.juniper), itemLine('kit', 3, C.juniper), itemLine('labor', 12, C.juniper)] });
+    });
+    later(U.addDays(today, -3), 'Sales order', function () {
+      return save({ type: 'salesOrder', date: U.addDays(today, -3), contactId: C.lot17, number: book.nextNumber('salesOrder'), taxId: TAX.arvada, classId: K.Residential, memo: 'Lot 17 smart-home package',
+        lines: [itemLine('thermo', 2, C.lot17), itemLine('lock', 3, C.lot17), itemLine('doorbell', 1, C.lot17), itemLine('labor', 10, C.lot17)] });
+    });
+
+    /* ================= run, then wrap up ================= */
+    var total = 0, done = 0;
+    var progress = function (label) { done++; if (opts.onProgress && (done % 10 === 0 || done === total)) opts.onProgress(done, total, label); };
+    var runList = function (list, labelOf, fnOf) {
+      return list.reduce(function (p, x) {
+        return p.then(function () {
+          return Promise.resolve().then(function () { return fnOf(x)(); }).catch(function (e) {
+            var msg = labelOf(x) + ': ' + (e && e.message || e);
+            warnings.push(msg);
+            if (opts.strict) throw new Error(msg);
+          }).then(function () { progress(labelOf(x)); });
+        });
+      }, Promise.resolve());
+    };
+    var wrapUp = [];
+    // budgets for this year: last year's actuals per month, plus growth
+    wrapUp.push(function () {
+      var amounts = {}, cls = {};
+      book.accounts.forEach(function (a) {
+        if (!OB.schema.isPL(a.type)) return;
+        var row = [], any = false;
+        for (var m = 0; m < 12; m++) {
+          var f = (Y - 1) + '-' + String(m + 1).padStart(2, '0') + '-01', v = book.accountBalance(a.id, U.monthEnd(f), f);
+          var b = round5(Math.round(v * (a.type === 'income' ? 1.1 : 1.05)));
+          row.push(b); if (b) any = true;
+        }
+        if (any) amounts[a.id] = row;
+      });
+      ['Sales', 'Services'].forEach(function (n) { if (amounts[A[n]]) cls[A[n]] = amounts[A[n]].map(function (v) { return round5(Math.round(v * 0.42)); }); });
+      return book.saveBudget({ name: 'FY' + Y + ' Operating Budget', fyStart: Y + '-01-01', amounts: amounts })
+        .then(function () { return book.saveBudget({ name: 'FY' + Y + ' Commercial', fyStart: Y + '-01-01', classId: K.Commercial, amounts: cls }); });
+    });
+    // reconciliations: checking and the card, every month through two months ago; a few late checks stay outstanding
+    wrapUp.push(function () {
+      var through = U.monthEnd(U.addMonths(U.monthStart(today), -2)), stmts = months.map(function (ym) { return U.monthEnd(ym + '-01'); }).filter(function (d) { return d <= through; });
+      return [A.Checking, A['Business Credit Card']].reduce(function (p, accountId) {
+        return stmts.reduce(function (p2, sd) {
+          return p2.then(function () {
+            var a = book.accById[accountId], sign = book.normalSign(a), refs = [];
+            (book.splitIndex()[accountId] || []).forEach(function (e) {
+              if (e.t.status !== 'posted' || e.s.cleared === 'R' || e.t.date > sd) return;
+              var late = U.daysBetween(e.t.date, sd) < 3 && (e.t.type === 'check' || e.t.type === 'billPayment') && sd !== stmts[0];
+              if (late) return;   // still in the mail on the statement date
+              refs.push({ txnId: e.t.id, i: e.i });
+            });
+            if (!refs.length) return null;
+            var ending = book.reconciledBalance(accountId) + U.sum(refs, function (x) { return sign * book.txById[x.txnId].splits[x.i].amount; });
+            return book.finishReconciliation(accountId, sd, ending, refs);
+          });
+        }, p);
+      }, Promise.resolve());
+    });
+    // bank feed: the last three weeks of the checking account and the card, as the bank sent them
+    wrapUp.push(function () {
+      if (!book.importBankLines) return null;
+      var from = U.addDays(today, -21), feeds = [[A.Checking, 'Checking — First Mesa Bank (demo).csv'], [A['Business Credit Card'], 'Business card statement (demo).csv']];
+      return feeds.reduce(function (p, f) {
+        return p.then(function () {
+          var accountId = f[0], rows = [];
+          (book.splitIndex()[accountId] || []).forEach(function (e) {
+            if (e.t.status !== 'posted' || e.t.date < from || e.s.cleared === 'R') return;
+            var c = book.contactById[e.t.contactId], desc = (c ? c.name : e.t.memo || OB.schema.TXN_TYPES[e.t.type].label).toUpperCase().replace(/[^A-Z0-9 &]/g, ' ').replace(/\s+/g, ' ').trim();
+            if (e.t.type === 'deposit') desc = 'DEPOSIT';
+            if (e.t.type === 'transfer') desc = accountId === A.Checking ? 'ONLINE TRANSFER' : 'PAYMENT THANK YOU';
+            rows.push({ date: U.addDays(e.t.date, e.t.type === 'check' || e.t.type === 'billPayment' ? 2 : 0) > today ? e.t.date : U.addDays(e.t.date, e.t.type === 'check' || e.t.type === 'billPayment' ? 2 : 0), description: desc, amount: e.s.amount, checkNo: /^\d+$/.test(e.t.number || '') ? e.t.number : '' });
+          });
+          if (accountId === A.Checking) rows.push({ date: U.addDays(today, -9), description: 'SERVICE FEE ANALYSIS', amount: -cents(12.5) }, { date: U.addDays(today, -6), description: 'MOBILE DEPOSIT REF 88213', amount: cents(640) },
+            { date: U.addDays(today, -4), description: 'FRONT RANGE POWER AUTOPAY', amount: -cents(86.17) }, { date: U.addDays(today, -2), description: 'INTEREST PAID', amount: cents(3.21) });
+          else rows.push({ date: U.addDays(today, -12), description: 'BLUE SPRUCE COFFEE CO', amount: -cents(18.75) }, { date: U.addDays(today, -8), description: 'FLEETLINE FUEL #2241', amount: -cents(74.6) },
+            { date: U.addDays(today, -5), description: 'HARDWARE DEPOT LAKEWOOD', amount: -cents(146.32) }, { date: U.addDays(today, -5), description: 'HARDWARE DEPOT LAKEWOOD', amount: -cents(146.32) },
+            { date: U.addDays(today, -1), description: 'SPEEDY PRINT & SIGN', amount: -cents(82.4) });
+          var extra = U.sum(rows.slice(rows.length - (accountId === A.Checking ? 4 : 5)), function (x) { return x.amount; }) + (accountId === A.Checking ? 0 : cents(146.32));   // the duplicate hold is not in the balance
+          rows = rows.filter(function (x) { return x.date <= today && x.amount; });
+          // the bank's balance: the books plus the lines the bank has that the books do not (yet)
+          var bal = book.accountBalance(accountId, today) + book.normalSign(book.accById[accountId]) * extra;
+          return book.importBankLines(accountId, rows, { fileName: f[1], source: 'csv', endingBalance: bal, endingDate: today });
+        });
+      }, Promise.resolve()).then(function () {
+        // a few lines already handled, so the feed shows each state: matched, added by a rule, and excluded
+        var lines = book.bankLines.filter(function (l) { return l.status === 'review'; }), jobs = [];
+        var m = lines.find(function (l) { return l.accountId === A.Checking && l.description === 'DEPOSIT'; });
+        if (m) {
+          var cand = (book.splitIndex()[A.Checking] || []).find(function (e) { return e.t.status === 'posted' && e.t.type === 'deposit' && e.s.amount === m.amount && e.s.cleared !== 'R'; });
+          if (cand) jobs.push(function () { return book.postBankLine(m.id, { kind: 'match', txnId: cand.t.id, splitIndex: cand.i }); });
+        }
+        var fee = lines.find(function (l) { return l.description === 'SERVICE FEE ANALYSIS'; });
+        if (fee) jobs.push(function () { return book.postBankLine(fee.id, { kind: 'add', categoryId: A['Bank Charges & Fees'], contactId: V.bank, memo: 'Account analysis fee' }); });
+        var dupes = lines.filter(function (l) { return l.description === 'HARDWARE DEPOT LAKEWOOD'; });
+        if (dupes.length > 1) jobs.push(function () { return book.excludeBankLines([dupes[1].id], 'Duplicate authorization hold'); });
+        return jobs.reduce(function (p, fn) { return p.then(fn); }, Promise.resolve());
+      });
+    });
+    // recurring templates
+    wrapUp.push(function () {
+      var nextMonth = U.addMonths(U.monthStart(today), 1);
+      return book.saveRecurring({ name: 'Office and warehouse rent', frequency: 'monthly', nextDate: nextMonth, template: { type: 'bill', contactId: V.granite, terms: 0, lines: [{ accountId: A['Rent & Lease'], amount: cents(4410), description: 'Office and warehouse rent' }] } })
+        .then(function () { return book.saveRecurring({ name: 'Rocky Mountain Telecom — phone and internet', frequency: 'monthly', nextDate: U.addDays(nextMonth, 4), template: { type: 'expense', contactId: V.telecom, accountId: A['Business Credit Card'], lines: [{ accountId: A.Utilities, amount: cents(309), description: 'Phone and internet' }] } }); })
+        .then(function () { return book.saveRecurring({ name: 'Juniper Creek HOA — monitoring', frequency: 'monthly', nextDate: U.addDays(nextMonth, 1), template: { type: 'invoice', contactId: C.juniper, terms: 30, taxId: '', lines: [itemLine('monitor', 64, C.juniper, { classId: K.Monitoring })] } }); })
+        .then(function () { return book.saveRecurring({ name: 'Insurance expense', frequency: 'monthly', nextDate: U.monthEnd(nextMonth), active: false, template: { type: 'journal', jlines: [{ accountId: A.Insurance, debit: cents(690) }, { accountId: A['Prepaid Expenses'], credit: cents(690) }] } }); });
+    });
+    // memorized reports
+    wrapUp.push(function () {
+      var list = [{ name: 'P&L by class — this year', report: 'pnl', params: { by: 'class', from: Y + '-01-01', to: today }, group: 'Management' },
+        { name: 'P&L vs. last year', report: 'pnl', params: { cmp: 'py,chg,pchg', from: Y + '-01-01', to: today }, group: 'Management' },
+        { name: 'A/R aging — collections call list', report: 'araging', params: {}, group: 'Collections' }];
+      return list.reduce(function (p, x) { return p.then(function () { return book.saveReport(x); }); }, Promise.resolve());
+    });
+    // EBITDA: mapping, adjustments in each state, and a forecast
+    wrapUp.push(function () {
+      if (!book.saveEbitdaMapping) return null;
+      var map = {}; map[A['Interest Expense']] = 'interestExpense'; map[A['Interest Earned']] = 'interestIncome'; map[A.Depreciation] = 'depreciation'; map[A.Amortization] = 'amortization'; map[A['State Income Tax']] = 'incomeTax';
+      var ids = {};
+      return book.saveEbitdaMapping({ mapping: map, interestIncome: 'deduct', note: 'Demo mapping confirmed by the bookkeeper' })
+        .then(function () {
+          var t = T.settlement && book.txById[T.settlement.id]; if (!t) return null;
+          var i = t.splits.findIndex(function (s) { return s.accountId === A['Legal & Professional Services'] && s.amount === cents(8500); }); if (i < 0) return null;
+          return book.saveEbitdaAdjustment({ title: 'Wage claim settlement', category: 'litigation', basis: 'linked', links: [{ txnId: t.id, i: i }], recurrence: 'nonrecurring', cashSettled: true, preparedBy: D.PREPARER,
+            explanation: 'One-time settlement of a former employee wage claim; not expected to recur. Legal fees for the claim stay in operating expenses.' })
+            .then(function (a) { ids.settle = a.id; return book.submitEbitdaAdjustment(a.id); })
+            .then(function () { return book.approveEbitdaAdjustment(ids.settle, { by: D.APPROVER, note: 'Agreed to the settlement agreement and the payment.' }); });
+        })
+        .then(function () {
+          var t = T.disposal && book.txById[T.disposal.id]; if (!t) return null;
+          var g = book.accounts.find(function (a) { return /gain\/loss on sale/i.test(a.name); }); if (!g) return null;
+          var i = t.splits.findIndex(function (s) { return s.accountId === g.id; }); if (i < 0) return null;
+          return book.saveEbitdaAdjustment({ title: 'Gain on sale of 2019 van', category: 'disposal', basis: 'linked', links: [{ txnId: t.id, i: i }], recurrence: 'nonrecurring', cashSettled: true, preparedBy: D.PREPARER,
+            explanation: 'Gain on the sale of a fully depreciated service van is not part of ongoing operations.' }).then(function (a) { return book.submitEbitdaAdjustment(a.id); });
+        })
+        .then(function () {
+          return book.saveEbitdaAdjustment({ title: 'Owner salary to market rate', category: 'ownerComp', basis: 'manual', date: U.addDays(today, -10), amount: cents(12000), recurrence: 'recurring', preparedBy: D.PREPARER,
+            explanation: 'The owner is paid $12,000 a year more than a hired general manager would cost (market survey on file); normalized for a buyer’s view.' });
+        })
+        .then(function () {
+          return book.saveEbitdaScenario({ kind: 'forecast', name: 'FY' + (Y + 1) + ' — base case', asOf: U.monthEnd(U.addMonths(U.monthStart(today), -1)), drivers: { revenuePct: 12, cogsPct: 10, opexPct: 6 },
+            below: { interestExpense: '1900', incomeTax: '5200', depreciation: '18500', amortization: '4200' }, preparedBy: D.PREPARER,
+            assumptions: ['Lot 17 and two more Ridgeview lots are awarded in the first half.', 'Monitoring plans grow by 40 accounts.', 'Rent rises 5% on renewal in January.'] });
+        });
+    });
+    // close last year: the books are locked through December 31
+    wrapUp.push(function () { return today > PRIOR_END ? book.saveCompany({ closingDate: PRIOR_END }) : null; });
+
+    return runList(setup, function () { return 'Setting up'; }, function (fn) { return fn; })
+      .then(function () {
+        events.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.n - b.n; });
+        total = setup.length + events.length + wrapUp.length;
+        return runList(events, function (e) { return e.label + ' ' + e.date; }, function (e) { return e.fn; });
+      })
+      .then(function () { return runList(wrapUp, function () { return 'Finishing'; }, function (fn) { return fn; }); })
+      .then(function () {
+        return { transactions: book.transactions.length, contacts: book.contacts.length, items: book.items.length, warnings: warnings };
+      });
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+;
 /* == js/ui-core.js == */
 /* OfflineBooks US — UI core: routing, shared widgets and helpers. */
 (function () {
@@ -16632,7 +17485,7 @@
             ${list.length ? `<ul class="company-list">${list.map((c) => `<li><button class="company-open" data-id="${esc(c.id)}"><strong>${esc(c.name)}${c.protected ? ' <span class="badge" title="Password protected">🔒 Protected</span>' : ''}</strong><span class="muted">Last opened ${c.lastOpened ? esc(new Date(c.lastOpened).toLocaleString()) : '—'}</span></button>
               <button class="btn ghost small" data-del="${esc(c.id)}" data-name="${esc(c.name)}" title="Delete company">Delete</button></li>`).join('')}</ul>`
               : '<p class="muted">No companies yet. Create one to start bookkeeping, or restore a backup file.</p>'}
-            ${list.length ? '<p class="co-keys muted small"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>Enter</kbd> open · type a name to jump · <kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore · <kbd>Alt+Q</kbd> from QuickBooks files · <kbd>Del</kbd> delete</p>' : '<p class="co-keys muted small"><kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore a backup · <kbd>Alt+Q</kbd> create from QuickBooks files</p>'}
+            ${list.length ? '<p class="co-keys muted small"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>Enter</kbd> open · type a name to jump · <kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore · <kbd>Alt+Q</kbd> from QuickBooks files · <kbd>Alt+L</kbd> demo company · <kbd>Del</kbd> delete</p>' : '<p class="co-keys muted small"><kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore a backup · <kbd>Alt+Q</kbd> create from QuickBooks files · <kbd>Alt+L</kbd> load the demo company</p>'}
             <div class="row gap">
               <label class="btn">Restore from backup… <kbd>Alt+R</kbd><input type="file" id="restore-file" accept=".json,application/json" hidden></label>
               <button type="button" class="btn" id="restore-gdrive" data-testid="restore-gdrive" title="Sign in with Google and restore an encrypted backup from your Drive">Restore from Google Drive…</button>
@@ -16658,6 +17511,15 @@
               <label class="check"><input type="checkbox" name="qb" data-testid="newco-qb"> Bring in my books from QuickBooks next</label></div>
             </form>
             <p class="muted small">A standard US small-business chart of accounts is created. You can edit it any time.</p>
+            <div class="demo-offer" data-testid="demo-offer">
+              <h3>Explore with a demo company</h3>
+              <p class="muted small">Loads <strong>${esc(OB.demo.NAME)}</strong>, a smart-home installer with books from January ${new Date().getFullYear() - 1} to today:
+                customers and jobs, inventory, invoices and payments, bills, payroll, sales tax, bank and card feed lines to review, reconciliations,
+                fixed assets, budgets, classes, 1099 vendors, a closed year and EBITDA, so every screen and report has something to show.
+                It is a separate company. Your own books are not touched, and you can delete it any time.</p>
+              <div class="row gap"><button class="btn" type="button" id="load-demo" data-testid="load-demo">Load demo company <kbd>Alt+L</kbd></button>
+              <span id="demo-progress" class="muted small" role="status" aria-live="polite"></span></div>
+            </div>
           </section>
         </div>
         <section class="card note" data-testid="data-lives">
@@ -16689,6 +17551,7 @@
       nf.addEventListener('change', (e) => { const o = { sample: 'qb', qb: 'sample' }[e.target.name]; if (o && e.target.checked) nf.querySelector(`[name="${o}"]`).checked = false; });
       el.querySelector('#restore-file').addEventListener('change', (e) => UI.restoreFlow(e.target.files[0], null));
       el.querySelector('#restore-gdrive').addEventListener('click', (e) => UI.busy(e.target, () => UI.gdrive.restoreFlow(null)).catch(UI.error));
+      el.querySelector('#load-demo').addEventListener('click', (e) => loadDemo(e.currentTarget, list));
       el.querySelector('#qb-newco').addEventListener('change', (e) => {
         const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
         UI.toast('Reading ' + files.length + ' file' + (files.length === 1 ? '' : 's') + '…');
@@ -16707,6 +17570,32 @@
       if (first) requestAnimationFrame(() => { if (first.isConnected && !document.querySelector('.modal-backdrop')) first.focus(); });
     }).catch(UI.error);
   };
+  /** Create the demo company (a new company of its own) and fill it through the normal engine, then open it. */
+  function loadDemo(btn, list) {
+    const out = document.getElementById('demo-progress');
+    const have = list.filter((c) => c.name === OB.demo.NAME);
+    const ask = have.length ? UI.modal({ title: 'Demo company already here', html: `<p><strong>${esc(OB.demo.NAME)}</strong> is already in your companies list. Open it, or load a fresh copy as another company?</p>`,
+      actions: [{ label: 'Cancel', value: null }, { label: 'Load a fresh copy', value: 'new' }, { label: 'Open it', value: 'open', primary: true }] }) : Promise.resolve('new');
+    return ask.then((how) => {
+      if (how === 'open') return UI.openCompany(have[0].id);
+      if (how !== 'new') return null;
+      let id = '';
+      return UI.busy(btn, () => {
+        btn.textContent = 'Loading demo…';
+        if (out) out.textContent = 'Creating the company…';
+        return OB.db.createCompany(OB.demo.companyOptions()).then((book) => {
+          id = book.company.id;
+          return OB.demo.populate(book, { onProgress: (done, total) => { if (out) out.textContent = `Building the books: ${Math.round(done / total * 100)}%`; } });
+        }).then((res) => {
+          if (out) out.textContent = '';
+          OB.db.requestPersistence();
+          UI.toast(`Demo company ready: ${res.transactions.toLocaleString()} transactions.` + (res.warnings.length ? ` ${res.warnings.length} step${res.warnings.length === 1 ? ' was' : 's were'} skipped.` : ''));
+          if (res.warnings.length && window.console) console.warn('Demo company: skipped steps', res.warnings);
+          return UI.openCompany(id);
+        });
+      }).catch((e) => { if (out) out.textContent = id ? 'The demo stopped part way. You can delete it from the list and try again.' : ''; UI.error(e); if (id && !UI.book) setTimeout(() => UI.render(), 1500); });
+    }).catch(UI.error);
+  }
   function deleteCompany(id, name) {
     UI.modal({
       title: 'Delete company',
@@ -16786,8 +17675,8 @@
   /** Clickable rows: the whole row opens on click, and the first cell becomes a real link so keyboard and
    *  screen-reader users can reach every row with Tab and open it with Enter. */
   UI.bindRowLinks = (el) => el.querySelectorAll('tr.click').forEach((tr) => {
-    if (!tr.querySelector('a')) { const td = tr.querySelector('td'); if (td) td.innerHTML = `<a class="row-link" href="${esc(tr.dataset.href)}">${td.innerHTML}</a>`; }
-    tr.addEventListener('click', (e) => { if (!e.target.closest('a,button,input')) location.hash = tr.dataset.href; });
+    if (!tr.querySelector('a')) { const td = tr.querySelector('td:not(.sel-col)'); if (td) td.innerHTML = `<a class="row-link" href="${esc(tr.dataset.href)}">${td.innerHTML}</a>`; }
+    tr.addEventListener('click', (e) => { if (!e.target.closest('a,button,input,td.sel-col')) location.hash = tr.dataset.href; });   // the select column ticks, it does not open
   });
 
   /* =============== Chart of accounts =============== */
@@ -17115,7 +18004,7 @@
     const page = +p.page || 0, size = 100;
     const shown = list.slice(page * size, page * size + size);
     const listTitle = p.type && S.TXN_TYPES[p.type] ? (S.TXN_TYPES[p.type].plural || S.TXN_TYPES[p.type].label + 's') : 'Transactions';   // the Invoices menu item opens "Invoices"
-    el.innerHTML = UI.page(listTitle, `${UI.columnsButton('list:transactions')}<button class="btn" id="tx-export">Export</button><button class="btn" id="tx-iif" data-testid="iif-export">Export invoices to QuickBooks (.iif)</button><button class="btn primary" id="tx-new">+ New transaction</button>`, `
+    el.innerHTML = UI.page(listTitle, `${UI.columnsButton('list:transactions')}<button class="btn" id="tx-bulkdel" data-testid="tx-bulkdel" title="Void many transactions at once, picked by filter">Delete by filter…</button><button class="btn" id="tx-export">Export</button><button class="btn" id="tx-iif" data-testid="iif-export">Export invoices to QuickBooks (.iif)</button><button class="btn primary" id="tx-new">+ New transaction</button>`, `
       <div class="toolbar wrap">
         <input type="search" id="tx-q" placeholder="Search number, memo, name, amount" value="${esc(p.q || '')}" aria-label="Search transactions">
         <select id="tx-type" aria-label="Transaction type"><option value="">All types</option>${Object.keys(S.TXN_TYPES).map((k) => `<option value="${k}"${p.type === k ? ' selected' : ''}>${esc(S.TXN_TYPES[k].label)}</option>`).join('')}</select>
@@ -17125,11 +18014,15 @@
         <select id="tx-status" aria-label="Status"><option value="posted">Posted</option><option value="void"${p.status === 'void' ? ' selected' : ''}>Voided</option><option value="all"${p.status === 'all' ? ' selected' : ''}>All</option></select>
         <button class="btn small" id="tx-apply">Apply</button>
       </div>
-      ${shown.length ? `<table class="data"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Name</th><th>Memo</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
-      ${shown.map((t) => `<tr class="click${t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(t.id)}"><td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number)}</td><td>${esc(UI.contactName(t.contactId))}</td><td class="memo">${esc(t.memo)}</td><td class="num">${UI.money(t.total)}</td><td>${UI.statusBadge(t)}</td></tr>`).join('')}
+      <div class="bd-bar" id="tx-bulkbar" data-testid="bd-bar" hidden></div>
+      ${shown.length ? `<table class="data"><thead><tr>${UI.bulk.head(shown)}<th>Date</th><th>Type</th><th>No.</th><th>Name</th><th>Memo</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
+      ${shown.map((t) => `<tr class="click${t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(t.id)}">${UI.bulk.cell(t)}<td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number)}</td><td>${esc(UI.contactName(t.contactId))}</td><td class="memo">${esc(t.memo)}</td><td class="num">${UI.money(t.total)}</td><td>${UI.statusBadge(t)}</td></tr>`).join('')}
       </tbody></table>${UI.pager(list.length, page, size, (pg) => UI.go('#/transactions?' + UI.qs(Object.assign({}, p, { page: pg }))))}` : UI.empty(b.transactions.length ? 'No transactions match these filters.' : 'No transactions yet. Create an invoice, record an expense, or bring in your bank transactions to get started.')}`);
-    UI.fillLayout(el, 'table.data', 'list:transactions', 1);
+    UI.fillLayout(el, 'table.data', 'list:transactions', 2);   // the select column and Date stay put
     UI.bindRowLinks(el);
+    UI.bulk.bind(el, { sig: JSON.stringify([from, to, p.type, p.contact, p.account, p.q, p.status]), list, shown });
+    el.querySelector('#tx-bulkdel').addEventListener('click', () => UI.bulk.byFilter());
+    if (p.bulk === '1') { history.replaceState(null, '', '#/transactions?' + UI.qs(Object.assign({}, p, { bulk: '' }))); UI.bulk.byFilter(); }
     el.querySelector('#tx-new').addEventListener('click', UI.newMenu);
     el.querySelector('#tx-range').addEventListener('change', (e) => { el.querySelector('#tx-custom').hidden = e.target.value !== 'custom'; });
     const apply = () => UI.go('#/transactions?' + UI.qs({ q: el.querySelector('#tx-q').value, type: el.querySelector('#tx-type').value, range: el.querySelector('#tx-range').value, from: el.querySelector('#tx-from').value, to: el.querySelector('#tx-to').value, account: el.querySelector('#tx-account').value, status: el.querySelector('#tx-status').value, contact: p.contact }));
@@ -18123,7 +19016,7 @@
       + grp(big(I.add, 'New', '', `#/txn/new?type=${esc(d.type)}`),
         !locked ? `<button type="submit" class="qbi-tool" data-after="view">${ic(I.save)}<span>Save</span></button>` : '',
         posted && !locked ? big(I.del, 'Delete', `data-act="voidQb" title="Void this ${word} (kept for the audit trail)"`) : '',
-        stack(posted ? mini(I.copy, 'Create a Copy', 'data-act="duplicate"') : '', canRecur ? mini(I.repeat, 'Make Recurring', 'data-act="recurring"') : ''))
+        stack(posted || (existing && existing.status === 'void') ? mini(I.copy, 'Create a Copy', 'data-act="duplicate"') : '', canRecur ? mini(I.repeat, 'Make Recurring', 'data-act="recurring"') : ''))
       + grp(posted ? big(I.print, 'Print', '', `#/print/${esc(existing.id)}`) : '',
         posted && isInv ? stack(mini(I.iif, 'QuickBooks .iif', `id="tx-iif-one" data-testid="iif-one" data-id="${esc(existing.id)}"`)) : '')
       + grp(!isInv && existing && existing.status === 'open' ? big(I.convert, 'Create Invoice', 'data-act="convert" data-testid="convert"') : '',
@@ -18145,7 +19038,7 @@
     const b = UI.book, def = S.TXN_TYPES[t.type], posted = t.status === 'posted';
     const reversed = t.reversedBy && b.txById[t.reversedBy] && b.txById[t.reversedBy].status === 'posted';
     const items = [];
-    if (posted) items.push(['duplicate', 'Duplicate']);
+    if (posted || t.status === 'void') items.push(['duplicate', 'Duplicate']);   // a voided one can be re-entered as new (1.72)
     if (posted && (!def.applies || t.type === 'invoice')) items.push(['recurring', 'Make recurring']);
     if (posted && t.type === 'journal' && !t.reversalOf && !reversed) items.push(['reverse', 'Reverse entry…']);
     if (posted && t.type === 'invoice' && !locked && b.openBalance(t) > 0) items.push(['writeoff', 'Write off as bad debt…']);
@@ -25364,7 +26257,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       ['1099 contractor summary', '#/report/t1099', 'contractor nec misc irs report'],
       ['Create transaction…', () => UI.newMenu(), 'new menu all types', 'Alt N'],
       ['Import bank statement (PDF)', '#/pdfimport', 'upload statement pdf ocr qbo ofx excel extract'],
-      ['Bank feed', '#/bankfeed', 'bank feed review match categorize transactions'], ['Calendar', '#/calendar', 'calendar due dates deadlines bills invoices payroll tax 941 1099 sales tax reminders to-do todo cash forecast schedule ics outlook google'], ['Doc Center', '#/docs', 'documents receipts bills attachments inbox scan missing receipts clean up package zip cpa audit'], ['Paste entries', '#/paste', 'paste copy excel bulk entries batch multiple journal checks deposits ledger grid repeat monthly'], ['Close the books', '#/close', 'close month year end checklist prepare review sign off autopilot flux reconcile client questions'], ['Import bank file', '#/bankfeed?import=1', 'upload csv ofx qbo statement transactions'], ['Send to QuickBooks Desktop', '#/qbsend', 'quickbooks export invoices payments connector batch sync'], ['Payroll from paystubs', '#/payroll', 'payroll paystub pay stub paycheck journal entry gross up wages withholding'], ['Payroll settings', '#/payroll?tab=settings', 'payroll accounts employer taxes futa suta'], ['QuickBooks Desktop', '#/qbd', 'quickbooks desktop connector import everything export read snapshot months send tie out'], ['QuickBooks tie-out report', '#/qbd/tieout', 'quickbooks tie out balances compare import'],
+      ['Bank feed', '#/bankfeed', 'bank feed review match categorize transactions'], ['Calendar', '#/calendar', 'calendar due dates deadlines bills invoices payroll tax 941 1099 sales tax reminders to-do todo cash forecast schedule ics outlook google'], ['Doc Center', '#/docs', 'documents receipts bills attachments inbox scan missing receipts clean up package zip cpa audit'], ['Delete transactions in bulk', '#/transactions?bulk=1', 'bulk delete void many multiple entries remove batch select all by filter date range vendor customer account'], ['Paste entries', '#/paste', 'paste copy excel bulk entries batch multiple journal checks deposits ledger grid repeat monthly'], ['Close the books', '#/close', 'close month year end checklist prepare review sign off autopilot flux reconcile client questions'], ['Import bank file', '#/bankfeed?import=1', 'upload csv ofx qbo statement transactions'], ['Send to QuickBooks Desktop', '#/qbsend', 'quickbooks export invoices payments connector batch sync'], ['Payroll from paystubs', '#/payroll', 'payroll paystub pay stub paycheck journal entry gross up wages withholding'], ['Payroll settings', '#/payroll?tab=settings', 'payroll accounts employer taxes futa suta'], ['QuickBooks Desktop', '#/qbd', 'quickbooks desktop connector import everything export read snapshot months send tie out'], ['QuickBooks tie-out report', '#/qbd/tieout', 'quickbooks tie out balances compare import'],
       ['Post due recurring transactions', '#/recurring', 'schedule repeat'],
       ['Reconcile an account', '#/reconcile', 'bank statement'],
       ['Download backup', () => UI.downloadBackup(), 'save export json'],
@@ -26457,6 +27350,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       if (k === 'C') { e.preventDefault(); const n = document.querySelector('#newco input[name=name]'); if (n) n.focus(); return; }
       if (k === 'R') { e.preventDefault(); const rf = document.querySelector('#restore-file'); if (rf) rf.click(); return; }
       if (k === 'Q') { e.preventDefault(); const qf = document.querySelector('#qb-newco'); if (qf) qf.click(); return; }
+      if (k === 'L') { e.preventDefault(); const ld = document.querySelector('#load-demo'); if (ld && !ld.disabled) ld.click(); return; }
       if (k === 'S') { e.preventDefault(); if (items.length) items[0].focus(); return; }
       return;
     }
@@ -27025,6 +27919,207 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 })();
 
 ;
+/* == js/ui-bulk.js == */
+/* VaultBook — bulk delete on the Transactions list (1.72).
+ * "Delete" in VaultBook means void: the record stays (status void) for the audit trail and stops counting in every
+ * report, exactly like the Delete button on one transaction. Ways to pick many:
+ *   - a checkbox per row, a header checkbox for the page, Shift+click for a range;
+ *   - "Select all N matching" for every row that matches the filters (all pages);
+ *   - keyboard in the list: Space ticks the row, Shift+Space ticks a range, Ctrl+A selects all matching,
+ *     Delete opens the review, Esc clears;
+ *   - "Delete by filter…": type, dates, name, account and text, with a live count and total.
+ * Every way ends in one review (count, total, by type, what will be skipped and why), then a 10-second Undo before
+ * anything is written. The engine (Book.voidMany) re-checks each item: closed periods, reconciled lines, applied
+ * payments and deposits are never voided behind the person's back. */
+(function () {
+  'use strict';
+  const OB = window.OB, UI = OB.ui, U = OB.util, S = OB.schema, R = OB.reports;
+  const esc = U.esc;
+  const UNDO_SECONDS = 10;
+  const st = { sig: '', ids: new Set(), anchor: '' };   // selection survives paging; a new filter starts fresh
+  let pending = null, escHooked = false;                                   // { ids, timer, el } while the Undo window is open
+
+  const money = (n) => U.fmt(n, { symbol: true });
+  const pickable = (t) => t && t.status === 'posted' && !UI.book.voidedAsOf(t);
+
+  UI.bulk = {
+    sel: st,
+    /** Header cell and row cell for the select column (first column of the list). */
+    head: (shown) => {
+      const can = shown.filter(pickable);
+      const all = can.length && can.every((t) => st.ids.has(t.id));
+      return `<th class="sel-col" data-col="Select"><input type="checkbox" id="tx-selpage" aria-label="Select all on this page"${all ? ' checked' : ''}${can.length ? '' : ' disabled'}></th>`;
+    },
+    cell: (t) => `<td class="sel-col">${pickable(t) && !(pending && pending.ids.includes(t.id)) ? `<input type="checkbox" data-sel="${esc(t.id)}" aria-label="Select ${esc(UI.typeLabel(t.type) + ' ' + (t.number || U.fmtDate(t.date)))}"${st.ids.has(t.id) ? ' checked' : ''}>` : ''}</td>`,
+    /** Wire the list: o = { sig, list, shown } (list = every matching row, shown = this page). */
+    bind: (el, o) => {
+      // Esc with rows ticked clears them; it does not also go Back (ui-keys runs first, in the capture phase)
+      if (!escHooked && UI.keys && UI.keys.escLocal) { escHooked = true; UI.keys.escLocal.push((t) => !!(st.ids.size && t && t.closest && t.closest('#tx-bulktable'))); }
+      if (st.sig !== o.sig) { st.sig = o.sig; st.ids.clear(); st.anchor = ''; }
+      const b = UI.book, all = o.list.filter(pickable), shownIds = o.shown.filter(pickable).map((t) => t.id);
+      if (pending) el.querySelectorAll('tr.click').forEach((tr) => { if (pending.ids.includes(tr.dataset.href.split('/').pop())) tr.classList.add('bd-pending'); });
+      const bar = el.querySelector('#tx-bulkbar');
+      const paint = () => {
+        el.querySelectorAll('[data-sel]').forEach((x) => { x.checked = st.ids.has(x.dataset.sel); x.closest('tr').classList.toggle('selected', x.checked); });
+        const pg = el.querySelector('#tx-selpage'); if (pg) pg.checked = shownIds.length > 0 && shownIds.every((id) => st.ids.has(id));
+        if (!bar) return;
+        const n = st.ids.size;
+        bar.hidden = !n;
+        if (!n) { bar.innerHTML = ''; return; }
+        const total = U.sum([...st.ids], (id) => (b.txById[id] || {}).total || 0);
+        const more = all.length > n ? ` <button type="button" class="btn ghost small" id="bd-all" data-testid="bd-all">Select all ${all.length} matching</button>` : '';
+        bar.innerHTML = `<span class="bd-count" role="status"><b>${n}</b> selected · ${esc(money(total))}</span>${more}
+          <button type="button" class="btn small danger" id="bd-del" data-testid="bd-del">Delete selected…</button>
+          <button type="button" class="btn ghost small" id="bd-clear">Clear</button><span class="muted small bd-keys">Space tick · Shift range · Ctrl+A all · Del delete · Esc clear</span>`;
+      };
+      const tick = (id, on, shift) => {
+        if (shift && st.anchor && shownIds.includes(st.anchor) && shownIds.includes(id)) {
+          const a = shownIds.indexOf(st.anchor), z = shownIds.indexOf(id);
+          shownIds.slice(Math.min(a, z), Math.max(a, z) + 1).forEach((x) => { if (on) st.ids.add(x); else st.ids.delete(x); });
+        } else if (on) st.ids.add(id); else st.ids.delete(id);
+        st.anchor = id;
+      };
+      const selectAll = () => { all.forEach((t) => st.ids.add(t.id)); paint(); };
+      const del = () => { if (st.ids.size) UI.bulk.review([...st.ids]); };
+      el.querySelectorAll('td.sel-col').forEach((td) => td.addEventListener('click', (e) => {
+        const cb = td.querySelector('[data-sel]');
+        if (!cb) return;
+        if (e.target !== cb) cb.checked = !cb.checked;   // a click beside the box ticks it too
+        tick(cb.dataset.sel, cb.checked, e.shiftKey); paint();
+      }));
+      el.querySelectorAll('td.sel-col').forEach((td) => td.addEventListener('mousedown', (e) => { if (e.shiftKey) e.preventDefault(); }));   // Shift+click ticks, it does not select text
+      const pg = el.querySelector('#tx-selpage');
+      if (pg) pg.addEventListener('change', () => { shownIds.forEach((id) => { if (pg.checked) st.ids.add(id); else st.ids.delete(id); }); paint(); });
+      if (bar) bar.addEventListener('click', (e) => {
+        if (e.target.closest('#bd-all')) selectAll();
+        else if (e.target.closest('#bd-del')) del();
+        else if (e.target.closest('#bd-clear')) { st.ids.clear(); st.anchor = ''; paint(); }
+      });
+      // keyboard inside the list only (never while typing in a field)
+      const table = el.querySelector('table.data');
+      if (table) table.id = 'tx-bulktable';
+      if (table) table.addEventListener('keydown', (e) => {
+        if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
+        const tr = e.target.closest('tr'), cb = tr && tr.querySelector('[data-sel]');
+        if (e.key === ' ' && cb && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); tick(cb.dataset.sel, !st.ids.has(cb.dataset.sel), e.shiftKey); paint(); return; }
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll(); return; }
+        if (e.key === 'Delete' && st.ids.size && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); del(); return; }
+        if (e.key === 'Escape' && st.ids.size) { e.preventDefault(); e.stopPropagation(); st.ids.clear(); st.anchor = ''; paint(); }
+      });
+      paint();
+    },
+
+    /** Review dialog → Undo window → Book.voidMany. */
+    review: (ids) => {
+      const b = UI.book;
+      if (pending) { UI.toast('Wait for the current delete to finish, or undo it.', 'error'); return Promise.resolve(false); }
+      const cd = b.company.closingDate;
+      const pv = b.voidPreview(ids);
+      const closedBlocked = cd ? pv.blocked.filter((x) => /closed period/.test(x.message)).length : 0;
+      const minAsOf = cd ? U.addDays(cd, 1) : '';
+      const html = (asOf) => {
+        const p = asOf ? b.voidPreview(ids, { asOf }) : pv;
+        const byType = {};
+        p.ok.forEach((t) => { const k = UI.typeLabel(t.type); byType[k] = byType[k] || { n: 0, total: 0 }; byType[k].n++; byType[k].total += t.total || 0; });
+        const dates = p.ok.map((t) => t.date).sort();
+        const rows = Object.keys(byType).sort().map((k) => `<tr><td>${esc(k)}</td><td class="num">${byType[k].n}</td><td class="num">${esc(money(byType[k].total))}</td></tr>`).join('');
+        const skip = p.blocked.slice(0, 12).map((x) => { const t = b.txById[x.id]; return `<li><b>${esc(t ? UI.typeLabel(t.type) + ' ' + (t.number || '') + ' · ' + U.fmtDate(t.date) + ' · ' + money(t.total) : x.id)}</b> — ${esc(x.message)}</li>`; }).join('');
+        return `<div data-testid="bd-summary">${p.ok.length ? `<p><b>${p.ok.length}</b> transaction${p.ok.length === 1 ? '' : 's'} totalling <b>${esc(money(U.sum(p.ok, (t) => t.total || 0)))}</b> will be voided${dates.length ? `, dated ${esc(U.fmtDate(dates[0]))} – ${esc(U.fmtDate(dates[dates.length - 1]))}` : ''}.</p>
+          <table class="data bd-types"><thead><tr><th>Type</th><th class="num">Count</th><th class="num">Amount</th></tr></thead><tbody>${rows}</tbody></table>` : '<p><b>None of the selected transactions can be deleted.</b></p>'}
+          ${p.blocked.length ? `<div class="banner warn bd-skip"><p><b>${p.blocked.length} will be skipped:</b></p><ul>${skip}</ul>${p.blocked.length > 12 ? `<p class="muted small">and ${p.blocked.length - 12} more.</p>` : ''}</div>` : ''}</div>`;
+      };
+      const big = ids.length >= 25;
+      return UI.modal({
+        title: 'Delete ' + ids.length + ' transaction' + (ids.length === 1 ? '' : 's') + '?', wide: true, cls: 'bd-modal',
+        html: `<div id="bd-body">${html('')}</div>
+          ${closedBlocked ? `<label class="check"><input type="checkbox" id="bd-asof-on"> Void the ${closedBlocked} in the closed period with a reversing entry dated</label> <input type="date" id="bd-asof" aria-label="Reversing entry date" min="${esc(minAsOf)}" value="${esc(U.today() > cd ? U.today() : minAsOf)}">
+            <p class="muted small">The originals stay as reported in the closed period (on or before ${esc(U.fmtDate(cd))}); the reversal posts in the open period.</p>` : ''}
+          <label class="field"><span>Reason (saved in the audit trail)</span><input id="bd-reason" maxlength="200" placeholder="For example: imported twice"></label>
+          ${big ? `<label class="field"><span>Type <b>DELETE</b> to confirm ${ids.length} transactions</span><input id="bd-typed" autocomplete="off" spellcheck="false"></label>` : ''}
+          <p class="muted small">Deleted transactions are voided, not erased: they stay in the Voided list and the audit trail, and you can re-enter one with Create a Copy. You get ${UNDO_SECONDS} seconds to undo.</p>`,
+        actions: [{ label: 'Cancel', value: null }, { label: 'Delete', danger: true, collect: (m) => {
+          const on = m.querySelector('#bd-asof-on'), asOf = on && on.checked ? m.querySelector('#bd-asof').value : '';
+          if (on && on.checked && (!U.isDate(asOf) || asOf <= cd)) { UI.toast('Choose a reversing date after ' + U.fmtDate(cd) + '.', 'error'); return false; }
+          const p = asOf ? b.voidPreview(ids, { asOf }) : pv;
+          if (!p.ok.length) { UI.toast('Nothing to delete.', 'error'); return false; }
+          const typed = m.querySelector('#bd-typed');
+          if (typed && typed.value.trim().toUpperCase() !== 'DELETE') { UI.toast('Type DELETE to confirm.', 'error'); typed.focus(); return false; }
+          return { asOf, reason: m.querySelector('#bd-reason').value.trim(), ids: p.ok.map((t) => t.id) };
+        } }],
+        onMount: (m) => {
+          const on = m.querySelector('#bd-asof-on'), d = m.querySelector('#bd-asof');
+          const re = () => { m.querySelector('#bd-body').innerHTML = html(on.checked && U.isDate(d.value) && d.value > cd ? d.value : ''); };
+          if (on) { on.addEventListener('change', re); d.addEventListener('change', re); }
+        }
+      }).then((v) => { if (v) start(v); return !!v; });
+    },
+
+    /** Delete by filter: pick the rows with their own filters, see the count and total, then review. */
+    byFilter: () => {
+      const b = UI.book;
+      const types = Object.keys(S.TXN_TYPES).map((k) => `<option value="${k}">${esc(S.TXN_TYPES[k].label)}</option>`).join('');
+      let matches = [];
+      return UI.modal({
+        title: 'Delete by filter', wide: true, cls: 'bd-modal',
+        html: `<form id="bd-f" class="form-grid" autocomplete="off" onsubmit="return false">
+          <label class="field"><span>Type</span><select name="type"><option value="">All types</option>${types}</select></label>
+          <label class="field"><span>From</span><input type="date" name="from"></label>
+          <label class="field"><span>To</span><input type="date" name="to"></label>
+          <div class="field"><span>Customer or vendor</span>${UI.comboHtml('contact', 'any', '', 'name="contactId"', { placeholder: 'Anyone', label: 'Customer or vendor' })}</div>
+          <div class="field"><span>Account</span>${UI.comboHtml('account', 'any', '', 'name="accountId"', { placeholder: 'Any account', label: 'Account' })}</div>
+          <label class="field"><span>Number, memo or amount contains</span><input type="search" name="q"></label></form>
+          <p id="bd-fcount" class="bd-fcount" role="status" data-testid="bd-fcount"></p>
+          <p class="muted small">Only posted transactions are picked. The next step shows the total and anything that will be skipped.</p>`,
+        actions: [{ label: 'Cancel', value: null }, { label: 'Review…', primary: true, collect: () => {
+          if (!matches.length) { UI.toast('No transactions match.', 'error'); return false; }
+          return matches.map((t) => t.id);
+        } }],
+        onMount: (m) => {
+          const f = m.querySelector('#bd-f');
+          const run = () => {
+            const v = Object.fromEntries(new FormData(f).entries());
+            const any = v.type || v.from || v.to || v.contactId || v.accountId || v.q;
+            matches = any ? R.transactionList(b, { type: v.type, from: v.from, to: v.to, contactId: v.contactId, accountId: v.accountId, search: v.q, status: 'posted' }).filter(pickable) : [];
+            m.querySelector('#bd-fcount').innerHTML = !any ? 'Set at least one filter.' : matches.length
+              ? `<b>${matches.length}</b> transaction${matches.length === 1 ? '' : 's'} match · ${esc(money(U.sum(matches, (t) => t.total || 0)))}` : 'No transactions match.';
+          };
+          f.addEventListener('input', run); f.addEventListener('change', run);
+          new MutationObserver(run).observe(f, { attributes: true, subtree: true, attributeFilter: ['value'] });   // combo picks set the hidden value
+          run();
+        }
+      }).then((ids) => ids ? UI.bulk.review(ids) : false);
+    }
+  };
+
+  /* ---------- Undo window: nothing is written until it closes ---------- */
+  function start(v) {
+    const host = document.getElementById('toasts');
+    const box = document.createElement('div');
+    box.className = 'toast bd-undo'; box.setAttribute('role', 'status'); box.dataset.testid = 'bd-undo';
+    let left = UNDO_SECONDS;
+    const label = () => `Deleting ${v.ids.length} transaction${v.ids.length === 1 ? '' : 's'} in ${left}s`;
+    box.innerHTML = `<span class="bd-undo-msg">${esc(label())}</span><button type="button" class="btn small" data-undo>Undo</button><button type="button" class="btn ghost small" data-now>Delete now</button>`;
+    host.appendChild(box);
+    pending = { ids: v.ids, el: box };
+    st.ids.clear(); st.anchor = '';
+    UI.render();
+    const tickT = setInterval(() => { left--; const s = box.querySelector('.bd-undo-msg'); if (s) s.textContent = label(); if (left <= 0) commit(); }, 1000);
+    const end = () => { clearInterval(tickT); box.remove(); pending = null; };
+    const commit = () => {
+      if (!pending) return;
+      end();
+      UI.book.voidMany(v.ids, v.reason, v.asOf ? { asOf: v.asOf } : undefined).then((r) => {
+        UI.toast('Deleted (voided) ' + r.voided.length + ' transaction' + (r.voided.length === 1 ? '' : 's') + '.' + (r.blocked.length ? ' ' + r.blocked.length + ' skipped: ' + r.blocked[0].message + (r.blocked.length > 1 ? ' …' : '') : ''), r.blocked.length ? 'error' : 'ok');
+        UI.render();
+      }, (e) => { UI.error(e); if (e.voided) UI.toast(e.voided.length + ' were voided before the error.', 'error'); UI.render(); });
+    };
+    box.querySelector('[data-undo]').addEventListener('click', () => { end(); UI.toast('Nothing was deleted.'); UI.render(); });
+    box.querySelector('[data-now]').addEventListener('click', commit);
+    box.querySelector('[data-undo]').focus({ preventScroll: true });
+  }
+})();
+
+;
 /* == js/ui-windows.js == */
 /* OfflineBooks US — Multi-window (MDI) manager.
    Adds top tabs + bottom taskbar with layout toggle and session persistence.
@@ -27091,8 +28186,14 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   const hashOf = (w) => w.hash || '#/gateway';
   // one tab per page: #/settings?tab=backup reuses the Settings tab, #/gateway?m=vouchers the Gateway tab
   // (only one-level pages: #/txn/new?type=bill never reuses a new-invoice tab)
-  const basePath = (h) => { const p = String(h || '').split('?')[0]; return /^#\/[^/]+$/.test(p) ? p : String(h || ''); };
-  const findByHash = (hash) => WM.list.find((w) => w.hash === hash) || WM.list.find((w) => basePath(w.hash) === basePath(hash));
+  // 1.71: the Gateway ("Get things done") and the dashboard ("Business overview") are two views of one Home window,
+  // switched by the tabs on the page, so the window strip no longer repeats them as two tabs
+  const HOME_VIEWS = ['#/gateway', '#/dashboard'];
+  const basePath = (h) => { const p = String(h || '').split('?')[0]; return HOME_VIEWS.includes(p) ? '#/gateway' : /^#\/[^/]+$/.test(p) ? p : String(h || ''); };
+  const isHome = (w) => !!w && basePath(w.hash) === '#/gateway';
+  WM.isHome = isHome;
+  const findByHash = (hash) => { const cur = WM.list.find((w) => w.id === WM.activeId);   // the window in front keeps its own page (two Home windows after +)
+    return WM.list.find((w) => w.hash === hash) || (cur && basePath(cur.hash) === basePath(hash) ? cur : null) || WM.list.find((w) => basePath(w.hash) === basePath(hash)); };
   const MAX_RESTORED = 10;   // tabs brought back after a reload: the Gateway, the active tab and the most recent others
   const findById = (id) => WM.list.find((w) => w.id === id);
   /* Unsaved-changes protection (BUG-002): a window action that leaves or re-renders the
@@ -27103,7 +28204,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   // Titles come from route name; are later refreshed from <h1> after render.
   const titleFromRoute = (routeName, id) => {
     const map = {
-      gateway: 'Gateway', dashboard: 'Dashboard', snapshot: 'Company Snapshot',
+      gateway: 'Home', dashboard: 'Home', snapshot: 'Company Snapshot',
       accounts: 'Chart of Accounts', pdfimport: 'Import Statement',
       import: 'Import Bank CSV', reconcile: 'Reconcile',
       rules: 'Bank Rules', customers: 'Customers', vendors: 'Vendors',
@@ -27160,7 +28261,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     // Prevent closing last window
     if (WM.list.length === 1) {
       // Keep dashboard as the base
-      WM.list[0] = { id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true };
+      WM.list[0] = { id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true };
       WM.activeId = WM.list[0].id;
       UI._allowNav = true;
       if (location.hash !== '#/gateway') location.hash = '#/gateway'; else UI.render();
@@ -27193,7 +28294,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   };
 
   WM.closeAll = () => leaving(() => {
-    WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true }];
+    WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true }];
     WM.activeId = WM.list[0].id;
     UI._allowNav = true;
     if (location.hash !== '#/gateway') location.hash = '#/gateway'; else UI.render();
@@ -27230,7 +28331,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
   /** Open a fresh Dashboard window (new-tab button, Ctrl+T where the browser passes it through). */
   WM.newTab = () => leaving(() => {
-    const fresh = { id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: false };
+    const fresh = { id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: false };
     WM.list.push(fresh); WM.activeId = fresh.id;
     UI._allowNav = true;
     if (location.hash !== '#/gateway') location.hash = '#/gateway'; else UI.render();
@@ -27264,10 +28365,10 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       </button>`;
     }).join('');
 
-    const home = WM.list.find((w) => w.hash === '#/gateway') || WM.list.find((w) => w.pinned), cur = WM.list.find((w) => w.id === WM.activeId);
+    const home = WM.list.find((w) => w.pinned && isHome(w)) || WM.list.find(isHome) || WM.list.find((w) => w.pinned), cur = WM.list.find((w) => w.id === WM.activeId);
     const atHome = !cur || (home && cur.id === home.id);
     const ctl = atHome ? '' : `<span class="win-ctl" role="group" aria-label="Window">`
-      + (home ? `<button class="win-ctl-b" data-focus="${home.id}" title="Go to the Gateway (this window stays open)" data-testid="win-home"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M3.5 9.5 10 4l6.5 5.5M5.5 8v8h9V8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Home</span></button>` : '')
+      + (home ? `<button class="win-ctl-b" data-focus="${home.id}" title="Go to Home (this window stays open)" data-testid="win-home"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M3.5 9.5 10 4l6.5 5.5M5.5 8v8h9V8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Home</span></button>` : '')
       + (cur && !cur.pinned ? `<button class="win-ctl-b" data-close="${cur.id}" title="Close this window (Esc)" data-testid="win-close-active"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Close</span></button>` : '')
       + '</span>';
     tabs.innerHTML = html + `<button class="win-newtab" id="win-newtab" title="New window" aria-label="New window">+</button>` + ctl;
@@ -27403,6 +28504,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   function syncTitle() {
     const w = findById(WM.activeId);
     if (!w) return;
+    if (isHome(w)) { if (w.title !== 'Home' || w.iconKey !== 'gateway') { w.title = 'Home'; w.iconKey = 'gateway'; renderChrome(); save(); } return; }
     const h1 = document.querySelector('#main h1');
     if (h1 && h1.textContent.trim()) {
       const t = h1.textContent.trim();
@@ -27467,15 +28569,19 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     if (data && data.list.length) {
       WM.list = data.list.map((w) => ({ ...w, id: w.id || makeId() }));
       // drop duplicates of one page (older versions opened a new tab for each Settings or Gateway section)
-      WM.list = WM.list.filter((w, i, a) => a.findIndex((x) => basePath(x.hash) === basePath(w.hash)) === i || w.id === data.activeId);
+      WM.list = WM.list.filter((w, i, a) => a.findIndex((x) => basePath(x.hash) === basePath(w.hash)) === i || (w.id === data.activeId && !isHome(w)));
+      // an older Gateway tab and Business overview tab become the one Home window, showing the view that was active
+      const homes = data.list.filter(isHome), keptHome = WM.list.find(isHome), act = data.list.find((w) => w.id === data.activeId);
+      if (keptHome) { keptHome.pinned = true; if (homes.length > 1 && isHome(act)) { keptHome.hash = act.hash; data.activeId = keptHome.id; } }
+      WM.list.forEach((w) => { if (isHome(w)) { w.title = 'Home'; w.iconKey = 'gateway'; } });
       if (WM.list.length > MAX_RESTORED) WM.list = WM.list.filter((w, i, a) => w.pinned || w.id === data.activeId || i >= a.length - (MAX_RESTORED - 2));
       WM.activeId = data.activeId && findById(data.activeId) ? data.activeId : WM.list[0].id;
       // ensure dashboard pinned entry exists first
-      if (!WM.list.some((w) => basePath(w.hash) === '#/gateway' && w.pinned)) {
-        WM.list.unshift({ id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true });
+      if (!WM.list.some((w) => isHome(w) && w.pinned)) {
+        WM.list.unshift({ id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true });
       }
     } else {
-      WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true }];
+      WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true }];
       WM.activeId = WM.list[0].id;
     }
     renderChrome();
@@ -27531,7 +28637,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
 ;
 /* == js/ui-menubar.js == */
-/* VaultBook 1.51.0: menu bar (File ... Help) and icon toolbar across the top. Every item opens a screen that already
+/* VaultBook 1.51.0: menu bar (File ... Help) and icon toolbar across the top (1.71: the toolbar is the person's choice). Every item opens a screen that already
  * exists; the side menu is now a View choice. Icons are taken from the side menu links so there is one icon set. */
 (function () {
   'use strict';
@@ -27564,7 +28670,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       ['Import', cmd('O'), 'Alt+O'], ['Export', cmd('X'), 'Alt+X'], SEP, ['Print', cmd('P'), 'Alt+P'], SEP, ['Lock company', $('btn-lock').hidden ? '' : click('btn-lock')], ['Settings', '#/settings']],
     Edit: () => [['Search or go to', () => UI.openPalette(), 'Ctrl+K'], ['Find transactions', '#/find'], SEP, ['Change the period', click('st-period'), 'Alt+F2'], ['New', click('st-new'), 'F10']],
     View: () => [['Home', '#/dashboard'], ['Gateway', '#/gateway'], ['Calendar', '#/calendar'], ['Company Snapshot', '#/snapshot'], SEP,
-      [sideOff() ? 'Show the side menu' : 'Hide the side menu', click('nav-toggle'), 'Ctrl+\\'], tabsItem(), tbItem(), fkItem(), [$('theme-toggle').getAttribute('aria-label'), click('theme-toggle')]],
+      [sideOff() ? 'Show the side menu' : 'Hide the side menu', click('nav-toggle'), 'Ctrl+\\'], tabsItem(), tbItem(), ['Customize the toolbar…', () => customizeTools()], fkItem(), [$('theme-toggle').getAttribute('aria-label'), click('theme-toggle')]],
     Lists: () => [['Chart of accounts', '#/accounts'], ['Products & services', '#/items'], ['Customers', '#/customers'], ['Vendors', '#/vendors'], ['Classes', '#/classes'], SEP, ['Recurring', '#/recurring'], ['Bank rules', '#/rules']],
     Company: () => [['Calendar', '#/calendar'], ['Doc Center', '#/docs'], ['Budgets', '#/budgets'], SEP, ['Company Snapshot', '#/snapshot'], ['Lists and settings', () => UI.gearMenu && UI.gearMenu(), 'Ctrl+Alt+L']],
     Customers: () => [['Customers', '#/customers'], ['Invoices', '#/transactions?type=invoice'], SEP, ['Create invoice', '#/txn/new?type=invoice', 'F8'], ['Receive payment', '#/txn/new?type=payment'],
@@ -27629,18 +28735,141 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     e.preventDefault(); e.stopPropagation();
   });
 
-  /* ---------- icon toolbar ---------- */
-  const TOOLS = [['Home', '#/dashboard'], ['Calendar', '#/calendar'], SEP, ['Customers', '#/customers'], ['Vendors', '#/vendors'], ['Payroll', '#/payroll'], SEP,
-    ['Bank feed', '#/bankfeed'], ['Reconcile', '#/reconcile'], ['Close books', '#/close'], ['Reports', '#/reports'], SEP, ['Paste entries', '#/paste'], ['Docs', '#/docs'], ['Snapshot', '#/snapshot'], SEP,
-    ['Send to QBD', '#/qbsend?tab=date'], ['Backup', '#/settings?tab=backup']];
+  /* ---------- icon toolbar (1.71: the person picks the buttons, their order and dividers) ---------- */
+  /* every shortcut the toolbar can hold: [label, href, fallback icon when the side menu has no link for it] */
+  const PLUS = '<path d="M5.5 2.8h6l3.5 3.5v10.9h-9.5z"/><path d="M10 9v5.5M7.3 11.8h5.4"/>';
+  const CATALOG = [['Home', '#/dashboard'], ['Gateway', '#/gateway'], ['Calendar', '#/calendar'], ['Snapshot', '#/snapshot'],
+    ['Customers', '#/customers'], ['Invoices', '#/transactions?type=invoice'], ['Create invoice', '#/txn/new?type=invoice', PLUS], ['Receive payment', '#/txn/new?type=payment', PLUS],
+    ['Vendors', '#/vendors'], ['Bills', '#/transactions?type=bill'], ['Enter bill', '#/txn/new?type=bill', PLUS], ['Pay bills', '#/txn/new?type=billPayment', PLUS], ['Record expense', '#/txn/new?type=expense', PLUS], ['Write check', '#/txn/new?type=check', PLUS],
+    ['Payroll', '#/payroll'], ['1099 setup', '#/1099'],
+    ['Bank feed', '#/bankfeed'], ['Import statement', '#/pdfimport'], ['Reconcile', '#/reconcile'], ['Bank rules', '#/rules'], ['Transactions', '#/transactions'], ['Make deposit', '#/txn/new?type=deposit', PLUS], ['Transfer', '#/txn/new?type=transfer', PLUS],
+    ['Chart of accounts', '#/accounts'], ['Products', '#/items'], ['Classes', '#/classes'], ['Recurring', '#/recurring'], ['Budgets', '#/budgets'],
+    ['Reports', '#/reports'], ['Profit and loss', '#/report/pnl', '<path d="M4 16.5V9M8.5 16.5V4M13 16.5v-6M17 16.5H3"/>'], ['Balance sheet', '#/report/bs', '<path d="M10 3v14M4 6h12M5 6l-2 5h4zM15 6l-2 5h4zM7 17h6"/>'],
+    ['Close books', '#/close'], ['Journal entry', '#/txn/new?type=journal', PLUS], ['Reclassify', '#/reclassify'], ['Paste entries', '#/paste'], ['Find', '#/find', '<circle cx="9" cy="9" r="5.5"/><path d="M13 13l4 4"/>'],
+    ['Docs', '#/docs'], ['Send to QBD', '#/qbsend?tab=date'], ['QuickBooks Desktop', '#/qbd'], ['Import from QuickBooks', '#/migrate'], ['Backup', '#/settings?tab=backup'], ['Settings', '#/settings']];
+  const DIV = '|';
+  const DEFAULT_TOOLS = ['#/dashboard', '#/calendar', DIV, '#/customers', '#/vendors', '#/payroll', DIV, '#/bankfeed', '#/reports', '#/reconcile', '#/close', DIV,
+    '#/paste', '#/docs', '#/snapshot', DIV, '#/qbsend?tab=date', '#/settings?tab=backup'];
+  const byHref = (h) => CATALOG.find((c) => c[1] === h);
+  /* the saved choice, cleaned: unknown shortcuts and repeats dropped, no divider at either end or two in a row */
+  const tidy = (list) => {
+    const out = [];
+    (Array.isArray(list) ? list : []).forEach((h) => { if (h === DIV ? out.length && out[out.length - 1] !== DIV : byHref(h) && out.indexOf(h) < 0) out.push(h); });
+    while (out[out.length - 1] === DIV) out.pop();
+    return out;
+  };
+  const toolList = () => { const v = OB.prefs.get('toolbarItems'); return Array.isArray(v) ? tidy(v) : DEFAULT_TOOLS.slice(); };
+  const iconFor = (c) => {
+    const h = c[1], q = (sel) => document.querySelector('#sidebar a[href' + sel + '] svg');
+    const s = q('="' + h + '"') || q('="' + h.split('?')[0] + '"') || q('^="' + h.split('?')[0] + '?"');   // the side link may open another tab of the same screen
+    return s ? s.outerHTML : `<svg viewBox="0 0 20 20" aria-hidden="true">${c[2] || '<rect x="3.5" y="3.5" width="13" height="13" rx="2"/>'}</svg>`;
+  };
   const tb = document.createElement('div');
   tb.id = 'tbar'; tb.className = 'tbar'; tb.setAttribute('role', 'toolbar'); tb.setAttribute('aria-label', 'Main toolbar'); tb.dataset.testid = 'toolbar';
-  tb.innerHTML = TOOLS.map((x) => { if (!x) return '<i aria-hidden="true"></i>'; const s = document.querySelector('#sidebar a[href="' + x[1] + '"] svg') || document.querySelector('#sidebar a[href="' + x[1].split('?')[0] + '"] svg') || document.querySelector('#sidebar a[href^="' + x[1].split('?')[0] + '?"] svg');   // the side link may open another tab of the same screen
-    return `<a href="${x[1]}">${s ? s.outerHTML : ''}<span>${x[0]}</span></a>`; }).join('');
   topbar.insertBefore(tb, topbar.firstChild);
+  /* the button that opens the editor sits outside the strip, so it never drops out when the buttons do not fit */
+  const tbEdit = document.createElement('button');
+  tbEdit.type = 'button'; tbEdit.id = 'tbar-edit'; tbEdit.className = 'tbar-edit'; tbEdit.dataset.testid = 'toolbar-customize';
+  tbEdit.title = 'Customize the toolbar: add, remove or reorder buttons'; tbEdit.setAttribute('aria-label', 'Customize the toolbar');
+  tbEdit.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h7"/><path d="M15 12.5v5M12.5 15h5"/></svg>';
+  tb.after(tbEdit);
   const name = (h) => h.slice(2).split(/[/?]/)[0];
-  const mark = () => { const n = name(location.hash || '#/dashboard'); tb.querySelectorAll('a').forEach((a) => { if (name(a.getAttribute('href')) === n) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
-  window.addEventListener('hashchange', mark); mark();
+  const mark = () => { const cur = location.hash || '#/dashboard', n = name(cur); tb.querySelectorAll('a').forEach((a) => { const h = a.getAttribute('href'); if (/^#\/txn\//.test(h) ? cur === h : name(h) === n) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
+  const drawTools = () => {
+    tb.innerHTML = toolList().map((h) => { if (h === DIV) return '<i aria-hidden="true"></i>'; const c = byHref(h); return `<a href="${esc(h)}" draggable="true">${iconFor(c)}<span>${esc(c[0])}</span></a>`; }).join('');
+    mark();
+  };
+  const saveTools = (list) => { const t = tidy(list); OB.prefs.set('toolbarItems', JSON.stringify(t) === JSON.stringify(DEFAULT_TOOLS) ? null : t); drawTools(); };
+  drawTools();
+  window.addEventListener('hashchange', mark);
+
+  /* drag a button along the toolbar to move it; the editor does the same with the keyboard */
+  let dragHref = null;
+  tb.addEventListener('dragstart', (e) => { const a = e.target.closest && e.target.closest('a'); if (!a) return; dragHref = a.getAttribute('href'); a.classList.add('tb-dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragHref); });
+  tb.addEventListener('dragover', (e) => { if (!dragHref) return; e.preventDefault(); const a = e.target.closest('a'); tb.querySelectorAll('.tb-drop').forEach((x) => { if (x !== a) x.classList.remove('tb-drop'); }); if (a && a.getAttribute('href') !== dragHref) a.classList.add('tb-drop'); });
+  tb.addEventListener('drop', (e) => {
+    if (!dragHref) return; e.preventDefault();
+    const a = e.target.closest('a'), to = a && a.getAttribute('href'), list = toolList();
+    if (to && to !== dragHref) {
+      const from = list.indexOf(dragHref); list.splice(from, 1);
+      const r = a.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      list.splice(list.indexOf(to) + (after ? 1 : 0), 0, dragHref); saveTools(list);
+    }
+  });
+  tb.addEventListener('dragend', () => { dragHref = null; tb.querySelectorAll('.tb-dragging,.tb-drop').forEach((x) => x.classList.remove('tb-dragging', 'tb-drop')); });
+
+  /* right-click a button: remove it, or open the editor */
+  const tbMenu = (x, y, href) => {
+    document.querySelectorAll('.tb-ctx').forEach((n) => n.remove());
+    const c = href && byHref(href), m = document.createElement('div');
+    m.className = 'tb-ctx mb-menu'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Toolbar');
+    m.innerHTML = (c ? `<button type="button" role="menuitem" data-k="remove"><span>Remove “${esc(c[0])}” from the toolbar</span></button>` : '')
+      + '<button type="button" role="menuitem" data-k="edit"><span>Customize the toolbar…</span></button><button type="button" role="menuitem" data-k="reset"><span>Reset the toolbar to default</span></button>'
+      + '<hr><button type="button" role="menuitem" data-k="hide"><span>Hide the toolbar</span></button>';
+    document.body.appendChild(m);
+    const r = m.getBoundingClientRect();
+    m.style.position = 'fixed'; m.style.left = Math.min(x, innerWidth - r.width - 6) + 'px'; m.style.top = Math.min(y, innerHeight - r.height - 6) + 'px';
+    const done = () => { m.remove(); document.removeEventListener('mousedown', onDoc, true); document.removeEventListener('keydown', onEsc, true); };
+    const onDoc = (e) => { if (!m.contains(e.target)) done(); };
+    const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } };
+    document.addEventListener('mousedown', onDoc, true); document.addEventListener('keydown', onEsc, true);
+    m.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-k]'); if (!b) return; done();
+      if (b.dataset.k === 'remove') saveTools(toolList().filter((h) => h !== href));
+      else if (b.dataset.k === 'edit') customizeTools();
+      else if (b.dataset.k === 'reset') saveTools(DEFAULT_TOOLS);
+      else { OB.prefs.set('toolbar', false); applyTb(); }
+    });
+    const f = m.querySelector('[role=menuitem]'); if (f) f.focus();
+  };
+  tb.addEventListener('contextmenu', (e) => { e.preventDefault(); const a = e.target.closest('a'); tbMenu(e.clientX, e.clientY, a && a.getAttribute('href')); });
+  tbEdit.addEventListener('click', () => customizeTools());
+
+  /* the editor: the buttons in order (drag, or ↑ ↓ to move, × to remove), a list to add from, a divider, and Reset */
+  function customizeTools() {
+    const row = (h) => { const c = h === DIV ? null : byHref(h), label = c ? c[0] : 'Divider';
+      return `<li class="tb-row${c ? '' : ' tb-div'}" data-h="${esc(h)}" draggable="true"><span class="tb-grip" aria-hidden="true">⋮⋮</span>${c ? iconFor(c) : '<span class="tb-divline" aria-hidden="true"></span>'}<span class="tb-name">${esc(label)}</span>
+        <button type="button" class="btn small ghost" data-mv="-1" aria-label="Move ${esc(label)} up (left on the toolbar)">↑</button><button type="button" class="btn small ghost" data-mv="1" aria-label="Move ${esc(label)} down (right on the toolbar)">↓</button>
+        <button type="button" class="btn small ghost" data-rm aria-label="Remove ${esc(label)}">×</button></li>`; };
+    const html = `<p class="muted small">Pick the buttons for the toolbar. Drag a row (or use ↑ ↓) to change the order; the top of the list is the left of the toolbar. You can also drag buttons on the toolbar itself, or right-click one to remove it.</p>
+      <ol class="tb-list" id="tb-list" data-testid="toolbar-list">${toolList().map(row).join('')}</ol>
+      <p class="tb-empty muted small" hidden>No buttons. The toolbar will be empty until you add some.</p>
+      <div class="tb-add"><label for="tb-pick">Add a button</label><select id="tb-pick" data-testid="toolbar-pick"></select>
+        <button type="button" class="btn small" id="tb-addbtn" data-testid="toolbar-add">Add</button><button type="button" class="btn small ghost" id="tb-adddiv" data-testid="toolbar-add-divider">Add divider</button></div>`;
+    return UI.modal({ title: 'Customize the toolbar', html, cls: 'tb-modal', onMount: (m) => {
+      const list = m.querySelector('#tb-list'), pick = m.querySelector('#tb-pick');
+      const cur = () => [...list.children].map((li) => li.dataset.h);
+      const sync = () => {
+        const have = cur(), left = CATALOG.filter((c) => have.indexOf(c[1]) < 0);
+        pick.innerHTML = left.length ? left.map((c) => `<option value="${esc(c[1])}">${esc(c[0])}</option>`).join('') : '<option value="">Every button is on the toolbar</option>';
+        pick.disabled = m.querySelector('#tb-addbtn').disabled = !left.length;
+        m.querySelector('.tb-empty').hidden = have.some((h) => h !== DIV);
+      };
+      const add = (h) => { list.insertAdjacentHTML('beforeend', row(h)); sync(); list.lastElementChild.scrollIntoView({ block: 'nearest' }); };
+      m.querySelector('#tb-addbtn').addEventListener('click', () => { if (pick.value) add(pick.value); pick.focus(); });
+      m.querySelector('#tb-adddiv').addEventListener('click', () => add(DIV));
+      list.addEventListener('click', (e) => {
+        const li = e.target.closest('li'); if (!li) return;
+        if (e.target.closest('[data-rm]')) { const nx = li.nextElementSibling || li.previousElementSibling; li.remove(); sync(); const f = nx ? nx.querySelector('[data-rm]') : pick; if (f) f.focus(); return; }
+        const mv = e.target.closest('[data-mv]'); if (!mv) return;
+        const to = +mv.dataset.mv < 0 ? li.previousElementSibling : li.nextElementSibling; if (!to) return;
+        if (+mv.dataset.mv < 0) to.before(li); else to.after(li); mv.focus();
+      });
+      let drag = null;
+      list.addEventListener('dragstart', (e) => { drag = e.target.closest('li'); if (!drag) return; drag.classList.add('tb-dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', drag.dataset.h); });
+      list.addEventListener('dragover', (e) => {
+        if (!drag) return; e.preventDefault();
+        const li = e.target.closest('li'); if (!li || li === drag) return;
+        const r = li.getBoundingClientRect(); if (e.clientY > r.top + r.height / 2) li.after(drag); else li.before(drag);
+      });
+      list.addEventListener('drop', (e) => { if (drag) e.preventDefault(); });
+      list.addEventListener('dragend', () => { if (drag) drag.classList.remove('tb-dragging'); drag = null; });
+      sync();
+    }, actions: [{ label: 'Reset to default', value: 'reset' }, { label: 'Cancel', value: null }, { label: 'Save', primary: true, collect: (m) => [...m.querySelectorAll('#tb-list li')].map((li) => li.dataset.h) }] })
+      .then((v) => { if (!v) return; saveTools(v === 'reset' ? DEFAULT_TOOLS : v); if (tbOff()) { OB.prefs.set('toolbar', true); applyTb(); } });
+  }
+  UI.customizeToolbar = customizeTools;
+  UI.toolbarItems = toolList;
 })();
 
 ;

@@ -22,6 +22,13 @@ CONTENTS
 
 1. FIRST-TIME SETUP
 -------------------
+Just looking around? On the first screen press "Load demo company" (Alt+L).
+It builds Brightline Home Systems (Demo), a separate company with books from
+January of last year to today that use every feature: jobs, inventory,
+payroll, sales tax, bank feed lines to review, reconciliations, fixed assets,
+budgets, classes, 1099 vendors, a closed year and EBITDA. Your own companies
+are not touched; delete the demo from the companies list when you are done.
+
 a) Create the company. Choose:
    - Accounting basis. Accrual (income when invoiced, expenses when billed) or
      Cash (income when money arrives, expenses when paid). You can switch any
@@ -188,6 +195,16 @@ BOUNCED PAYMENTS
 Open the customer payment -> More -> Record bounced payment. Enter the date
 and any bank fee and customer fee. The payment stays as it was; a new charge
 puts the amount back on the customer's balance and takes it out of the bank.
+
+DELETE MANY TRANSACTIONS AT ONCE
+Transactions (or Invoices, Bills ...): tick the rows to delete. Shift+click
+ticks a range; the box in the header ticks the page; "Select all N matching"
+ticks every row that matches the filters. In the list, Space ticks a row,
+Ctrl+A selects all matching, Delete opens the review and Esc clears. Or use
+"Delete by filter..." (type, dates, name, account, text). The review shows
+the count, total and anything that will be skipped and why; you then have
+10 seconds to Undo. Deleted transactions are voided, not erased: find them
+under Status: Voided, and re-enter one with Create a Copy.
 
 VOID AS OF A LATER DATE
 A transaction in a closed or reconciled period can be voided "as of" a date

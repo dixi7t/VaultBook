@@ -334,6 +334,7 @@
       if (k === 'C') { e.preventDefault(); const n = document.querySelector('#newco input[name=name]'); if (n) n.focus(); return; }
       if (k === 'R') { e.preventDefault(); const rf = document.querySelector('#restore-file'); if (rf) rf.click(); return; }
       if (k === 'Q') { e.preventDefault(); const qf = document.querySelector('#qb-newco'); if (qf) qf.click(); return; }
+      if (k === 'L') { e.preventDefault(); const ld = document.querySelector('#load-demo'); if (ld && !ld.disabled) ld.click(); return; }
       if (k === 'S') { e.preventDefault(); if (items.length) items[0].focus(); return; }
       return;
     }

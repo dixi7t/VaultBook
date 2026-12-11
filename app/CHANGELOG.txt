@@ -1,7 +1,7 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
-1.71.0  (2026-12-11)  Optional encrypted backup to your own Google Drive
+1.74.0  (2026-12-11)  Optional encrypted backup to your own Google Drive
 ---------------------------------------------------------------------------
   * New: Settings > Backup and restore > Google Drive backup. Connect a
     Google account and VaultBook keeps an encrypted copy of the open
@@ -32,6 +32,73 @@ VaultBook (formerly OfflineBooks US) — Changelog
     is opened as a file (file://). Nothing is sent anywhere until a user
     presses Connect or Restore from Google Drive; VaultBook still works
     fully offline.
+
+1.73.0  (2026-12-11)  Demo company: explore every feature with one click
+---------------------------------------------------------------------------
+  * New on the start screen: "Load demo company" (Alt+L). It creates
+    Brightline Home Systems (Demo), a separate company with books from
+    January of last year to today, posted through the normal engine and
+    checks (about 1,900 transactions, a few seconds to build).
+  * The demo covers customers and jobs, a price level, inventory with
+    purchase orders and reorder points, estimates, a sales order,
+    invoices, sales receipts, payments and deposits, credit memos and a
+    refund, bills, a vendor credit, checks, card charges, semi-monthly
+    payroll and tax deposits, sales tax for three agencies, a vehicle
+    loan, prepaid insurance, fixed assets with depreciation, amortization
+    and a sale, billable costs, a customer retainer, a bad debt, a bounced
+    payment, a finance charge, classes, budgets (one by class), monthly
+    reconciliations, bank and card feed lines to review, rules, recurring
+    templates, memorized reports, EBITDA mapping, adjustments and a
+    forecast, and last year closed.
+  * If the demo is already in the list, VaultBook offers to open it or load
+    a fresh copy. Your own companies are never touched. Delete the demo
+    from the companies list when you are done.
+  * "Add sample data to explore" on the new-company form is unchanged.
+
+1.72.0  (2026-12-11)  Delete many transactions at once
+---------------------------------------------------------------------------
+  * Transactions (and every list opened from it: Invoices, Bills, Journal
+    entries, Day Book ...) has a checkbox on each row. Tick rows, use
+    Shift+click to tick a range, the header box to tick the page, or
+    "Select all N matching" to pick every row that matches the filters,
+    on every page.
+  * Keyboard in the list: Space ticks the row (Shift+Space a range),
+    Ctrl+A selects all matching, Delete opens the review, Esc clears.
+  * "Delete by filter..." picks by type, date range, customer or vendor,
+    account and text, with a live count and total.
+  * Every way ends in one review: how many, the total, a count by type,
+    the date range, and what will be skipped and why. A reason is saved
+    in the audit trail. 25 or more need DELETE typed to confirm.
+  * Then 10 seconds to Undo. Nothing is written until the countdown ends
+    (or Delete now).
+  * Delete means void, as for one transaction: the record stays in the
+    Voided list and the audit trail and stops counting in reports. Closed
+    periods, reconciled lines, payments applied to unselected invoices
+    and payments in a deposit are skipped, never forced. A payment and
+    the invoice it pays can go together. Transactions in a closed period
+    can instead be voided as of an open-period date by a reversing entry.
+  * A voided transaction now offers Create a Copy, to re-enter it.
+
+1.71.0  (2026-12-11)  Your own toolbar; one Home tab instead of two
+---------------------------------------------------------------------------
+  * The icon toolbar is now yours to arrange. Click the small button just
+    right of the toolbar (or View > Customize the toolbar...) to remove
+    buttons, add any of about 40 shortcuts (Reports, Profit and loss,
+    Create invoice, Pay bills, Bank rules, Find, Settings ...), add
+    dividers, and drag rows (or use the arrow buttons) to change the order.
+    Reset to default brings back the standard set.
+  * You can also drag buttons along the toolbar itself, and right-click a
+    button to remove it, open the editor, reset or hide the toolbar.
+  * Your toolbar is kept in this browser, like the other display choices
+    (Business overview widgets, hidden toolbar, theme).
+  * Reports now sits right after Bank feed in the default toolbar, so it
+    shows on narrower screens.
+  * Get things done (the Gateway) and Business overview are now two views
+    of one Home window: the window tabs show a single "Home" tab and the
+    tabs on the page switch between the two views. Before, opening
+    Business overview added a second window tab that repeated the page
+    tabs underneath. Saved window tabs from older versions merge the same
+    way.
 
 1.70.0  (2026-12-11)  Side panels open by default, with a company setting
 ---------------------------------------------------------------------------

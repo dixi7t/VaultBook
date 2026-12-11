@@ -466,7 +466,7 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Status:** PASS (engine); UI NOT STARTED.
 - **Next action:** phase 5 screens (see PROJECT_STATE "EBITDA phase 4 checkpoint").
 
-### 2026-12-11 — GD — Encrypted Google Drive backup (1.71.0)
+### 2026-12-11 — GD — Encrypted Google Drive backup (1.74.0)
 - **Change:** opt-in Drive app-data backup, client-side AES-256-GCM with passphrase key, auto + manual, versions, restore on a fresh browser.
 - **Files:** `app/js/gdrive.js`, `app/js/ui-gdrive.js`, `app/js/ui-pages.js`, `app/js/ui-settings.js`, `app/index.src.html`, `docs/GOOGLE_DRIVE_BACKUP.md`.
 - **Verification:** Node 332/332; gdrive_ui 24/24; e2e 192/192; vaultbook_ui 45/45; studio_ui 40/40.
@@ -508,3 +508,18 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 326/326; panels_ui 13/13; e2e 192/192; menubar_ui 17/17. calendar/close/qbupdate dev suites fail the same way on the 1.69.0 base.
 - **Status:** NEEDS VERIFICATION (user check on real company).
 - **Next action:** see PROJECT_STATE "1.70.0 checkpoint".
+
+### 2026-12-11 — UI — Customizable toolbar, one Home window tab (1.71.0)
+- **Change:** Toolbar buttons are the user's choice (add, remove, drag, dividers, reset; kept in browser prefs). Gateway and Business overview share one "Home" window tab.
+- **Files:** `app/js/ui-menubar.js`, `app/js/ui-windows.js`, `app/css/studio.css`, `app/tests/dev/toolbar_ui.py`.
+- **Verification:** toolbar_ui 17/17; Node 326/326; e2e 192/192; menubar_ui 17/17; studio_ui 40/40; panels_ui 13/13.
+- **Status:** NEEDS VERIFICATION (user check).
+- **Next action:** see PROJECT_STATE "1.71.0 checkpoint".
+### 2026-12-11 — UI — Bulk delete (void many) on the Transactions list (1.72.0)
+- **Change:** checkboxes, Shift+click ranges, select all matching, list keys, Delete by filter, review with totals and skipped reasons, 10-second Undo; `Book.voidMany` / `voidPreview`; Create a Copy on voided transactions.
+- **Files:** `app/js/ui-bulk.js`, `app/js/ledger.js`, `app/js/ui-pages.js`, `app/js/ui-forms.js`, tests.
+- **Verification:** Node 332/332; bulkdelete_ui 21/21; e2e 192/192; axe 0 violations on the new screens.
+- **Status:** NEEDS VERIFICATION (user check on real company).
+- **Next action:** see PROJECT_STATE "1.72.0 checkpoint".
+## Resume after 1.71.0
+Next: the user loads the demo company from the start screen (Alt+L) and reviews it; tweak demo content on request (see PROJECT_STATE "1.71.0 checkpoint").

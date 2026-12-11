@@ -22,7 +22,7 @@
             ${list.length ? `<ul class="company-list">${list.map((c) => `<li><button class="company-open" data-id="${esc(c.id)}"><strong>${esc(c.name)}${c.protected ? ' <span class="badge" title="Password protected">🔒 Protected</span>' : ''}</strong><span class="muted">Last opened ${c.lastOpened ? esc(new Date(c.lastOpened).toLocaleString()) : '—'}</span></button>
               <button class="btn ghost small" data-del="${esc(c.id)}" data-name="${esc(c.name)}" title="Delete company">Delete</button></li>`).join('')}</ul>`
               : '<p class="muted">No companies yet. Create one to start bookkeeping, or restore a backup file.</p>'}
-            ${list.length ? '<p class="co-keys muted small"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>Enter</kbd> open · type a name to jump · <kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore · <kbd>Alt+Q</kbd> from QuickBooks files · <kbd>Del</kbd> delete</p>' : '<p class="co-keys muted small"><kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore a backup · <kbd>Alt+Q</kbd> create from QuickBooks files</p>'}
+            ${list.length ? '<p class="co-keys muted small"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>Enter</kbd> open · type a name to jump · <kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore · <kbd>Alt+Q</kbd> from QuickBooks files · <kbd>Alt+L</kbd> demo company · <kbd>Del</kbd> delete</p>' : '<p class="co-keys muted small"><kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore a backup · <kbd>Alt+Q</kbd> create from QuickBooks files · <kbd>Alt+L</kbd> load the demo company</p>'}
             <div class="row gap">
               <label class="btn">Restore from backup… <kbd>Alt+R</kbd><input type="file" id="restore-file" accept=".json,application/json" hidden></label>
               <button type="button" class="btn" id="restore-gdrive" data-testid="restore-gdrive" title="Sign in with Google and restore an encrypted backup from your Drive">Restore from Google Drive…</button>
@@ -48,6 +48,15 @@
               <label class="check"><input type="checkbox" name="qb" data-testid="newco-qb"> Bring in my books from QuickBooks next</label></div>
             </form>
             <p class="muted small">A standard US small-business chart of accounts is created. You can edit it any time.</p>
+            <div class="demo-offer" data-testid="demo-offer">
+              <h3>Explore with a demo company</h3>
+              <p class="muted small">Loads <strong>${esc(OB.demo.NAME)}</strong>, a smart-home installer with books from January ${new Date().getFullYear() - 1} to today:
+                customers and jobs, inventory, invoices and payments, bills, payroll, sales tax, bank and card feed lines to review, reconciliations,
+                fixed assets, budgets, classes, 1099 vendors, a closed year and EBITDA, so every screen and report has something to show.
+                It is a separate company. Your own books are not touched, and you can delete it any time.</p>
+              <div class="row gap"><button class="btn" type="button" id="load-demo" data-testid="load-demo">Load demo company <kbd>Alt+L</kbd></button>
+              <span id="demo-progress" class="muted small" role="status" aria-live="polite"></span></div>
+            </div>
           </section>
         </div>
         <section class="card note" data-testid="data-lives">
@@ -79,6 +88,7 @@
       nf.addEventListener('change', (e) => { const o = { sample: 'qb', qb: 'sample' }[e.target.name]; if (o && e.target.checked) nf.querySelector(`[name="${o}"]`).checked = false; });
       el.querySelector('#restore-file').addEventListener('change', (e) => UI.restoreFlow(e.target.files[0], null));
       el.querySelector('#restore-gdrive').addEventListener('click', (e) => UI.busy(e.target, () => UI.gdrive.restoreFlow(null)).catch(UI.error));
+      el.querySelector('#load-demo').addEventListener('click', (e) => loadDemo(e.currentTarget, list));
       el.querySelector('#qb-newco').addEventListener('change', (e) => {
         const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
         UI.toast('Reading ' + files.length + ' file' + (files.length === 1 ? '' : 's') + '…');
@@ -97,6 +107,32 @@
       if (first) requestAnimationFrame(() => { if (first.isConnected && !document.querySelector('.modal-backdrop')) first.focus(); });
     }).catch(UI.error);
   };
+  /** Create the demo company (a new company of its own) and fill it through the normal engine, then open it. */
+  function loadDemo(btn, list) {
+    const out = document.getElementById('demo-progress');
+    const have = list.filter((c) => c.name === OB.demo.NAME);
+    const ask = have.length ? UI.modal({ title: 'Demo company already here', html: `<p><strong>${esc(OB.demo.NAME)}</strong> is already in your companies list. Open it, or load a fresh copy as another company?</p>`,
+      actions: [{ label: 'Cancel', value: null }, { label: 'Load a fresh copy', value: 'new' }, { label: 'Open it', value: 'open', primary: true }] }) : Promise.resolve('new');
+    return ask.then((how) => {
+      if (how === 'open') return UI.openCompany(have[0].id);
+      if (how !== 'new') return null;
+      let id = '';
+      return UI.busy(btn, () => {
+        btn.textContent = 'Loading demo…';
+        if (out) out.textContent = 'Creating the company…';
+        return OB.db.createCompany(OB.demo.companyOptions()).then((book) => {
+          id = book.company.id;
+          return OB.demo.populate(book, { onProgress: (done, total) => { if (out) out.textContent = `Building the books: ${Math.round(done / total * 100)}%`; } });
+        }).then((res) => {
+          if (out) out.textContent = '';
+          OB.db.requestPersistence();
+          UI.toast(`Demo company ready: ${res.transactions.toLocaleString()} transactions.` + (res.warnings.length ? ` ${res.warnings.length} step${res.warnings.length === 1 ? ' was' : 's were'} skipped.` : ''));
+          if (res.warnings.length && window.console) console.warn('Demo company: skipped steps', res.warnings);
+          return UI.openCompany(id);
+        });
+      }).catch((e) => { if (out) out.textContent = id ? 'The demo stopped part way. You can delete it from the list and try again.' : ''; UI.error(e); if (id && !UI.book) setTimeout(() => UI.render(), 1500); });
+    }).catch(UI.error);
+  }
   function deleteCompany(id, name) {
     UI.modal({
       title: 'Delete company',
@@ -176,8 +212,8 @@
   /** Clickable rows: the whole row opens on click, and the first cell becomes a real link so keyboard and
    *  screen-reader users can reach every row with Tab and open it with Enter. */
   UI.bindRowLinks = (el) => el.querySelectorAll('tr.click').forEach((tr) => {
-    if (!tr.querySelector('a')) { const td = tr.querySelector('td'); if (td) td.innerHTML = `<a class="row-link" href="${esc(tr.dataset.href)}">${td.innerHTML}</a>`; }
-    tr.addEventListener('click', (e) => { if (!e.target.closest('a,button,input')) location.hash = tr.dataset.href; });
+    if (!tr.querySelector('a')) { const td = tr.querySelector('td:not(.sel-col)'); if (td) td.innerHTML = `<a class="row-link" href="${esc(tr.dataset.href)}">${td.innerHTML}</a>`; }
+    tr.addEventListener('click', (e) => { if (!e.target.closest('a,button,input,td.sel-col')) location.hash = tr.dataset.href; });   // the select column ticks, it does not open
   });
 
   /* =============== Chart of accounts =============== */
@@ -505,7 +541,7 @@
     const page = +p.page || 0, size = 100;
     const shown = list.slice(page * size, page * size + size);
     const listTitle = p.type && S.TXN_TYPES[p.type] ? (S.TXN_TYPES[p.type].plural || S.TXN_TYPES[p.type].label + 's') : 'Transactions';   // the Invoices menu item opens "Invoices"
-    el.innerHTML = UI.page(listTitle, `${UI.columnsButton('list:transactions')}<button class="btn" id="tx-export">Export</button><button class="btn" id="tx-iif" data-testid="iif-export">Export invoices to QuickBooks (.iif)</button><button class="btn primary" id="tx-new">+ New transaction</button>`, `
+    el.innerHTML = UI.page(listTitle, `${UI.columnsButton('list:transactions')}<button class="btn" id="tx-bulkdel" data-testid="tx-bulkdel" title="Void many transactions at once, picked by filter">Delete by filter…</button><button class="btn" id="tx-export">Export</button><button class="btn" id="tx-iif" data-testid="iif-export">Export invoices to QuickBooks (.iif)</button><button class="btn primary" id="tx-new">+ New transaction</button>`, `
       <div class="toolbar wrap">
         <input type="search" id="tx-q" placeholder="Search number, memo, name, amount" value="${esc(p.q || '')}" aria-label="Search transactions">
         <select id="tx-type" aria-label="Transaction type"><option value="">All types</option>${Object.keys(S.TXN_TYPES).map((k) => `<option value="${k}"${p.type === k ? ' selected' : ''}>${esc(S.TXN_TYPES[k].label)}</option>`).join('')}</select>
@@ -515,11 +551,15 @@
         <select id="tx-status" aria-label="Status"><option value="posted">Posted</option><option value="void"${p.status === 'void' ? ' selected' : ''}>Voided</option><option value="all"${p.status === 'all' ? ' selected' : ''}>All</option></select>
         <button class="btn small" id="tx-apply">Apply</button>
       </div>
-      ${shown.length ? `<table class="data"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Name</th><th>Memo</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
-      ${shown.map((t) => `<tr class="click${t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(t.id)}"><td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number)}</td><td>${esc(UI.contactName(t.contactId))}</td><td class="memo">${esc(t.memo)}</td><td class="num">${UI.money(t.total)}</td><td>${UI.statusBadge(t)}</td></tr>`).join('')}
+      <div class="bd-bar" id="tx-bulkbar" data-testid="bd-bar" hidden></div>
+      ${shown.length ? `<table class="data"><thead><tr>${UI.bulk.head(shown)}<th>Date</th><th>Type</th><th>No.</th><th>Name</th><th>Memo</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
+      ${shown.map((t) => `<tr class="click${t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(t.id)}">${UI.bulk.cell(t)}<td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number)}</td><td>${esc(UI.contactName(t.contactId))}</td><td class="memo">${esc(t.memo)}</td><td class="num">${UI.money(t.total)}</td><td>${UI.statusBadge(t)}</td></tr>`).join('')}
       </tbody></table>${UI.pager(list.length, page, size, (pg) => UI.go('#/transactions?' + UI.qs(Object.assign({}, p, { page: pg }))))}` : UI.empty(b.transactions.length ? 'No transactions match these filters.' : 'No transactions yet. Create an invoice, record an expense, or bring in your bank transactions to get started.')}`);
-    UI.fillLayout(el, 'table.data', 'list:transactions', 1);
+    UI.fillLayout(el, 'table.data', 'list:transactions', 2);   // the select column and Date stay put
     UI.bindRowLinks(el);
+    UI.bulk.bind(el, { sig: JSON.stringify([from, to, p.type, p.contact, p.account, p.q, p.status]), list, shown });
+    el.querySelector('#tx-bulkdel').addEventListener('click', () => UI.bulk.byFilter());
+    if (p.bulk === '1') { history.replaceState(null, '', '#/transactions?' + UI.qs(Object.assign({}, p, { bulk: '' }))); UI.bulk.byFilter(); }
     el.querySelector('#tx-new').addEventListener('click', UI.newMenu);
     el.querySelector('#tx-range').addEventListener('change', (e) => { el.querySelector('#tx-custom').hidden = e.target.value !== 'custom'; });
     const apply = () => UI.go('#/transactions?' + UI.qs({ q: el.querySelector('#tx-q').value, type: el.querySelector('#tx-type').value, range: el.querySelector('#tx-range').value, from: el.querySelector('#tx-from').value, to: el.querySelector('#tx-to').value, account: el.querySelector('#tx-account').value, status: el.querySelector('#tx-status').value, contact: p.contact }));

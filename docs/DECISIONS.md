@@ -526,7 +526,17 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: docs/REPORTS_CATALOG_AUDIT.md; planned entries 9, 10, 52, 64, 86, 96, 99, 101–107.
 - Verification needed: a CPA reviews Schedule L/M-1/M-2 on a real file; e2e/axe on a full machine.
 
-### DEC-056 — Off-device copies go to the user's own Google Drive, encrypted on the device
+### DEC-057 — Bulk delete voids; it never erases
+- Date: 2026-12-11
+- Status: Accepted
+- Context: the user asked for many flexible ways to delete many entries at once. VaultBook never erases a posted transaction: the Delete button on one transaction voids it (AGENTS rules 2 and 14, audit trail).
+- Decision: bulk delete = `Book.voidMany`, which calls the same `voidTransaction` for each item (same checks, same audit entry) plus one `bulk-void` summary entry. Items that cannot be voided (closed period, reconciled, applied by an unselected payment, in an unselected deposit) are skipped with the reason; dependencies inside the selection are resolved by retrying. Optional void-as-of date for closed-period items (CPA-21). Undo is a 10-second delay before anything is written, not an "unvoid".
+- Alternatives considered: hard delete (rejected: breaks the audit trail and double-entry history); unvoid for Undo (rejected: would bypass the save path's inventory costing and estimate/PO linking); one atomic write for the whole batch (rejected for now: the per-item void path is proven; a storage failure stops the run and reports what was voided).
+- Risks: a batch is not all-or-nothing on a storage failure (reported to the user). Closing the tab during the Undo countdown deletes nothing.
+- Impact on requirements/tasks: Transactions list; `app/js/ui-bulk.js`, `app/js/ledger.js`.
+- Verification needed: user review on a real company.
+
+### DEC-058 — Off-device copies go to the user's own Google Drive, encrypted on the device
 - Date: 2026-12-11
 - Status: Accepted (requested by the user: "synchronize with Google like Chrome does", auto and manual)
 - Context: books live only in one browser's IndexedDB; clearing site data or switching browsers loses them. Chrome Sync is not reachable by web pages.

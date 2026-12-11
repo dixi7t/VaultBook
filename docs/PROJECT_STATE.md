@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.70.0 side panels open by default + company setting, branch claude/project-thread-3kqjmg, data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.74.0: bulk delete 1.72.0, demo company 1.73.0 and Google Drive backup 1.74.0 merged into main, data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -567,6 +567,22 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 4. Consider compressing statement/designer Excel exports with `X.buildAsync`.
 5. FR-007 scope; earlier queue: QA-002, CONTACT-001, MIG-005, ENTRY-002, AUD-004.
 
+## 1.72.0 checkpoint (2026-12-11) — bulk delete (void many) on the Transactions list
+- Branch `claude/project-thread-arly5e` on 1.70.0 (43f2c9a). PR 8 (1.71.0 toolbar) is open separately; whichever merges second rebuilds the bundles.
+- Change: checkbox column, Shift+click range, page and "Select all N matching" selection (kept across pages, reset by a new filter), list keys (Space, Shift+Space, Ctrl+A, Delete, Esc via `UI.keys.escLocal`), "Delete by filter…" dialog, review (count, total, by type, skipped + reasons, reason field, typed DELETE at 25+, void-as-of for closed periods), 10-second Undo before any write. Engine `Book.voidPreview` and queued `Book.voidMany` (DEC-057). Create a Copy now offered on voided transactions. Palette: "Delete transactions in bulk".
+- Files: `app/js/ui-bulk.js` (new), `app/js/ledger.js`, `app/js/ui-pages.js`, `app/js/ui-forms.js`, `app/js/ui-palette.js`, `app/css/app.css`, `app/index.src.html`, `app/js/schema.js`, `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`, tests `app/tests/bulkdelete.tests.js` (new), `app/tests/dev/bulkdelete_ui.py` (new).
+- Tests: Node 332/332 (BD-01…06); bulkdelete_ui 21/21; e2e 192/192; txdetail_ui 24/24; tally_ui 32/32; vaultbook_ui 45/45; invoice_ui 17/17; panels_ui 13/13; menubar_ui 17/17; axe (wcag2a/aa) on the list, review and filter dialogs: 0 violations. find_ui "amount > 100,000" fails the same way on the unchanged base.
+- Status: PASS in automation; NEEDS VERIFICATION by the user on their real company.
+- Next action: user reviews the PR. Possible follow-ups: the same selection on registers and customer/vendor lists (make inactive), and bank feed bulk actions already exist.
+## 1.71.0 checkpoint (2026-12-11) — customizable toolbar, one Home window tab
+- Branch `claude/project-thread-dexty6` on 1.70.0 (43f2c9a).
+- Change 1: `#/gateway` and `#/dashboard` are one Home window in `app/js/ui-windows.js` (`basePath` maps both to `#/gateway`, `WM.isHome`, title fixed to "Home"); the page tabs (Get things done / Business overview) switch views. Saved window lists from older versions merge the two into one pinned Home window.
+- Change 2: `app/js/ui-menubar.js` toolbar reads `OB.prefs` key `toolbarItems` (array of hrefs and `|` dividers; null = default). Editor dialog (button `#tbar-edit`, View menu, right-click) with drag/↑↓ reorder, remove, add from a 40-entry catalog, dividers, Reset. Drag and right-click on the toolbar itself. Default puts Reports after Bank feed. Browser preference like `homeWidgets` and `toolbar`; no company data or schema change.
+- Files: `app/js/ui-windows.js`, `app/js/ui-menubar.js`, `app/css/studio.css`, `app/js/schema.js`, `app/CHANGELOG.txt`, test `app/tests/dev/toolbar_ui.py` (new).
+- Tests: toolbar_ui 17/17; Node 326/326; e2e 192/192; menubar_ui 17/17; studio_ui 40/40; panels_ui 13/13; build-site --check up to date.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user reviews the PR.
+
 ## 1.70.0 checkpoint (2026-12-11) — side panels open by default, company setting
 - Branch `claude/project-thread-3kqjmg` on 1.69.0 (d7da160).
 - Change: left menu and right function-key panel both show when a company opens. New company field `company.panels` (`both` default when unset, `left`, `right`, `none`) in Settings > Company; applied in `UI.openCompany` via `UI.applyPanelDefaults`, once per company per browser tab (sessionStorage `VaultBook.panelsAppliedFor`), so reloads keep in-session toggles; closing the company clears it. Touch screens keep their own key-panel choice. No schema/format change (an extra field on the company record; kept in backups).
@@ -575,9 +591,16 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Status: PASS in automation; NEEDS VERIFICATION by the user on their real company.
 - Next action: user reviews the PR; then look into the three pre-existing dev-suite failures.
 
-## 1.71.0 checkpoint (2026-12-11) — encrypted Google Drive backup
+## 1.73.0 checkpoint (2026-12-11) — demo company (merged after 1.72.0; was 1.71.0 on its branch)
+- Branch `claude/project-thread-lljxvq` on 1.70.0 (43f2c9a).
+- Change: start screen "Load demo company" (Alt+L) creates Brightline Home Systems (Demo) as its own company and fills it with `OB.demo.populate` (new `app/js/demo.js`): January of last year to today, fixed seed, everything posted through the normal engine (saveTransaction, paySalesTax, recordDepreciation, disposeFixedAsset, writeOffInvoice, recordBouncedPayment, assessFinanceCharges, receiveDeposit, importBankLines/postBankLine, finishReconciliation, EBITDA workflow, budgets, recurring, saved reports), then closes last year. Existing "Add sample data" checkbox unchanged. No schema/format change.
+- Files: `app/js/demo.js` (new), `app/js/ui-pages.js`, `app/js/ui-tally.js` (Alt+L), `app/css/theme.css`, `app/index.src.html`, `app/js/schema.js`, `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`, `app/tests/demo.tests.js` (new), `app/tests/run-node.js`, `app/tests/tests.html`.
+- Tests: Node 331/331 (DM-01…05: no skipped steps, integrity, Report Reconciliation and cash flow tie for both years, FA register ties, no negative cash or stock, every R.(book, opts) report runs, feature coverage, deterministic, early-January and mid-year dates, backup validates); browser tests.html 326/331 (the 5 "Failed to fetch" file:// failures are pre-existing); e2e 191/192 (only failure: manifest CORS console error under file:// with full Chromium, environmental); Playwright check: demo loads in ~3 s in Chromium, 22 screens/reports open with no console errors.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user reviews the PR and loads the demo in their browser.
+## 1.74.0 checkpoint (2026-12-11) — encrypted Google Drive backup (merged after 1.73.0; was 1.71.0 on its branch)
 - Branch `claude/project-thread-akqds1` on 1.70.0 (43f2c9a).
-- Change: opt-in backup of the open company to the user's Google Drive app-data folder, encrypted on the device with a passphrase; automatic every 5–60 minutes while open (only when changed) and Back up now; topbar status chip with Reconnect; Restore from Google Drive on the company list and in Settings (keeps the company id on a fresh browser); new "Where your data lives" text. DEC-056, docs/GOOGLE_DRIVE_BACKUP.md.
+- Change: opt-in backup of the open company to the user's Google Drive app-data folder, encrypted on the device with a passphrase; automatic every 5–60 minutes while open (only when changed) and Back up now; topbar status chip with Reconnect; Restore from Google Drive on the company list and in Settings (keeps the company id on a fresh browser); new "Where your data lives" text. DEC-058, docs/GOOGLE_DRIVE_BACKUP.md.
 - Files: new `app/js/gdrive.js`, `app/js/ui-gdrive.js`, `app/tests/gdrive.tests.js`, `app/tests/dev/gdrive_ui.py`, `docs/GOOGLE_DRIVE_BACKUP.md`; changed `app/js/backup.js` (createEncrypted takes an existing backup), `app/js/ui-pages.js`, `app/js/ui-settings.js`, `app/index.src.html` (scripts, CSP), `app/css/vault.css`, `app/js/schema.js` (1.71.0), `app/CHANGELOG.txt`, test runners.
 - No schema change: company databases, DATA_VERSION and IndexedDB versions unchanged; a separate small IndexedDB `OfflineBooksUS-gdrive` holds the derived key.
 - Tests: Node 332/332 (6 new gdrive); gdrive_ui 24/24 (fake Google sign-in and Drive over http://127.0.0.1); e2e 192/192; vaultbook_ui 45/45; studio_ui 40/40; menubar_ui 17/17 (before rebase).
