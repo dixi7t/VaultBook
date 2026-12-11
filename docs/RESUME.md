@@ -528,5 +528,12 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Status:** NEEDS VERIFICATION (user check on a real company).
 - **Next action:** user reviews the PR; renumber if PR 15 (1.75.0) merges first.
 
+### 2026-12-11 — RCL — Reclassify from any report or register (1.77.0)
+- **Change:** Reclassify button with row tick boxes on every transaction report and register; review with before/after; Undo; DEC-060.
+- **Files:** `app/js/ui-reclass-pick.js` (new), `app/js/reclass.js`, `app/js/ui-reports.js`, `app/js/ui-pages.js`, `app/css/studio.css`, tests `tally.tests.js` (TP-06), `dev/reclass_pick_ui.py`.
+- **Verification:** see PROJECT_STATE "1.77.0 checkpoint".
+- **Status:** NEEDS VERIFICATION (user check on a real company).
+- **Next action:** right-click menu hook after PR 15 merges.
+
 ## Resume after 1.71.0
 Next: the user loads the demo company from the start screen (Alt+L) and reviews it; tweak demo content on request (see PROJECT_STATE "1.71.0 checkpoint").

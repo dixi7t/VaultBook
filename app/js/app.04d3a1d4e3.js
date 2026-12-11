@@ -356,7 +356,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.76.0';
+  S.APP_VERSION = '1.77.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -12399,26 +12399,53 @@
     if (!def.special) {
       var sign = def.headSide === 'D' ? 1 : -1, total = b.lineTotal(t.lines) + (t.tax || 0);
       var headId = def.head === 'AR' ? ar : def.head === 'AP' ? ap : t.accountId;
-      out.push({ part: 'head', i: 0, accountId: headId, classId: tcls, amount: sign * total, memo: t.memo, sys: def.head === 'AR' || def.head === 'AP' });
+      out.push({ part: 'head', i: 0, accountId: headId, classId: tcls, contactId: t.contactId || '', amount: sign * total, memo: t.memo, sys: def.head === 'AR' || def.head === 'AP' });
       (t.lines || []).forEach(function (l, i) {
         if (!l.amount) return;
-        out.push({ part: 'line', i: i, accountId: l.accountId, classId: l.classId || tcls, amount: -sign * l.amount, memo: l.description, item: !!l.itemId, cost: !!l.cost, deposited: !!l.fromTxnId });
+        out.push({ part: 'line', i: i, accountId: l.accountId, classId: l.classId || tcls, contactId: l.contactId || t.contactId || '', amount: -sign * l.amount, memo: l.description, item: !!l.itemId, cost: !!l.cost, deposited: !!l.fromTxnId });
       });
       return out;
     }
     switch (t.type) {
-      case 'payment': case 'vendorRefund': out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, amount: t.amount, memo: t.memo }); break;
-      case 'customerRefund': case 'billPayment': out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, amount: -t.amount, memo: t.memo }); break;
+      case 'payment': case 'vendorRefund': out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, contactId: t.contactId || '', amount: t.amount, memo: t.memo, fixedName: true }); break;
+      case 'customerRefund': case 'billPayment': out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, contactId: t.contactId || '', amount: -t.amount, memo: t.memo, fixedName: true }); break;
       case 'transfer':
-        out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, amount: -t.amount, memo: t.memo });
-        out.push({ part: 'to', i: 0, accountId: t.toAccountId, classId: tcls, amount: t.amount, memo: t.memo }); break;
+        out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, contactId: t.contactId || '', amount: -t.amount, memo: t.memo, fixedName: true });
+        out.push({ part: 'to', i: 0, accountId: t.toAccountId, classId: tcls, contactId: t.contactId || '', amount: t.amount, memo: t.memo, fixedName: true }); break;
       case 'journal':
-        (t.jlines || []).forEach(function (l, i) { var a = (l.debit || 0) - (l.credit || 0); if (a) out.push({ part: 'jline', i: i, accountId: l.accountId, classId: l.classId || tcls, amount: a, memo: l.memo, sys: l.accountId === ar || l.accountId === ap }); });
+        (t.jlines || []).forEach(function (l, i) { var a = (l.debit || 0) - (l.credit || 0); if (a) out.push({ part: 'jline', i: i, accountId: l.accountId, classId: l.classId || tcls, contactId: l.contactId || '', amount: a, memo: l.memo, sys: l.accountId === ar || l.accountId === ap }); });
         break;
     }
     return out;
   }
   Book.prototype.reclassParts = function (t) { return parts(this, t); };
+
+  /**
+   * The reclassify key of a report or register row (1.77): the line of transaction txnId posted to accountId
+   * (split splitIndex when known). side 'other' = the line on the other side instead (the Split column), when there is one.
+   * Returns { key } or { why }.
+   */
+  Book.prototype.reclassKeyForRow = function (txnId, accountId, splitIndex, side) {
+    var t = this.txById[txnId];
+    if (!t || t.status !== 'posted') return { why: 'Not a posted transaction.' };
+    var list = parts(this, t); if (!list.length) return { why: 'This transaction has no lines that can be reclassified.' };
+    var idx = splitIndexes(t, list), si = splitIndex === '' || splitIndex === undefined || splitIndex === null ? -1 : +splitIndex, n = -1;
+    if (si >= 0 && t.splits && t.splits[si] && (!accountId || t.splits[si].accountId === accountId)) n = idx.indexOf(si);
+    if (n < 0 && accountId) { var on = list.map(function (p, j) { return p.accountId === accountId ? j : -1; }).filter(function (j) { return j >= 0; }); if (on.length === 1) n = on[0]; else if (on.length > 1 && side !== 'other') return { why: 'Several lines of this transaction use the same account; open the General Ledger for it to pick one.' }; else if (on.length > 1) n = on[0]; }
+    if (n < 0 && !accountId) {   // no account known: the one line that is not the bank, card, receivable or payable side
+      var cat = list.map(function (p, j) { return p.part === 'line' || p.part === 'jline' ? j : -1; }).filter(function (j) { return j >= 0; });
+      if (cat.length === 1) n = cat[0]; else return { why: cat.length ? 'This transaction has several lines; open it in the General Ledger to pick one.' : 'This transaction has no category line.' };
+      side = 'row';
+    }
+    if (n < 0) return { why: 'The line is not in this transaction any more.' };
+    var p = list[n];
+    if (side === 'other') {
+      var others = list.filter(function (q, j) { return j !== n && q.accountId !== p.accountId; });
+      if (others.length !== 1) return { why: others.length ? 'The other side is split over ' + others.length + ' lines; open the transaction to change them.' : 'This transaction has no other side.' };
+      p = others[0];
+    }
+    return { key: t.id + '|' + p.part + '|' + p.i, accountId: p.accountId };
+  };
 
   /** Which posted split a part produced (same account and amount, in order) — used for bank-feed links. */
   function splitIndexes(t, list) {
@@ -12442,7 +12469,10 @@
     else if (p.part === 'head' && b.depositedBy && b.depositedBy[t.id] && b.sys('UNDEP') && p.accountId === b.sys('UNDEP').id) acc = 'Already in a deposit. Remove it from the deposit first.';
     else if (si >= 0 && linked[t.id + ':' + si]) acc = 'Matched to a bank feed line. Undo the match in the Bank feed first.';
     var cls = p.part === 'to' ? 'A transfer has one class; change it on the "from" side.' : '';
-    return { acc: acc, cls: cls };
+    var con = p.sys ? 'Accounts Receivable and Payable lines follow their customer or vendor; change the invoice or bill instead.'
+      : p.fixedName ? 'The name on a payment, refund or transfer is changed on the transaction itself.'
+      : p.deposited ? 'A payment taken out of Undeposited Funds keeps the name of its payment.' : '';
+    return { acc: acc, cls: cls, con: con };
   }
 
   Book.prototype.reclassRows = function (o) {
@@ -12499,18 +12529,22 @@
   function plan(b, keys, change) {
     var want = {}, blocked = [], byTxn = {};
     (keys || []).forEach(function (k) { want[k] = 1; var id = k.split('|')[0]; (byTxn[id] = byTxn[id] || []).push(k); });
-    var acc = change.accountId || '', cls = change.classId;
-    if (!acc && cls === undefined) throw err('Choose a new account, a new class, or both.');
+    var acc = change.accountId || '', cls = change.classId, con = change.contactId;
+    if (!acc && cls === undefined && con === undefined) throw err('Choose a new account, class or name.');
+    if (con && !b.contactById[con]) throw err('Choose a name that exists.');
     if (cls && !(b.classById ? b.classById[cls] : (b.classes || []).some(function (c) { return c.id === cls; }))) throw err('Choose a class that exists.');
-    var linked = b._bankLinked ? b._bankLinked() : {}, drafts = [], moves = {}, classes = 0, lines = 0;
+    var linked = b._bankLinked ? b._bankLinked() : {}, drafts = [], moves = {}, classes = 0, names = 0, lines = 0, detail = [];
     Object.keys(byTxn).forEach(function (id) {
       var t = b.txById[id]; if (!t || t.status !== 'posted') { byTxn[id].forEach(function (k) { blocked.push({ key: k, why: 'No longer posted.' }); }); return; }
       var list = parts(b, t), idx = splitIndexes(t, list), d = U.clone(t), touched = false, tcls = t.classId || '';
-      var headCls = false;
+      var headCls = false, headCon = false, def = S.TXN_TYPES[t.type] || {};
       list.forEach(function (p, n) {
         var k = t.id + '|' + p.part + '|' + p.i; if (!want[k]) return;
-        var w = whyNot(b, t, p, idx[n], linked), did = false;
-        if (w.all) { blocked.push({ key: k, why: w.all }); return; }
+        var w = whyNot(b, t, p, idx[n], linked), did = false, nb = blocked.length;
+        var row = { key: k, txnId: t.id, part: p.part, amount: p.amount, before: { accountId: p.accountId, classId: p.classId || '', contactId: p.contactId || '' } };
+        row.after = { accountId: row.before.accountId, classId: row.before.classId, contactId: row.before.contactId };
+        detail.push(row);
+        if (w.all) { blocked.push({ key: k, why: w.all }); row.why = w.all; return; }
         if (acc && acc !== p.accountId) {
           if (w.acc) { blocked.push({ key: k, why: w.acc }); }
           else {
@@ -12519,7 +12553,7 @@
             else {
               if (p.part === 'head') d.accountId = acc; else if (p.part === 'to') d.toAccountId = acc;
               else if (p.part === 'line') d.lines[p.i].accountId = acc; else d.jlines[p.i].accountId = acc;
-              var mk = p.accountId + '>' + acc; moves[mk] = (moves[mk] || 0) + p.amount; did = true;
+              var mk = p.accountId + '>' + acc; moves[mk] = (moves[mk] || 0) + p.amount; did = true; row.after.accountId = acc;
             }
           }
         }
@@ -12527,10 +12561,28 @@
         else if (cls !== undefined && (cls || '') !== (p.classId || '') && !w.cls) {
           if (p.part === 'head') headCls = true;
           else { var L = p.part === 'line' ? d.lines[p.i] : d.jlines[p.i]; if (cls) L.classId = cls; else delete L.classId; }
-          classes++; did = true;
+          classes++; did = true; row.after.classId = cls || '';
         }
+        if (con !== undefined && (con || '') !== (p.contactId || '')) {
+          var c = con ? b.contactById[con] : null;
+          var badCon = w.con || (p.part === 'head' && !con && def.contact && def.contact !== 'any' ? 'A ' + (def.label || '').toLowerCase() + ' needs a ' + def.contact + '.' : '')
+            || (c && p.part === 'head' && def.contact && def.contact !== 'any' && c.kind !== def.contact ? 'A ' + (def.label || '').toLowerCase() + ' needs a ' + def.contact + ', not a ' + c.kind + '.' : '')
+            || (p.part === 'jline' && b.accById[acc || p.accountId] && /^(ar|ap)$/.test(b.accById[acc || p.accountId].type) ? 'Receivable and payable journal lines keep their customer or vendor.' : '');
+          if (badCon) blocked.push({ key: k, why: badCon });
+          else {
+            if (p.part === 'head') headCon = true;
+            else { var L2 = p.part === 'line' ? d.lines[p.i] : d.jlines[p.i]; if (con) L2.contactId = con; else L2.contactId = ''; }
+            names++; did = true; row.after.contactId = con || '';
+          }
+        }
+        if (blocked.length > nb) row.why = blocked.slice(nb).map(function (x) { return x.why; }).join(' ');
+        row.ok = did;
         if (did) { touched = true; lines++; }
       });
+      if (headCon) {   // the header name is also the name of lines without their own: pin those first
+        (d.lines || []).forEach(function (l) { if (!l.contactId && t.contactId) l.contactId = t.contactId; });
+        d.contactId = con || '';
+      }
       if (headCls) {   // the header class is also the default for lines without their own: pin those first
         (d.lines || []).forEach(function (l) { if (!l.classId && tcls) l.classId = tcls; });
         (d.jlines || []).forEach(function (l) { if (!l.classId && tcls) l.classId = tcls; });
@@ -12539,13 +12591,13 @@
       if (touched) { delete d.splits; delete d.total; delete d.status; drafts.push(d); }
     });
     var mv = Object.keys(moves).map(function (k) { var p = k.split('>'); return { from: p[0], to: p[1], amount: moves[k] }; });
-    return { drafts: drafts, moves: mv, classes: classes, txns: drafts.length, lines: lines, blocked: blocked };
+    return { drafts: drafts, moves: mv, classes: classes, names: names, txns: drafts.length, lines: lines, blocked: blocked, detail: detail };
   }
   Book.prototype.reclassPreview = function (keys, change) {
     var p = plan(this, keys, change || {}); delete p.drafts; return p;
   };
 
-  Book.prototype.reclassify = function (keys, change, note) {
+  Book.prototype.reclassify = function (keys, change, note, opts) {
     var self = this, p;
     try { p = plan(this, keys, change || {}); } catch (e) { return Promise.reject(e); }
     if (!p.drafts.length) return Promise.reject(err(p.blocked.length ? 'None of the selected lines can be changed: ' + p.blocked[0].why : 'Nothing to change: the selected lines already use that account and class.'));
@@ -12553,11 +12605,12 @@
     var batchId = U.uid('rcl');
     return this._raw_saveTransactions(p.drafts).then(function (saved) {
       var c = U.clone(self.company), list = c.reclassBatches = (c.reclassBatches || []).slice(-49);
-      var rec = { id: batchId, at: new Date().toISOString(), note: String(note || ''), accountId: (change || {}).accountId || '', classId: (change || {}).classId,
+      var rec = { id: batchId, at: new Date().toISOString(), note: String(note || ''), source: String((opts || {}).source || ''), accountId: (change || {}).accountId || '', classId: (change || {}).classId, contactId: (change || {}).contactId,
         txns: saved.map(function (t, i) { return { id: t.id, version: t.version, before: before[i] }; }), lines: p.lines, moves: p.moves };
       list.push(rec);
       var audit = self._auditEntry('reclassify', null, 'Reclassified ' + p.lines + ' line' + (p.lines === 1 ? '' : 's') + ' in ' + saved.length + ' transaction' + (saved.length === 1 ? '' : 's') +
-        (rec.accountId ? ' to ' + self.accountLabel(rec.accountId) : '') + (rec.classId !== undefined ? ' · class ' + (rec.classId ? (self.classFullName ? self.classFullName(rec.classId) : rec.classId) : 'none') : '') + (rec.note ? ' — ' + rec.note : ''), null);
+        (rec.accountId ? ' to ' + self.accountLabel(rec.accountId) : '') + (rec.classId !== undefined ? ' · class ' + (rec.classId ? (self.classFullName ? self.classFullName(rec.classId) : rec.classId) : 'none') : '') +
+        (rec.contactId !== undefined ? ' · name ' + (rec.contactId ? self.contactLabel(rec.contactId) : 'none') : '') + (rec.source ? ' (from ' + rec.source + ')' : '') + (rec.note ? ' — ' + rec.note : ''), null);
       return self._commit([{ store: 'company', value: c }, { store: 'audit', value: audit }], function () { self.company = c; self.audit.push(audit); })
         .then(function () { return { batchId: batchId, txns: saved.length, lines: p.lines, blocked: p.blocked, moves: p.moves }; });
     });
@@ -18138,7 +18191,7 @@
     const shown = rows.slice(page * size, page * size + size);
     el.innerHTML = UI.page(b.accountLabel(a.id), `
       ${isBank ? `<a class="btn" href="#/reconcile?account=${esc(a.id)}">Reconcile</a><a class="btn" href="#/bankfeed?account=${esc(a.id)}">Bank feed</a>` : ''}
-      <a class="btn" href="#/paste?account=${esc(a.id)}" data-testid="reg-paste">Paste entries</a>${UI.columnsButton('list:register')}<button class="btn" id="reg-export">Export</button>`, `
+      <a class="btn" href="#/paste?account=${esc(a.id)}" data-testid="reg-paste">Paste entries</a>${UI.reclassPick ? UI.reclassPick.button('reg-reclass') : ''}${UI.columnsButton('list:register')}<button class="btn" id="reg-export">Export</button>`, `
       <div class="summary-strip"><div><span>${S.isBS(a.type) ? 'Balance' : 'All-time total'}</span><b>${UI.money(b.accountBalance(a.id), { symbol: true })}</b></div>
       ${isBank ? `<div><span>Reconciled balance</span><b>${UI.money(b.reconciledBalance(a.id), { symbol: true })}</b></div>` : ''}
       <div><span>Type</span><b class="plain">${esc(S.TYPE[a.type].label)}</b></div></div>
@@ -18149,13 +18202,15 @@
         <button class="btn small" id="reg-apply">Apply</button>
       </div>
       ${shown.length ? `<table class="data"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Payee / name</th><th>Account (other side)</th><th>Memo</th><th class="num">${cols[0]}</th><th class="num">${cols[1]}</th><th data-col="Cleared" title="Cleared status"><span aria-hidden="true">✓</span><span class="sr-only">Cleared</span></th><th class="num">Balance</th></tr></thead><tbody>
-      ${shown.map((x) => `<tr class="click${x.t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(x.t.id)}"><td>${UI.date(x.t.date)}</td><td>${esc(UI.typeLabel(x.t.type))}</td><td>${esc(x.t.number)}</td>
+      ${shown.map((x) => `<tr class="click${x.t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(x.t.id)}"${UI.rk(x.t, a.id, x.i)}><td>${UI.date(x.t.date)}</td><td>${esc(UI.typeLabel(x.t.type))}</td><td>${esc(x.t.number)}</td>
         <td>${esc(UI.contactName(x.s.contactId || x.t.contactId))}</td><td class="memo">${esc(b.splitCounterpart(x.t, x.i))}</td><td class="memo">${esc(x.s.memo || x.t.memo)}</td>
         <td class="num">${x.amount > 0 ? UI.money(x.amount) : ''}</td><td class="num">${x.amount < 0 ? UI.money(-x.amount) : ''}</td>
         <td class="cleared">${x.s.cleared === 'R' ? '<span title="Reconciled">R</span>' : x.s.cleared === 'C' ? '<span title="Cleared">C</span>' : ''}</td><td class="num">${UI.money(x.balance)}</td></tr>`).join('')}
       </tbody></table>${UI.pager(rows.length, page, size, (p) => UI.go('#/register/' + a.id + '?' + UI.qs(Object.assign({}, r.params, { page: p }))))}`
         : UI.empty('No transactions in this account' + (q || r.params.from ? ' match the filters.' : ' yet.'))}`);
     UI.customize.list(el, { p: r.params, from: r.params.from, go: (ch) => UI.go('#/register/' + a.id + '?' + UI.qs(Object.assign({}, r.params, ch, { page: '' }))) });
+    // 1.77: Reclassify from the register; in a bank or card register the line that changes is the other side (the category)
+    if (UI.reclassPick) { const tbl = el.querySelector('table.data'); if (tbl) UI.reclassPick.bind(el, { button: '#reg-reclass', scope: tbl, accountId: a.id, side: isBank ? 'other' : 'row', source: 'Register ' + b.accountLabel(a.id) }); else { const x = el.querySelector('#reg-reclass'); if (x) x.remove(); } }
     UI.fillLayout(el, 'table.data', 'list:register', 1);
     UI.bindRowLinks(el);
     const apply = () => UI.go('#/register/' + a.id + '?' + UI.qs({ q: el.querySelector('#reg-q').value, from: el.querySelector('#reg-from').value, to: el.querySelector('#reg-to').value, tb: r.params.tb, sb: r.params.sb, sd: r.params.sd }));
@@ -21840,7 +21895,7 @@
     const tkey = 'report:' + key + (def.cols ? ':' + (p.columns || 'total') : '') + (def.compare ? ':' + (p.compare || 'none') : '');
     el.innerHTML = `<div class="page report-page fill">
       <div class="page-head no-print"><div><a href="#/reports" class="back">Reports</a><h1>${esc(savedView ? savedView.name : def.title)}</h1></div>
-        <div class="actions">${favEntry ? `<button type="button" class="btn rc-star${isFav ? ' on' : ''}" id="rp-fav" data-testid="rp-fav" aria-pressed="${isFav}" title="${isFav ? 'Remove from favorites' : 'Add to favorites'}">${isFav ? '★' : '☆'}<span class="sr-only"> Favorite</span></button>` : ''}<button type="button" class="btn" id="rp-customize" data-testid="rp-customize" title="Customize Report: columns, total by, sort by, filters, header and footer, fonts and numbers">Customize Report</button><button type="button" class="btn" id="rp-saveview" data-testid="rp-saveview" title="Memorize: save these settings, including the customization, under a name in My reports">${savedView ? 'Save' : 'Memorize'}</button><button type="button" class="btn" id="rp-refresh" data-testid="rp-refresh" title="Run the report again with the latest entries">Refresh</button>${def.kind === 'year' ? '<a class="btn" href="#/1099">1099 setup</a>' : ''}${def.fields ? '<button type="button" class="btn" id="rp-fields" data-testid="rp-fields">Fields</button>' : UI.columnsButton(tkey)}<button class="btn" id="rp-iif" data-testid="rp-iif" aria-pressed="false" title="Pick entries and download them for QuickBooks Desktop">.iif</button><button class="btn" data-x="csv">CSV</button><button class="btn" data-x="xlsx" data-key="e">Excel</button><button class="btn" data-x="pdf">PDF</button><button class="btn primary" data-print data-key="p">Print</button></div></div>
+        <div class="actions">${favEntry ? `<button type="button" class="btn rc-star${isFav ? ' on' : ''}" id="rp-fav" data-testid="rp-fav" aria-pressed="${isFav}" title="${isFav ? 'Remove from favorites' : 'Add to favorites'}">${isFav ? '★' : '☆'}<span class="sr-only"> Favorite</span></button>` : ''}<button type="button" class="btn" id="rp-customize" data-testid="rp-customize" title="Customize Report: columns, total by, sort by, filters, header and footer, fonts and numbers">Customize Report</button><button type="button" class="btn" id="rp-saveview" data-testid="rp-saveview" title="Memorize: save these settings, including the customization, under a name in My reports">${savedView ? 'Save' : 'Memorize'}</button><button type="button" class="btn" id="rp-refresh" data-testid="rp-refresh" title="Run the report again with the latest entries">Refresh</button>${def.kind === 'year' ? '<a class="btn" href="#/1099">1099 setup</a>' : ''}${def.fields ? '<button type="button" class="btn" id="rp-fields" data-testid="rp-fields">Fields</button>' : UI.columnsButton(tkey)}${UI.reclassPick ? UI.reclassPick.button() : ''}<button class="btn" id="rp-iif" data-testid="rp-iif" aria-pressed="false" title="Pick entries and download them for QuickBooks Desktop">.iif</button><button class="btn" data-x="csv">CSV</button><button class="btn" data-x="xlsx" data-key="e">Excel</button><button class="btn" data-x="pdf">PDF</button><button class="btn primary" data-print data-key="p">Print</button></div></div>
       <form class="toolbar wrap no-print" id="rp-form">
         ${def.kind === 'range' ? `<label>Period ${UI.rangeSelect('rp-range', p.range)}</label>
           <label>From <input type="date" id="rp-from" value="${esc(p.from)}"></label><label>To <input type="date" id="rp-to" value="${esc(p.to)}"></label>` : def.kind === 'year' ? `<label>Tax year <select id="rp-year">${years.map((y) => `<option${y === p.year ? ' selected' : ''}>${y}</option>`).join('')}</select></label>
@@ -21911,6 +21966,8 @@
       UI.exportMatrix(def.title.replace(/[^A-Za-z]+/g, '_'), header.concat(cz.matrix || out.matrix), btn.dataset.x, { report: true });
     }));
     bindIIF(el, b, def, period);
+    // 1.77: tick rows and reclassify them right here (account, class, name), with a before/after review and undo
+    if (UI.reclassPick) UI.reclassPick.bind(el, { scope: el.querySelector('article.report'), accountId: def.account ? p.account || '' : '', source: out.title || def.title });
   };
 
   /**
@@ -22037,7 +22094,7 @@
         <tr class="muted"><td colspan="8">Beginning balance</td>${cell(a.opening)}</tr>`;
       mtx.push([{ v: a.label, bold: true }]); mtx.push(['', '', 'Beginning balance', '', '', '', '', '', '', m(a.opening)]);
       a.rows.forEach((x) => {
-        if (shown < MAX) html += `<tr><td>${UI.date(x.date)}</td><td>${UI.txnLink(x.t, x.type)}</td><td>${esc(x.number)}</td><td>${esc(x.name)}</td><td class="memo">${esc(x.memo)}</td><td class="memo">${esc(x.split)}</td><td class="num">${x.debit ? UI.money(x.debit) : ''}</td><td class="num">${x.credit ? UI.money(x.credit) : ''}</td>${cell(x.balance)}</tr>`;
+        if (shown < MAX) html += `<tr${UI.rk(x.t, a.accountId, x.i)}><td>${UI.date(x.date)}</td><td>${UI.txnLink(x.t, x.type)}</td><td>${esc(x.number)}</td><td>${esc(x.name)}</td><td class="memo">${esc(x.memo)}</td><td class="memo">${esc(x.split)}</td><td class="num">${x.debit ? UI.money(x.debit) : ''}</td><td class="num">${x.credit ? UI.money(x.credit) : ''}</td>${cell(x.balance)}</tr>`;
         else truncated = true;
         shown++;
         mtx.push(['', U.fmtDate(x.date), x.type, x.number, x.name, x.memo, x.split, x.debit ? m(x.debit) : '', x.credit ? m(x.credit) : '', m(x.balance)]);
@@ -22086,7 +22143,7 @@
         if (a.opening) { html += `<tr class="txd-open muted"><td colspan="8" class="txd-t">Beginning balance</td><td class="num">${UI.money(a.opening)}</td></tr>`; mtx.push(['', 'Beginning balance', '', '', '', '', '', '', '', m(a.opening)]); }
         a.rows.forEach((x) => {
           rows++;
-          html += `<tr class="click txd-row" data-href="#/txn/${esc(x.t.id)}"><td class="txd-t">${UI.txnLink(x.t, x.type)}</td><td>${UI.date(x.date)}</td><td>${esc(x.number || '')}</td><td class="memo"><span title="${esc(x.name)}">${esc(x.name)}</span></td><td class="memo"><span title="${esc(x.memo || '')}">${esc(x.memo || '')}</span></td><td class="memo"><span title="${esc(x.split)}">${esc(x.split)}</span></td><td class="num">${money(x.debit)}</td><td class="num">${money(x.credit)}</td><td class="num">${UI.money(x.balance)}</td></tr>`;
+          html += `<tr class="click txd-row" data-href="#/txn/${esc(x.t.id)}"${UI.rk(x.t, n.accountId, x.i)}><td class="txd-t">${UI.txnLink(x.t, x.type)}</td><td>${UI.date(x.date)}</td><td>${esc(x.number || '')}</td><td class="memo"><span title="${esc(x.name)}">${esc(x.name)}</span></td><td class="memo"><span title="${esc(x.memo || '')}">${esc(x.memo || '')}</span></td><td class="memo"><span title="${esc(x.split)}">${esc(x.split)}</span></td><td class="num">${money(x.debit)}</td><td class="num">${money(x.credit)}</td><td class="num">${UI.money(x.balance)}</td></tr>`;
           mtx.push(['', x.type, U.fmtDate(x.date), x.number || '', x.name, x.memo || '', x.split, x.debit ? m(x.debit) : '', x.credit ? m(x.credit) : '', m(x.balance)]);
         });
         t.debit = a.totalDebit; t.credit = a.totalCredit; t.balance = a.closing;
@@ -22122,7 +22179,7 @@
     let td = 0, tc = 0, n = 0;
     list.forEach((t) => {
       t.splits.forEach((s, i) => {
-        if (n < 6000) html += `<tr class="${i === 0 ? 'first' : ''}"><td>${i === 0 ? UI.date(t.date) : ''}</td><td>${i === 0 ? UI.txnLink(t, UI.typeLabel(t.type)) : ''}</td><td>${i === 0 ? esc(t.number) : ''}</td><td>${esc(UI.contactName(s.contactId))}</td><td>${esc(b.accountLabel(s.accountId))}</td><td class="memo">${esc(s.memo)}</td><td class="num">${s.amount > 0 ? UI.money(s.amount) : ''}</td><td class="num">${s.amount < 0 ? UI.money(-s.amount) : ''}</td></tr>`;
+        if (n < 6000) html += `<tr class="${i === 0 ? 'first' : ''}"${UI.rk(t, s.accountId, i)}><td>${i === 0 ? UI.date(t.date) : ''}</td><td>${i === 0 ? UI.txnLink(t, UI.typeLabel(t.type)) : ''}</td><td>${i === 0 ? esc(t.number) : ''}</td><td>${esc(UI.contactName(s.contactId))}</td><td>${esc(b.accountLabel(s.accountId))}</td><td class="memo">${esc(s.memo)}</td><td class="num">${s.amount > 0 ? UI.money(s.amount) : ''}</td><td class="num">${s.amount < 0 ? UI.money(-s.amount) : ''}</td></tr>`;
         n++;
         if (s.amount > 0) td += s.amount; else tc -= s.amount;
         mtx.push([U.fmtDate(t.date), UI.typeLabel(t.type), t.number, UI.contactName(s.contactId), s.memo || t.memo, b.accountLabel(s.accountId), s.amount > 0 ? m(s.amount) : '', s.amount < 0 ? m(-s.amount) : '']);
@@ -28282,6 +28339,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
   function cents(v) { const s = String(v || '').replace(/[$,\s]/g, ''); return s && isFinite(+s) ? U.toCents(s) : ''; }
 
+  UI.reclassHistory = (b) => history(b);   // also the History button of Reclassify on reports (1.77)
   function history(b) {
     const list = b.reclassBatches();
     return UI.modal({ title: 'Reclassify history', wide: true,
@@ -28292,6 +28350,232 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
         <p class="muted small">Undo puts every transaction of that change back as it was, if none was edited since. Each change and undo is in the audit log.</p>` : '<p class="muted">Nothing reclassified yet.</p>',
       onMount: (m, close) => m.querySelectorAll('[data-undo]').forEach((x) => x.addEventListener('click', () => b.undoReclass(x.dataset.undo).then(() => { UI.toast('Reclassification undone.'); close(null); UI.render(); }, UI.error))),
       actions: [{ label: 'Close', value: null }] });
+  }
+})();
+
+;
+/* == js/ui-reclass-pick.js == */
+/* VaultBook — Reclassify from any report or register (1.77.0).
+ * A "Reclassify" button on every report and register that lists transactions. Pressed, each transaction row gets a
+ * tick box; Shift+click ticks a range, the box on a group heading (or its Total line) ticks the whole group, and
+ * "Select rows containing…" ticks every row whose text has a word (a payee, a memo). Reclassify opens a review that
+ * shows each line before and after; the change goes through Book.reclassify (one atomic write, every rule re-checked:
+ * closed periods, reconciled lines, bank-feed matches, A/R and A/P lines), is kept in the audit trail and the
+ * Reclassify history, and can be undone from the bar. The report then runs again.
+ *
+ * Rows say which line they are with data-rk (transaction id), data-racc (the account the row is on) and data-rsi
+ * (the split index); see UI.rk. A row without them is resolved from its transaction link alone (one category line).
+ *
+ * UI.reclassPick.button(id) → button HTML. UI.reclassPick.bind(el, { scope, accountId, side, source, key }).
+ */
+(function () {
+  'use strict';
+  const UI = OB.ui, U = OB.util, esc = U.esc;
+  const st = { on: false, key: '', sel: new Map(), anchor: '', undo: null };
+
+  /** Row attributes that name the line a report row shows. */
+  UI.rk = (t, accountId, si) => ` data-rk="${esc(t && t.id ? t.id : t || '')}" data-racc="${esc(accountId || '')}" data-rsi="${si === undefined || si === null ? '' : esc(String(si))}"`;
+
+  const P = UI.reclassPick = {};
+  P.button = (id) => `<button type="button" class="btn${st.on ? ' on' : ''}" id="${id || 'rp-reclass'}" data-testid="rp-reclass" aria-pressed="${st.on}" title="Tick lines in this report and move them to another account, class or name">Reclassify</button>`;
+  P.state = st;
+
+  const txnOf = (b, tr) => {
+    let id = tr.dataset.rk || '';
+    if (!id && (tr.dataset.href || '').indexOf('#/txn/') === 0) id = decodeURIComponent(tr.dataset.href.slice(6).split(/[?#&]/)[0]);
+    if (!id) { const a = tr.querySelector('a[href^="#/txn/"]'); if (a) id = decodeURIComponent(a.getAttribute('href').slice(6).split(/[?#&]/)[0]); }
+    const t = id && b.txById[id];
+    return t && t.status === 'posted' ? t : null;
+  };
+  const rowText = (tr) => tr.textContent.replace(/\s+/g, ' ').trim();
+  const TOTAL = /(^|\s)(grand|subtotal|total|txd-tot|txd-grand|cz-t|sum)(\s|$)/;
+  const isHeading = (tr) => /(^|\s)(cz-h|txd-acc|txd-grp)(\s|$)/.test(tr.className) || (tr.cells.length === 1 && !TOTAL.test(tr.className) && !/^(beginning|opening) balance|balance forward|^total\b/i.test(rowText(tr)));
+
+  P.bind = (el, o) => {
+    const b = UI.book, btn = el.querySelector(o.button || '#rp-reclass'), scope = o.scope || el;
+    if (!btn) return;
+    const all = [...scope.querySelectorAll('tbody tr')];
+    const rows = [];
+    all.forEach((tr) => {
+      const t = txnOf(b, tr); if (!t) return;
+      const acc = tr.dataset.racc || o.accountId || '', si = tr.dataset.rsi || '';
+      rows.push({ tr, id: t.id + '|' + acc + '|' + si, txnId: t.id, acc, si });
+    });
+    if (!rows.length) { btn.remove(); return; }
+    const key = b.company.id + '|' + (o.key || location.hash.split('?')[0]);
+    if (st.key !== key) { st.key = key; st.on = false; st.sel.clear(); st.anchor = ''; st.undo = null; }   // another report or register starts unticked
+    btn.classList.toggle('on', st.on); btn.setAttribute('aria-pressed', String(st.on));
+    btn.addEventListener('click', () => { st.on = !st.on; if (!st.on) { st.sel.clear(); st.undo = null; } UI.render(); });
+    if (!st.on) return;
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    [...st.sel.keys()].forEach((k) => { if (!byId.has(k)) st.sel.delete(k); });   // rows no longer shown are not selected
+    scope.classList.add('rcp-on');
+
+    // one box per row, at the start of its first cell
+    rows.forEach((r) => {
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.className = 'rcp-box no-print'; cb.dataset.rid = r.id;
+      const t = b.txById[r.txnId];
+      cb.setAttribute('aria-label', 'Select ' + UI.typeLabel(t.type) + (t.number ? ' ' + t.number : '') + ' ' + U.fmtDate(t.date));
+      r.tr.cells[0].insertBefore(cb, r.tr.cells[0].firstChild); r.box = cb;
+    });
+    // groups: runs of rows between headings and totals; the box goes on the heading, else on the group's Total line
+    const groups = [];
+    let cur = null, lastHead = null;
+    all.forEach((tr) => {
+      const r = rows.find((x) => x.tr === tr);
+      if (r) { if (!cur) { cur = { rows: [], head: lastHead }; groups.push(cur); } cur.rows.push(r); lastHead = null; return; }
+      if (cur && !cur.foot && TOTAL.test(tr.className + ' ' + (/^total\b/i.test(rowText(tr)) ? 'total' : ''))) cur.foot = tr;
+      cur = null;
+      lastHead = isHeading(tr) ? tr : null;
+    });
+    groups.filter((g) => g.rows.length > 1 && (g.head || g.foot)).forEach((g) => {
+      const host = (g.head || g.foot).cells[0]; if (!host) return;
+      const label = rowText(g.head || g.foot).replace(/^total\s+/i, '');
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.className = 'rcp-grp no-print';
+      cb.setAttribute('aria-label', 'Select all ' + g.rows.length + ' in ' + label); cb.title = 'Select all ' + g.rows.length + ' rows in ' + label;
+      host.insertBefore(cb, host.firstChild); g.box = cb;
+    });
+
+    const bar = document.createElement('div'); bar.className = 'banner info rcp-bar no-print'; bar.setAttribute('data-testid', 'rcp-bar');
+    bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Reclassify selection');
+    (o.barBefore || scope).parentNode.insertBefore(bar, o.barBefore || scope);
+    const amountOf = (r) => { const s = r.si !== '' ? (b.txById[r.txnId].splits || [])[+r.si] : null; return s ? s.amount : 0; };
+    const draw = () => {
+      const n = st.sel.size, tot = [...st.sel.values()].reduce((s, r) => s + amountOf(r), 0), u = st.undo;
+      bar.innerHTML = `<span><strong data-testid="rcp-count">${n}</strong> of ${rows.length} selected${n && tot ? ' · ' + esc(U.fmt(Math.abs(tot), { symbol: true })) + (tot < 0 ? ' Cr' : ' Dr') : ''}</span>
+        <label class="rcp-find">Select rows containing <input type="search" id="rcp-q" data-testid="rcp-q" placeholder="e.g. Walmart" aria-label="Select rows containing"></label>
+        <button class="btn small" id="rcp-all">Select all ${rows.length}</button>
+        <button class="btn small" id="rcp-none" ${n ? '' : 'disabled'}>Clear</button>
+        <button class="btn small primary" id="rcp-go" data-testid="rcp-go" ${n ? '' : 'disabled'}>Reclassify ${n || ''}…</button>
+        <button class="btn small" id="rcp-hist" title="Earlier reclassifications, with Undo">History</button>
+        ${u ? `<span class="rcp-done" data-testid="rcp-done" role="status">${esc(u.text)} <button class="btn small" id="rcp-undo" data-testid="rcp-undo">Undo</button></span>` : ''}
+        <button class="btn small rcp-x" id="rcp-close" aria-label="Stop reclassifying" title="Done">×</button>`;
+      const on = (q, f) => { const x = bar.querySelector(q); if (x) x.addEventListener('click', f); };
+      on('#rcp-all', () => { rows.forEach((r) => st.sel.set(r.id, r)); sync(); });
+      on('#rcp-none', () => { st.sel.clear(); sync(); });
+      on('#rcp-go', () => review(b, rows, o));
+      on('#rcp-hist', () => (UI.reclassHistory ? UI.reclassHistory(b) : UI.go('#/reclassify')));
+      on('#rcp-close', () => { st.on = false; st.sel.clear(); st.undo = null; UI.render(); });
+      on('#rcp-undo', () => b.undoReclass(u.batchId).then(() => { st.undo = null; UI.toast('Reclassification undone.'); UI.render(); }, UI.error));
+      const q = bar.querySelector('#rcp-q');
+      q.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return; e.preventDefault();
+        const w = q.value.trim().toLowerCase(); if (!w) return;
+        const hit = rows.filter((r) => rowText(r.tr).toLowerCase().indexOf(w) >= 0);
+        hit.forEach((r) => st.sel.set(r.id, r));
+        UI.toast(hit.length ? 'Selected ' + hit.length + ' row' + (hit.length === 1 ? '' : 's') + ' containing “' + q.value.trim() + '”.' : 'No rows contain “' + q.value.trim() + '”.', hit.length ? 'ok' : 'warn');
+        sync(); const nq = bar.querySelector('#rcp-q'); if (nq) nq.focus();
+      });
+    };
+    const sync = () => {
+      rows.forEach((r) => { r.box.checked = st.sel.has(r.id); r.tr.classList.toggle('rcp-sel', r.box.checked); });
+      groups.forEach((g) => { if (!g.box) return; const k = g.rows.filter((r) => st.sel.has(r.id)).length; g.box.checked = k === g.rows.length; g.box.indeterminate = k > 0 && k < g.rows.length; });
+      draw();
+    };
+    let shift = false;
+    scope.addEventListener('click', (e) => {
+      if (!e.target.closest || !e.target.closest('.rcp-box, .rcp-grp')) return;
+      shift = e.shiftKey; e.stopPropagation();   // a tick does not open the entry
+    }, true);
+    scope.addEventListener('change', (e) => {
+      const c = e.target;
+      if (c.classList.contains('rcp-grp')) { const g = groups.find((x) => x.box === c); if (g) g.rows.forEach((r) => (c.checked ? st.sel.set(r.id, r) : st.sel.delete(r.id))); sync(); return; }
+      if (!c.classList.contains('rcp-box')) return;
+      const ids = rows.map((r) => r.id), a = ids.indexOf(st.anchor), z = ids.indexOf(c.dataset.rid);
+      if (shift && a >= 0 && z >= 0) rows.slice(Math.min(a, z), Math.max(a, z) + 1).forEach((r) => (c.checked ? st.sel.set(r.id, r) : st.sel.delete(r.id)));   // Shift+click: the range from the last ticked row
+      else { const r = byId.get(c.dataset.rid); if (c.checked) st.sel.set(r.id, r); else st.sel.delete(r.id); st.anchor = c.dataset.rid; }
+      shift = false; sync();
+    });
+    sync();
+  };
+
+  /* ---------- review: before and after, then one atomic change ---------- */
+  function review(b, rows, o) {
+    const picked = [...st.sel.values()];
+    if (!picked.length) return;
+    const useClass = b.feature('classes') || (b.classes || []).length > 0;
+    const anyAcc = picked.some((r) => r.acc);
+    let side = o.side === 'other' ? 'other' : 'row';
+    const resolve = () => {
+      const keys = [], skipped = [], seen = new Set();
+      picked.forEach((r) => {
+        const k = b.reclassKeyForRow(r.txnId, r.acc, r.si, side);
+        if (k.key) { if (!seen.has(k.key)) { seen.add(k.key); keys.push(k.key); } }
+        else skipped.push({ r, why: k.why });
+      });
+      return { keys, skipped };
+    };
+    const acctName = (id) => (id ? b.accountLabel(id) : '');
+    const arrow = (a, z, f) => (a === z ? `<span class="muted">${esc(f(a))}</span>` : `<s>${esc(f(a)) || '—'}</s> → <b>${esc(f(z)) || '—'}</b>`);
+    const html = `<div class="rcp-review">
+      ${anyAcc ? `<fieldset class="rcp-side"><legend>Which line to change</legend>
+        <label><input type="radio" name="rcp-side" value="row"${side === 'row' ? ' checked' : ''}> The line on this report's account</label>
+        <label><input type="radio" name="rcp-side" value="other"${side === 'other' ? ' checked' : ''}> The other side (the Split column)</label></fieldset>` : ''}
+      <div class="rcp-fields">
+        <label class="field"><span>New account</span>${UI.comboHtml('account', 'line', '', 'id="rcp-acc"', { placeholder: 'Keep the account', label: 'New account' })}</label>
+        ${useClass ? `<label class="field"><span>Class</span><select id="rcp-cls"><option value="__keep">Keep the class</option><option value="">(no class)</option>${b.sortedClasses().map((c) => `<option value="${esc(c.id)}">${esc(b.classFullName(c.id))}</option>`).join('')}</select></label>` : ''}
+        <label class="field"><span><input type="checkbox" id="rcp-docon"> Customer:job / name</span>${UI.comboHtml('contact', 'any', '', 'id="rcp-con"', { placeholder: 'Keep the name', label: 'New name' })}</label>
+        <label class="field rcp-note"><span>Note for the audit trail (optional)</span><input id="rcp-note" maxlength="200"></label>
+      </div>
+      <div id="rcp-pv" aria-live="polite"></div></div>`;
+    let last = null;
+    const change = (m) => {
+      const c = {}, acc = m.querySelector('#rcp-acc').value, cls = m.querySelector('#rcp-cls'), con = m.querySelector('#rcp-con').value;
+      if (acc) c.accountId = acc;
+      if (cls && cls.value !== '__keep') c.classId = cls.value;
+      if (m.querySelector('#rcp-docon').checked) c.contactId = con;
+      return c;
+    };
+    const paint = (m) => {
+      const pv = m.querySelector('#rcp-pv'), c = change(m), res = resolve();
+      last = { keys: res.keys, change: c, lines: 0 };
+      const skip = res.skipped.map((x) => { const t = b.txById[x.r.txnId]; return `<li>${esc(UI.typeLabel(t.type) + ' ' + (t.number || '') + ' · ' + U.fmtDate(t.date))} — ${esc(x.why)}</li>`; }).join('');
+      if (!c.accountId && c.classId === undefined && c.contactId === undefined) {
+        pv.innerHTML = `<p class="muted">${res.keys.length} line${res.keys.length === 1 ? '' : 's'} selected. Choose a new account${useClass ? ', class' : ''} or name to see the change.</p>${skip ? `<div class="banner warn"><p><b>${res.skipped.length} row${res.skipped.length === 1 ? '' : 's'} can’t be used:</b></p><ul>${skip}</ul></div>` : ''}`;
+        return;
+      }
+      let p;
+      try { p = b.reclassPreview(res.keys, c); } catch (e) { pv.innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
+      last.lines = p.lines;
+      const moves = p.moves.map((x) => `<li><b>${esc(U.fmt(Math.abs(x.amount), { symbol: true }))}</b> from ${esc(acctName(x.from))} to <b>${esc(acctName(x.to))}</b></li>`).join('');
+      const MAX = 200;
+      const tr = p.detail.slice(0, MAX).map((d) => {
+        const t = b.txById[d.txnId];
+        return `<tr class="${d.ok ? '' : 'rcp-blocked'}"><td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number || '')}</td><td class="memo" title="${esc(t.memo || '')}">${esc(t.memo || '')}</td><td class="num">${UI.money(Math.abs(d.amount))}<span class="muted small"> ${d.amount < 0 ? 'Cr' : 'Dr'}</span></td>
+          <td>${arrow(d.before.accountId, d.after.accountId, acctName)}</td>${useClass ? `<td>${arrow(d.before.classId, d.after.classId, (id) => (id ? b.classFullName(id) : ''))}</td>` : ''}<td>${arrow(d.before.contactId, d.after.contactId, (id) => (id ? b.contactLabel(id) : ''))}</td>
+          <td>${d.ok ? '<span class="ok-text">Will change</span>' : `<span class="warn-text" title="${esc(d.why || '')}">Skipped: ${esc(d.why || 'nothing to change')}</span>`}</td></tr>`;
+      }).join('');
+      pv.innerHTML = `<p data-testid="rcp-summary">${p.lines ? `<b>${p.lines}</b> line${p.lines === 1 ? '' : 's'} in <b>${p.txns}</b> transaction${p.txns === 1 ? '' : 's'} will change.` : '<b>Nothing will change.</b>'}${p.blocked.length ? ` ${p.blocked.length} will be skipped.` : ''}</p>
+        ${moves ? `<ul class="rcp-moves">${moves}</ul>` : ''}
+        <div class="rcp-tbl scroll-area"><table class="data compact" data-testid="rcp-detail"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Memo</th><th class="num">Amount</th><th>Account</th>${useClass ? '<th>Class</th>' : ''}<th>Name</th><th>Result</th></tr></thead><tbody>${tr}</tbody></table></div>
+        ${p.detail.length > MAX ? `<p class="muted small">and ${p.detail.length - MAX} more lines.</p>` : ''}
+        ${skip ? `<div class="banner warn"><p><b>${res.skipped.length} row${res.skipped.length === 1 ? '' : 's'} can’t be used:</b></p><ul>${skip}</ul></div>` : ''}
+        <p class="muted small">Only the lines shown change; the other side of each transaction (for example the bank deposit) stays as it is. Closed-period, reconciled and bank-matched entries are skipped. You can undo this afterwards.</p>`;
+    };
+    return UI.modal({
+      title: 'Reclassify ' + picked.length + ' selected row' + (picked.length === 1 ? '' : 's'), wide: true, cls: 'rcp-modal', html,
+      onMount: (m) => {
+        m.addEventListener('change', (e) => {
+          if (e.target.name === 'rcp-side') side = e.target.value;
+          if (e.target.id === 'rcp-con') m.querySelector('#rcp-docon').checked = true;
+          paint(m);
+        });
+        paint(m);
+      },
+      actions: [{ label: 'Cancel', value: null }, { label: 'Reclassify', primary: true, collect: (m) => {
+        paint(m);
+        if (!last || !last.lines) { UI.toast(last && (last.change.accountId || last.change.classId !== undefined || last.change.contactId !== undefined) ? 'Nothing to change for the selected lines.' : 'Choose a new account, class or name first.', 'error'); return false; }
+        return { keys: last.keys, change: last.change, note: m.querySelector('#rcp-note').value };
+      } }]
+    }).then((v) => {
+      if (!v) return;
+      return b.reclassify(v.keys, v.change, v.note, { source: o.source || '' }).then((res) => {
+        const text = `Reclassified ${res.lines} line${res.lines === 1 ? '' : 's'} in ${res.txns} transaction${res.txns === 1 ? '' : 's'}.` + (res.blocked.length ? ' ' + res.blocked.length + ' skipped.' : '');
+        st.sel.clear(); st.anchor = ''; st.undo = { batchId: res.batchId, text };
+        UI.toast(text);
+        UI.render();   // the report runs again with the change
+      });
+    }).catch(UI.error);
   }
 })();
 

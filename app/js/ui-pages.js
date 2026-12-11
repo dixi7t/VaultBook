@@ -379,7 +379,7 @@
     const shown = rows.slice(page * size, page * size + size);
     el.innerHTML = UI.page(b.accountLabel(a.id), `
       ${isBank ? `<a class="btn" href="#/reconcile?account=${esc(a.id)}">Reconcile</a><a class="btn" href="#/bankfeed?account=${esc(a.id)}">Bank feed</a>` : ''}
-      <a class="btn" href="#/paste?account=${esc(a.id)}" data-testid="reg-paste">Paste entries</a>${UI.columnsButton('list:register')}<button class="btn" id="reg-export">Export</button>`, `
+      <a class="btn" href="#/paste?account=${esc(a.id)}" data-testid="reg-paste">Paste entries</a>${UI.reclassPick ? UI.reclassPick.button('reg-reclass') : ''}${UI.columnsButton('list:register')}<button class="btn" id="reg-export">Export</button>`, `
       <div class="summary-strip"><div><span>${S.isBS(a.type) ? 'Balance' : 'All-time total'}</span><b>${UI.money(b.accountBalance(a.id), { symbol: true })}</b></div>
       ${isBank ? `<div><span>Reconciled balance</span><b>${UI.money(b.reconciledBalance(a.id), { symbol: true })}</b></div>` : ''}
       <div><span>Type</span><b class="plain">${esc(S.TYPE[a.type].label)}</b></div></div>
@@ -390,13 +390,15 @@
         <button class="btn small" id="reg-apply">Apply</button>
       </div>
       ${shown.length ? `<table class="data"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Payee / name</th><th>Account (other side)</th><th>Memo</th><th class="num">${cols[0]}</th><th class="num">${cols[1]}</th><th data-col="Cleared" title="Cleared status"><span aria-hidden="true">✓</span><span class="sr-only">Cleared</span></th><th class="num">Balance</th></tr></thead><tbody>
-      ${shown.map((x) => `<tr class="click${x.t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(x.t.id)}"><td>${UI.date(x.t.date)}</td><td>${esc(UI.typeLabel(x.t.type))}</td><td>${esc(x.t.number)}</td>
+      ${shown.map((x) => `<tr class="click${x.t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(x.t.id)}"${UI.rk(x.t, a.id, x.i)}><td>${UI.date(x.t.date)}</td><td>${esc(UI.typeLabel(x.t.type))}</td><td>${esc(x.t.number)}</td>
         <td>${esc(UI.contactName(x.s.contactId || x.t.contactId))}</td><td class="memo">${esc(b.splitCounterpart(x.t, x.i))}</td><td class="memo">${esc(x.s.memo || x.t.memo)}</td>
         <td class="num">${x.amount > 0 ? UI.money(x.amount) : ''}</td><td class="num">${x.amount < 0 ? UI.money(-x.amount) : ''}</td>
         <td class="cleared">${x.s.cleared === 'R' ? '<span title="Reconciled">R</span>' : x.s.cleared === 'C' ? '<span title="Cleared">C</span>' : ''}</td><td class="num">${UI.money(x.balance)}</td></tr>`).join('')}
       </tbody></table>${UI.pager(rows.length, page, size, (p) => UI.go('#/register/' + a.id + '?' + UI.qs(Object.assign({}, r.params, { page: p }))))}`
         : UI.empty('No transactions in this account' + (q || r.params.from ? ' match the filters.' : ' yet.'))}`);
     UI.customize.list(el, { p: r.params, from: r.params.from, go: (ch) => UI.go('#/register/' + a.id + '?' + UI.qs(Object.assign({}, r.params, ch, { page: '' }))) });
+    // 1.77: Reclassify from the register; in a bank or card register the line that changes is the other side (the category)
+    if (UI.reclassPick) { const tbl = el.querySelector('table.data'); if (tbl) UI.reclassPick.bind(el, { button: '#reg-reclass', scope: tbl, accountId: a.id, side: isBank ? 'other' : 'row', source: 'Register ' + b.accountLabel(a.id) }); else { const x = el.querySelector('#reg-reclass'); if (x) x.remove(); } }
     UI.fillLayout(el, 'table.data', 'list:register', 1);
     UI.bindRowLinks(el);
     const apply = () => UI.go('#/register/' + a.id + '?' + UI.qs({ q: el.querySelector('#reg-q').value, from: el.querySelector('#reg-from').value, to: el.querySelector('#reg-to').value, tb: r.params.tb, sb: r.params.sb, sd: r.params.sd }));

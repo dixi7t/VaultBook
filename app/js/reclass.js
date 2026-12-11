@@ -26,26 +26,53 @@
     if (!def.special) {
       var sign = def.headSide === 'D' ? 1 : -1, total = b.lineTotal(t.lines) + (t.tax || 0);
       var headId = def.head === 'AR' ? ar : def.head === 'AP' ? ap : t.accountId;
-      out.push({ part: 'head', i: 0, accountId: headId, classId: tcls, amount: sign * total, memo: t.memo, sys: def.head === 'AR' || def.head === 'AP' });
+      out.push({ part: 'head', i: 0, accountId: headId, classId: tcls, contactId: t.contactId || '', amount: sign * total, memo: t.memo, sys: def.head === 'AR' || def.head === 'AP' });
       (t.lines || []).forEach(function (l, i) {
         if (!l.amount) return;
-        out.push({ part: 'line', i: i, accountId: l.accountId, classId: l.classId || tcls, amount: -sign * l.amount, memo: l.description, item: !!l.itemId, cost: !!l.cost, deposited: !!l.fromTxnId });
+        out.push({ part: 'line', i: i, accountId: l.accountId, classId: l.classId || tcls, contactId: l.contactId || t.contactId || '', amount: -sign * l.amount, memo: l.description, item: !!l.itemId, cost: !!l.cost, deposited: !!l.fromTxnId });
       });
       return out;
     }
     switch (t.type) {
-      case 'payment': case 'vendorRefund': out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, amount: t.amount, memo: t.memo }); break;
-      case 'customerRefund': case 'billPayment': out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, amount: -t.amount, memo: t.memo }); break;
+      case 'payment': case 'vendorRefund': out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, contactId: t.contactId || '', amount: t.amount, memo: t.memo, fixedName: true }); break;
+      case 'customerRefund': case 'billPayment': out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, contactId: t.contactId || '', amount: -t.amount, memo: t.memo, fixedName: true }); break;
       case 'transfer':
-        out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, amount: -t.amount, memo: t.memo });
-        out.push({ part: 'to', i: 0, accountId: t.toAccountId, classId: tcls, amount: t.amount, memo: t.memo }); break;
+        out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, contactId: t.contactId || '', amount: -t.amount, memo: t.memo, fixedName: true });
+        out.push({ part: 'to', i: 0, accountId: t.toAccountId, classId: tcls, contactId: t.contactId || '', amount: t.amount, memo: t.memo, fixedName: true }); break;
       case 'journal':
-        (t.jlines || []).forEach(function (l, i) { var a = (l.debit || 0) - (l.credit || 0); if (a) out.push({ part: 'jline', i: i, accountId: l.accountId, classId: l.classId || tcls, amount: a, memo: l.memo, sys: l.accountId === ar || l.accountId === ap }); });
+        (t.jlines || []).forEach(function (l, i) { var a = (l.debit || 0) - (l.credit || 0); if (a) out.push({ part: 'jline', i: i, accountId: l.accountId, classId: l.classId || tcls, contactId: l.contactId || '', amount: a, memo: l.memo, sys: l.accountId === ar || l.accountId === ap }); });
         break;
     }
     return out;
   }
   Book.prototype.reclassParts = function (t) { return parts(this, t); };
+
+  /**
+   * The reclassify key of a report or register row (1.77): the line of transaction txnId posted to accountId
+   * (split splitIndex when known). side 'other' = the line on the other side instead (the Split column), when there is one.
+   * Returns { key } or { why }.
+   */
+  Book.prototype.reclassKeyForRow = function (txnId, accountId, splitIndex, side) {
+    var t = this.txById[txnId];
+    if (!t || t.status !== 'posted') return { why: 'Not a posted transaction.' };
+    var list = parts(this, t); if (!list.length) return { why: 'This transaction has no lines that can be reclassified.' };
+    var idx = splitIndexes(t, list), si = splitIndex === '' || splitIndex === undefined || splitIndex === null ? -1 : +splitIndex, n = -1;
+    if (si >= 0 && t.splits && t.splits[si] && (!accountId || t.splits[si].accountId === accountId)) n = idx.indexOf(si);
+    if (n < 0 && accountId) { var on = list.map(function (p, j) { return p.accountId === accountId ? j : -1; }).filter(function (j) { return j >= 0; }); if (on.length === 1) n = on[0]; else if (on.length > 1 && side !== 'other') return { why: 'Several lines of this transaction use the same account; open the General Ledger for it to pick one.' }; else if (on.length > 1) n = on[0]; }
+    if (n < 0 && !accountId) {   // no account known: the one line that is not the bank, card, receivable or payable side
+      var cat = list.map(function (p, j) { return p.part === 'line' || p.part === 'jline' ? j : -1; }).filter(function (j) { return j >= 0; });
+      if (cat.length === 1) n = cat[0]; else return { why: cat.length ? 'This transaction has several lines; open it in the General Ledger to pick one.' : 'This transaction has no category line.' };
+      side = 'row';
+    }
+    if (n < 0) return { why: 'The line is not in this transaction any more.' };
+    var p = list[n];
+    if (side === 'other') {
+      var others = list.filter(function (q, j) { return j !== n && q.accountId !== p.accountId; });
+      if (others.length !== 1) return { why: others.length ? 'The other side is split over ' + others.length + ' lines; open the transaction to change them.' : 'This transaction has no other side.' };
+      p = others[0];
+    }
+    return { key: t.id + '|' + p.part + '|' + p.i, accountId: p.accountId };
+  };
 
   /** Which posted split a part produced (same account and amount, in order) — used for bank-feed links. */
   function splitIndexes(t, list) {
@@ -69,7 +96,10 @@
     else if (p.part === 'head' && b.depositedBy && b.depositedBy[t.id] && b.sys('UNDEP') && p.accountId === b.sys('UNDEP').id) acc = 'Already in a deposit. Remove it from the deposit first.';
     else if (si >= 0 && linked[t.id + ':' + si]) acc = 'Matched to a bank feed line. Undo the match in the Bank feed first.';
     var cls = p.part === 'to' ? 'A transfer has one class; change it on the "from" side.' : '';
-    return { acc: acc, cls: cls };
+    var con = p.sys ? 'Accounts Receivable and Payable lines follow their customer or vendor; change the invoice or bill instead.'
+      : p.fixedName ? 'The name on a payment, refund or transfer is changed on the transaction itself.'
+      : p.deposited ? 'A payment taken out of Undeposited Funds keeps the name of its payment.' : '';
+    return { acc: acc, cls: cls, con: con };
   }
 
   Book.prototype.reclassRows = function (o) {
@@ -126,18 +156,22 @@
   function plan(b, keys, change) {
     var want = {}, blocked = [], byTxn = {};
     (keys || []).forEach(function (k) { want[k] = 1; var id = k.split('|')[0]; (byTxn[id] = byTxn[id] || []).push(k); });
-    var acc = change.accountId || '', cls = change.classId;
-    if (!acc && cls === undefined) throw err('Choose a new account, a new class, or both.');
+    var acc = change.accountId || '', cls = change.classId, con = change.contactId;
+    if (!acc && cls === undefined && con === undefined) throw err('Choose a new account, class or name.');
+    if (con && !b.contactById[con]) throw err('Choose a name that exists.');
     if (cls && !(b.classById ? b.classById[cls] : (b.classes || []).some(function (c) { return c.id === cls; }))) throw err('Choose a class that exists.');
-    var linked = b._bankLinked ? b._bankLinked() : {}, drafts = [], moves = {}, classes = 0, lines = 0;
+    var linked = b._bankLinked ? b._bankLinked() : {}, drafts = [], moves = {}, classes = 0, names = 0, lines = 0, detail = [];
     Object.keys(byTxn).forEach(function (id) {
       var t = b.txById[id]; if (!t || t.status !== 'posted') { byTxn[id].forEach(function (k) { blocked.push({ key: k, why: 'No longer posted.' }); }); return; }
       var list = parts(b, t), idx = splitIndexes(t, list), d = U.clone(t), touched = false, tcls = t.classId || '';
-      var headCls = false;
+      var headCls = false, headCon = false, def = S.TXN_TYPES[t.type] || {};
       list.forEach(function (p, n) {
         var k = t.id + '|' + p.part + '|' + p.i; if (!want[k]) return;
-        var w = whyNot(b, t, p, idx[n], linked), did = false;
-        if (w.all) { blocked.push({ key: k, why: w.all }); return; }
+        var w = whyNot(b, t, p, idx[n], linked), did = false, nb = blocked.length;
+        var row = { key: k, txnId: t.id, part: p.part, amount: p.amount, before: { accountId: p.accountId, classId: p.classId || '', contactId: p.contactId || '' } };
+        row.after = { accountId: row.before.accountId, classId: row.before.classId, contactId: row.before.contactId };
+        detail.push(row);
+        if (w.all) { blocked.push({ key: k, why: w.all }); row.why = w.all; return; }
         if (acc && acc !== p.accountId) {
           if (w.acc) { blocked.push({ key: k, why: w.acc }); }
           else {
@@ -146,7 +180,7 @@
             else {
               if (p.part === 'head') d.accountId = acc; else if (p.part === 'to') d.toAccountId = acc;
               else if (p.part === 'line') d.lines[p.i].accountId = acc; else d.jlines[p.i].accountId = acc;
-              var mk = p.accountId + '>' + acc; moves[mk] = (moves[mk] || 0) + p.amount; did = true;
+              var mk = p.accountId + '>' + acc; moves[mk] = (moves[mk] || 0) + p.amount; did = true; row.after.accountId = acc;
             }
           }
         }
@@ -154,10 +188,28 @@
         else if (cls !== undefined && (cls || '') !== (p.classId || '') && !w.cls) {
           if (p.part === 'head') headCls = true;
           else { var L = p.part === 'line' ? d.lines[p.i] : d.jlines[p.i]; if (cls) L.classId = cls; else delete L.classId; }
-          classes++; did = true;
+          classes++; did = true; row.after.classId = cls || '';
         }
+        if (con !== undefined && (con || '') !== (p.contactId || '')) {
+          var c = con ? b.contactById[con] : null;
+          var badCon = w.con || (p.part === 'head' && !con && def.contact && def.contact !== 'any' ? 'A ' + (def.label || '').toLowerCase() + ' needs a ' + def.contact + '.' : '')
+            || (c && p.part === 'head' && def.contact && def.contact !== 'any' && c.kind !== def.contact ? 'A ' + (def.label || '').toLowerCase() + ' needs a ' + def.contact + ', not a ' + c.kind + '.' : '')
+            || (p.part === 'jline' && b.accById[acc || p.accountId] && /^(ar|ap)$/.test(b.accById[acc || p.accountId].type) ? 'Receivable and payable journal lines keep their customer or vendor.' : '');
+          if (badCon) blocked.push({ key: k, why: badCon });
+          else {
+            if (p.part === 'head') headCon = true;
+            else { var L2 = p.part === 'line' ? d.lines[p.i] : d.jlines[p.i]; if (con) L2.contactId = con; else L2.contactId = ''; }
+            names++; did = true; row.after.contactId = con || '';
+          }
+        }
+        if (blocked.length > nb) row.why = blocked.slice(nb).map(function (x) { return x.why; }).join(' ');
+        row.ok = did;
         if (did) { touched = true; lines++; }
       });
+      if (headCon) {   // the header name is also the name of lines without their own: pin those first
+        (d.lines || []).forEach(function (l) { if (!l.contactId && t.contactId) l.contactId = t.contactId; });
+        d.contactId = con || '';
+      }
       if (headCls) {   // the header class is also the default for lines without their own: pin those first
         (d.lines || []).forEach(function (l) { if (!l.classId && tcls) l.classId = tcls; });
         (d.jlines || []).forEach(function (l) { if (!l.classId && tcls) l.classId = tcls; });
@@ -166,13 +218,13 @@
       if (touched) { delete d.splits; delete d.total; delete d.status; drafts.push(d); }
     });
     var mv = Object.keys(moves).map(function (k) { var p = k.split('>'); return { from: p[0], to: p[1], amount: moves[k] }; });
-    return { drafts: drafts, moves: mv, classes: classes, txns: drafts.length, lines: lines, blocked: blocked };
+    return { drafts: drafts, moves: mv, classes: classes, names: names, txns: drafts.length, lines: lines, blocked: blocked, detail: detail };
   }
   Book.prototype.reclassPreview = function (keys, change) {
     var p = plan(this, keys, change || {}); delete p.drafts; return p;
   };
 
-  Book.prototype.reclassify = function (keys, change, note) {
+  Book.prototype.reclassify = function (keys, change, note, opts) {
     var self = this, p;
     try { p = plan(this, keys, change || {}); } catch (e) { return Promise.reject(e); }
     if (!p.drafts.length) return Promise.reject(err(p.blocked.length ? 'None of the selected lines can be changed: ' + p.blocked[0].why : 'Nothing to change: the selected lines already use that account and class.'));
@@ -180,11 +232,12 @@
     var batchId = U.uid('rcl');
     return this._raw_saveTransactions(p.drafts).then(function (saved) {
       var c = U.clone(self.company), list = c.reclassBatches = (c.reclassBatches || []).slice(-49);
-      var rec = { id: batchId, at: new Date().toISOString(), note: String(note || ''), accountId: (change || {}).accountId || '', classId: (change || {}).classId,
+      var rec = { id: batchId, at: new Date().toISOString(), note: String(note || ''), source: String((opts || {}).source || ''), accountId: (change || {}).accountId || '', classId: (change || {}).classId, contactId: (change || {}).contactId,
         txns: saved.map(function (t, i) { return { id: t.id, version: t.version, before: before[i] }; }), lines: p.lines, moves: p.moves };
       list.push(rec);
       var audit = self._auditEntry('reclassify', null, 'Reclassified ' + p.lines + ' line' + (p.lines === 1 ? '' : 's') + ' in ' + saved.length + ' transaction' + (saved.length === 1 ? '' : 's') +
-        (rec.accountId ? ' to ' + self.accountLabel(rec.accountId) : '') + (rec.classId !== undefined ? ' · class ' + (rec.classId ? (self.classFullName ? self.classFullName(rec.classId) : rec.classId) : 'none') : '') + (rec.note ? ' — ' + rec.note : ''), null);
+        (rec.accountId ? ' to ' + self.accountLabel(rec.accountId) : '') + (rec.classId !== undefined ? ' · class ' + (rec.classId ? (self.classFullName ? self.classFullName(rec.classId) : rec.classId) : 'none') : '') +
+        (rec.contactId !== undefined ? ' · name ' + (rec.contactId ? self.contactLabel(rec.contactId) : 'none') : '') + (rec.source ? ' (from ' + rec.source + ')' : '') + (rec.note ? ' — ' + rec.note : ''), null);
       return self._commit([{ store: 'company', value: c }, { store: 'audit', value: audit }], function () { self.company = c; self.audit.push(audit); })
         .then(function () { return { batchId: batchId, txns: saved.length, lines: p.lines, blocked: p.blocked, moves: p.moves }; });
     });
