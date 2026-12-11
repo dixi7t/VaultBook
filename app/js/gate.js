@@ -37,27 +37,16 @@
 
   /* ---------- desktop: sign-in panel ---------- */
   function buildDesk() {
-    shell('<div class="vbd-card">'
-      + '<aside class="vbd-brand" aria-hidden="true">'
-      +   '<div class="vbd-logo"><span class="vbd-mark">VB</span><span class="vbd-name">VaultBook</span></div>'
-      +   '<p class="vbd-tag">US accounting that works offline, built for the keyboard.</p>'
-      +   '<ul class="vbd-points"><li>Books stay on this computer</li><li>Company data encrypted with your password</li><li>Double-entry ledger, reports and backups</li></ul>'
-      + '</aside>'
-      + '<form class="vbd-form" id="vbg-form" autocomplete="off" novalidate>'
-      +   '<div class="vbd-badge">' + LOCK_SVG + '<span>Locked</span></div>'
-      +   '<h1 id="vbg-t" class="vbd-t">Sign in to VaultBook</h1>'
-      +   '<p class="vbd-s">Enter the access passcode to continue.</p>'
-      +   '<label class="vbd-label" for="vbg-in">Access passcode</label>'
-      +   '<div class="vbd-field">'
-      +     '<input id="vbg-in" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" spellcheck="false" aria-describedby="vbg-msg" data-testid="gate-input">'
-      +     '<button type="button" class="vbd-show" id="vbg-show" aria-pressed="false" aria-controls="vbg-in">Show</button>'
-      +   '</div>'
-      +   '<p class="vbd-msg" id="vbg-msg" role="status" aria-live="polite"></p>'
-      +   '<button type="submit" class="vbd-go" id="vbg-go" data-testid="gate-unlock">Unlock</button>'
-      +   '<p class="vbd-help">Forgot the passcode? Ask the person who manages this VaultBook site. '
-      +   'After ' + MAX_TRIES + ' wrong tries, sign-in pauses for ' + (WAIT_MS / 1000) + ' seconds.</p>'
-      + '</form></div>'
-      + '<p class="vbd-foot">This screen keeps casual visitors out. Your books are protected by each company’s password.</p>', 'vbg-desk');
+    shell('<form class="vbd-card" id="vbg-form" autocomplete="off" novalidate>'
+      + '<div class="vbd-logo" aria-hidden="true"><span class="vbd-mark">VB</span><span class="vbd-name">VaultBook</span></div>'
+      + '<h1 id="vbg-t" class="vbd-t">' + LOCK_SVG + '<span>Locked</span></h1>'
+      + '<div class="vbd-field">'
+      +   '<input id="vbg-in" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" spellcheck="false" placeholder="Passcode" aria-label="Passcode" aria-describedby="vbg-msg" data-testid="gate-input">'
+      +   '<button type="button" class="vbd-show" id="vbg-show" aria-pressed="false" aria-controls="vbg-in">Show</button>'
+      + '</div>'
+      + '<p class="vbd-msg" id="vbg-msg" role="status" aria-live="polite"></p>'
+      + '<button type="submit" class="vbd-go" id="vbg-go" data-testid="gate-unlock">Unlock</button>'
+      + '</form>', 'vbg-desk');
     var field = $('vbg-in'), show = $('vbg-show');
     field.addEventListener('input', function () {
       var v = field.value.replace(/\D/g, '').slice(0, 4);
@@ -87,7 +76,7 @@
     var field = $('vbg-in');
     if (busy || lockedFor() > 0) return;
     var v = field.value;
-    if (!v) { $('vbg-msg').textContent = 'Enter the passcode.'; g.classList.add('vbd-bad'); field.focus(); return; }
+    if (!v) { $('vbg-msg').textContent = 'Enter your passcode.'; g.classList.add('vbd-bad'); field.focus(); return; }
     if (valid().indexOf(v) >= 0) return unlock();
     wrong();
   }
@@ -137,8 +126,8 @@
   function lockedFor() { var f = fails(); return f.until && f.until > Date.now() ? f.until - Date.now() : 0; }
   function status() {
     var wait = lockedFor(), secs = Math.ceil(wait / 1000), n = fails().n || 0;
-    if (wait > 0) return { wait: true, text: 'Too many wrong tries. Try again in ' + plural(secs, 'second') + '.' };
-    if (n) return { wait: false, text: plural(MAX_TRIES - n, 'attempt') + ' left before sign-in pauses.' };
+    if (wait > 0) return { wait: true, text: 'Too many attempts. Try again in ' + secs + 's.' };
+    if (n && MAX_TRIES - n <= 2) return { wait: false, text: plural(MAX_TRIES - n, 'attempt') + ' left.' };
     return { wait: false, text: '' };
   }
   function render() {
@@ -177,7 +166,7 @@
       var field = $('vbg-in'), st = status();
       field.value = '';
       g.classList.add('vbd-bad');
-      $('vbg-msg').textContent = st.wait ? st.text : 'That passcode is not correct. ' + st.text;
+      $('vbg-msg').textContent = st.wait ? st.text : ('Incorrect passcode. ' + st.text).trim();
       setTimeout(function () { g.classList.remove('vbg-shake'); busy = false; render(); if (!field.disabled) field.focus(); }, 420);
     }
   }
