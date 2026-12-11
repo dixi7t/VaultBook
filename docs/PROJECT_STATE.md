@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.70.0 side panels open by default + company setting, branch claude/project-thread-3kqjmg, data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.71.0 customizable toolbar + one Home window tab, branch claude/project-thread-dexty6, data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -566,6 +566,15 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 3. Run the axe audit with axe-core 4.10.2 where npm is reachable; add `#/designer` and the export dialogs.
 4. Consider compressing statement/designer Excel exports with `X.buildAsync`.
 5. FR-007 scope; earlier queue: QA-002, CONTACT-001, MIG-005, ENTRY-002, AUD-004.
+
+## 1.71.0 checkpoint (2026-12-11) — customizable toolbar, one Home window tab
+- Branch `claude/project-thread-dexty6` on 1.70.0 (43f2c9a).
+- Change 1: `#/gateway` and `#/dashboard` are one Home window in `app/js/ui-windows.js` (`basePath` maps both to `#/gateway`, `WM.isHome`, title fixed to "Home"); the page tabs (Get things done / Business overview) switch views. Saved window lists from older versions merge the two into one pinned Home window.
+- Change 2: `app/js/ui-menubar.js` toolbar reads `OB.prefs` key `toolbarItems` (array of hrefs and `|` dividers; null = default). Editor dialog (button `#tbar-edit`, View menu, right-click) with drag/↑↓ reorder, remove, add from a 40-entry catalog, dividers, Reset. Drag and right-click on the toolbar itself. Default puts Reports after Bank feed. Browser preference like `homeWidgets` and `toolbar`; no company data or schema change.
+- Files: `app/js/ui-windows.js`, `app/js/ui-menubar.js`, `app/css/studio.css`, `app/js/schema.js`, `app/CHANGELOG.txt`, test `app/tests/dev/toolbar_ui.py` (new).
+- Tests: toolbar_ui 17/17; Node 326/326; e2e 192/192; menubar_ui 17/17; studio_ui 40/40; panels_ui 13/13; build-site --check up to date.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user reviews the PR.
 
 ## 1.70.0 checkpoint (2026-12-11) — side panels open by default, company setting
 - Branch `claude/project-thread-3kqjmg` on 1.69.0 (d7da160).

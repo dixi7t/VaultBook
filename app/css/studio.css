@@ -71,7 +71,28 @@
 .st-period kbd { display: none; }
 .topbar .cmdbar { position: absolute; left: .5rem; top: 0; width: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 @media (max-width: 760px) { .mbar, .topbar > .tbar { display: none; } }
-.toolbar-off .topbar > .tbar { display: none; }   /* View › Hide the toolbar */   /* phones keep the slide-in side menu */
+.toolbar-off .topbar > .tbar { display: none; }
+/* 1.71: the person's own toolbar — the edit button beside it, drag feedback, and the Customize the toolbar dialog */
+.topbar > .tbar-edit { order: 0; flex: 0 0 auto; align-self: center; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 36px; margin-left: -.35rem; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-3); cursor: pointer; }
+.topbar > .tbar-edit svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.topbar > .tbar-edit:hover { background: var(--st-top-hover); color: var(--text); }
+.topbar > .tbar-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.toolbar-off .topbar > .tbar-edit, .no-company .tbar-edit { display: none; }
+@media (max-width: 760px) { .topbar > .tbar-edit { display: none; } }
+.tbar a.tb-dragging { opacity: .45; }
+.tbar a.tb-drop { box-shadow: inset 0 0 0 2px var(--accent); }
+.tb-ctx { z-index: 1000; }
+.tb-list { list-style: none; margin: .6rem 0; padding: 0; max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+.tb-row { display: flex; align-items: center; gap: .45rem; padding: .25rem .4rem; border-bottom: 1px solid var(--line-subtle); background: var(--surface); cursor: grab; }
+.tb-row:last-child { border-bottom: 0; }
+.tb-row.tb-dragging { opacity: .5; background: var(--accent-soft); }
+.tb-row svg { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; color: var(--text-2); }
+.tb-grip { color: var(--text-3); letter-spacing: -2px; font-size: .8rem; user-select: none; }
+.tb-name { flex: 1; min-width: 0; }
+.tb-div .tb-name { color: var(--text-3); font-style: italic; }
+.tb-divline { display: inline-block; width: 18px; height: 0; border-top: 1px dashed var(--line-strong); }
+.tb-add { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.tb-add select { flex: 1; min-width: 180px; }   /* View › Hide the toolbar */   /* phones keep the slide-in side menu */
 
 /* ---------- top bar: white, search field, period, + New ---------- */
 .topbar { height: 54px; padding: 0 .75rem 0 .5rem; gap: .5rem; background: var(--st-top); color: var(--st-top-text); border-bottom: 1px solid var(--st-top-line); }
