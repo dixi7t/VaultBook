@@ -356,7 +356,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.74.1';
+  S.APP_VERSION = '1.77.1';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -12399,26 +12399,53 @@
     if (!def.special) {
       var sign = def.headSide === 'D' ? 1 : -1, total = b.lineTotal(t.lines) + (t.tax || 0);
       var headId = def.head === 'AR' ? ar : def.head === 'AP' ? ap : t.accountId;
-      out.push({ part: 'head', i: 0, accountId: headId, classId: tcls, amount: sign * total, memo: t.memo, sys: def.head === 'AR' || def.head === 'AP' });
+      out.push({ part: 'head', i: 0, accountId: headId, classId: tcls, contactId: t.contactId || '', amount: sign * total, memo: t.memo, sys: def.head === 'AR' || def.head === 'AP' });
       (t.lines || []).forEach(function (l, i) {
         if (!l.amount) return;
-        out.push({ part: 'line', i: i, accountId: l.accountId, classId: l.classId || tcls, amount: -sign * l.amount, memo: l.description, item: !!l.itemId, cost: !!l.cost, deposited: !!l.fromTxnId });
+        out.push({ part: 'line', i: i, accountId: l.accountId, classId: l.classId || tcls, contactId: l.contactId || t.contactId || '', amount: -sign * l.amount, memo: l.description, item: !!l.itemId, cost: !!l.cost, deposited: !!l.fromTxnId });
       });
       return out;
     }
     switch (t.type) {
-      case 'payment': case 'vendorRefund': out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, amount: t.amount, memo: t.memo }); break;
-      case 'customerRefund': case 'billPayment': out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, amount: -t.amount, memo: t.memo }); break;
+      case 'payment': case 'vendorRefund': out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, contactId: t.contactId || '', amount: t.amount, memo: t.memo, fixedName: true }); break;
+      case 'customerRefund': case 'billPayment': out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, contactId: t.contactId || '', amount: -t.amount, memo: t.memo, fixedName: true }); break;
       case 'transfer':
-        out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, amount: -t.amount, memo: t.memo });
-        out.push({ part: 'to', i: 0, accountId: t.toAccountId, classId: tcls, amount: t.amount, memo: t.memo }); break;
+        out.push({ part: 'head', i: 0, accountId: t.accountId, classId: tcls, contactId: t.contactId || '', amount: -t.amount, memo: t.memo, fixedName: true });
+        out.push({ part: 'to', i: 0, accountId: t.toAccountId, classId: tcls, contactId: t.contactId || '', amount: t.amount, memo: t.memo, fixedName: true }); break;
       case 'journal':
-        (t.jlines || []).forEach(function (l, i) { var a = (l.debit || 0) - (l.credit || 0); if (a) out.push({ part: 'jline', i: i, accountId: l.accountId, classId: l.classId || tcls, amount: a, memo: l.memo, sys: l.accountId === ar || l.accountId === ap }); });
+        (t.jlines || []).forEach(function (l, i) { var a = (l.debit || 0) - (l.credit || 0); if (a) out.push({ part: 'jline', i: i, accountId: l.accountId, classId: l.classId || tcls, contactId: l.contactId || '', amount: a, memo: l.memo, sys: l.accountId === ar || l.accountId === ap }); });
         break;
     }
     return out;
   }
   Book.prototype.reclassParts = function (t) { return parts(this, t); };
+
+  /**
+   * The reclassify key of a report or register row (1.77): the line of transaction txnId posted to accountId
+   * (split splitIndex when known). side 'other' = the line on the other side instead (the Split column), when there is one.
+   * Returns { key } or { why }.
+   */
+  Book.prototype.reclassKeyForRow = function (txnId, accountId, splitIndex, side) {
+    var t = this.txById[txnId];
+    if (!t || t.status !== 'posted') return { why: 'Not a posted transaction.' };
+    var list = parts(this, t); if (!list.length) return { why: 'This transaction has no lines that can be reclassified.' };
+    var idx = splitIndexes(t, list), si = splitIndex === '' || splitIndex === undefined || splitIndex === null ? -1 : +splitIndex, n = -1;
+    if (si >= 0 && t.splits && t.splits[si] && (!accountId || t.splits[si].accountId === accountId)) n = idx.indexOf(si);
+    if (n < 0 && accountId) { var on = list.map(function (p, j) { return p.accountId === accountId ? j : -1; }).filter(function (j) { return j >= 0; }); if (on.length === 1) n = on[0]; else if (on.length > 1 && side !== 'other') return { why: 'Several lines of this transaction use the same account; open the General Ledger for it to pick one.' }; else if (on.length > 1) n = on[0]; }
+    if (n < 0 && !accountId) {   // no account known: the one line that is not the bank, card, receivable or payable side
+      var cat = list.map(function (p, j) { return p.part === 'line' || p.part === 'jline' ? j : -1; }).filter(function (j) { return j >= 0; });
+      if (cat.length === 1) n = cat[0]; else return { why: cat.length ? 'This transaction has several lines; open it in the General Ledger to pick one.' : 'This transaction has no category line.' };
+      side = 'row';
+    }
+    if (n < 0) return { why: 'The line is not in this transaction any more.' };
+    var p = list[n];
+    if (side === 'other') {
+      var others = list.filter(function (q, j) { return j !== n && q.accountId !== p.accountId; });
+      if (others.length !== 1) return { why: others.length ? 'The other side is split over ' + others.length + ' lines; open the transaction to change them.' : 'This transaction has no other side.' };
+      p = others[0];
+    }
+    return { key: t.id + '|' + p.part + '|' + p.i, accountId: p.accountId };
+  };
 
   /** Which posted split a part produced (same account and amount, in order) — used for bank-feed links. */
   function splitIndexes(t, list) {
@@ -12442,7 +12469,10 @@
     else if (p.part === 'head' && b.depositedBy && b.depositedBy[t.id] && b.sys('UNDEP') && p.accountId === b.sys('UNDEP').id) acc = 'Already in a deposit. Remove it from the deposit first.';
     else if (si >= 0 && linked[t.id + ':' + si]) acc = 'Matched to a bank feed line. Undo the match in the Bank feed first.';
     var cls = p.part === 'to' ? 'A transfer has one class; change it on the "from" side.' : '';
-    return { acc: acc, cls: cls };
+    var con = p.sys ? 'Accounts Receivable and Payable lines follow their customer or vendor; change the invoice or bill instead.'
+      : p.fixedName ? 'The name on a payment, refund or transfer is changed on the transaction itself.'
+      : p.deposited ? 'A payment taken out of Undeposited Funds keeps the name of its payment.' : '';
+    return { acc: acc, cls: cls, con: con };
   }
 
   Book.prototype.reclassRows = function (o) {
@@ -12499,18 +12529,22 @@
   function plan(b, keys, change) {
     var want = {}, blocked = [], byTxn = {};
     (keys || []).forEach(function (k) { want[k] = 1; var id = k.split('|')[0]; (byTxn[id] = byTxn[id] || []).push(k); });
-    var acc = change.accountId || '', cls = change.classId;
-    if (!acc && cls === undefined) throw err('Choose a new account, a new class, or both.');
+    var acc = change.accountId || '', cls = change.classId, con = change.contactId;
+    if (!acc && cls === undefined && con === undefined) throw err('Choose a new account, class or name.');
+    if (con && !b.contactById[con]) throw err('Choose a name that exists.');
     if (cls && !(b.classById ? b.classById[cls] : (b.classes || []).some(function (c) { return c.id === cls; }))) throw err('Choose a class that exists.');
-    var linked = b._bankLinked ? b._bankLinked() : {}, drafts = [], moves = {}, classes = 0, lines = 0;
+    var linked = b._bankLinked ? b._bankLinked() : {}, drafts = [], moves = {}, classes = 0, names = 0, lines = 0, detail = [];
     Object.keys(byTxn).forEach(function (id) {
       var t = b.txById[id]; if (!t || t.status !== 'posted') { byTxn[id].forEach(function (k) { blocked.push({ key: k, why: 'No longer posted.' }); }); return; }
       var list = parts(b, t), idx = splitIndexes(t, list), d = U.clone(t), touched = false, tcls = t.classId || '';
-      var headCls = false;
+      var headCls = false, headCon = false, def = S.TXN_TYPES[t.type] || {};
       list.forEach(function (p, n) {
         var k = t.id + '|' + p.part + '|' + p.i; if (!want[k]) return;
-        var w = whyNot(b, t, p, idx[n], linked), did = false;
-        if (w.all) { blocked.push({ key: k, why: w.all }); return; }
+        var w = whyNot(b, t, p, idx[n], linked), did = false, nb = blocked.length;
+        var row = { key: k, txnId: t.id, part: p.part, amount: p.amount, before: { accountId: p.accountId, classId: p.classId || '', contactId: p.contactId || '' } };
+        row.after = { accountId: row.before.accountId, classId: row.before.classId, contactId: row.before.contactId };
+        detail.push(row);
+        if (w.all) { blocked.push({ key: k, why: w.all }); row.why = w.all; return; }
         if (acc && acc !== p.accountId) {
           if (w.acc) { blocked.push({ key: k, why: w.acc }); }
           else {
@@ -12519,7 +12553,7 @@
             else {
               if (p.part === 'head') d.accountId = acc; else if (p.part === 'to') d.toAccountId = acc;
               else if (p.part === 'line') d.lines[p.i].accountId = acc; else d.jlines[p.i].accountId = acc;
-              var mk = p.accountId + '>' + acc; moves[mk] = (moves[mk] || 0) + p.amount; did = true;
+              var mk = p.accountId + '>' + acc; moves[mk] = (moves[mk] || 0) + p.amount; did = true; row.after.accountId = acc;
             }
           }
         }
@@ -12527,10 +12561,28 @@
         else if (cls !== undefined && (cls || '') !== (p.classId || '') && !w.cls) {
           if (p.part === 'head') headCls = true;
           else { var L = p.part === 'line' ? d.lines[p.i] : d.jlines[p.i]; if (cls) L.classId = cls; else delete L.classId; }
-          classes++; did = true;
+          classes++; did = true; row.after.classId = cls || '';
         }
+        if (con !== undefined && (con || '') !== (p.contactId || '')) {
+          var c = con ? b.contactById[con] : null;
+          var badCon = w.con || (p.part === 'head' && !con && def.contact && def.contact !== 'any' ? 'A ' + (def.label || '').toLowerCase() + ' needs a ' + def.contact + '.' : '')
+            || (c && p.part === 'head' && def.contact && def.contact !== 'any' && c.kind !== def.contact ? 'A ' + (def.label || '').toLowerCase() + ' needs a ' + def.contact + ', not a ' + c.kind + '.' : '')
+            || (p.part === 'jline' && b.accById[acc || p.accountId] && /^(ar|ap)$/.test(b.accById[acc || p.accountId].type) ? 'Receivable and payable journal lines keep their customer or vendor.' : '');
+          if (badCon) blocked.push({ key: k, why: badCon });
+          else {
+            if (p.part === 'head') headCon = true;
+            else { var L2 = p.part === 'line' ? d.lines[p.i] : d.jlines[p.i]; if (con) L2.contactId = con; else L2.contactId = ''; }
+            names++; did = true; row.after.contactId = con || '';
+          }
+        }
+        if (blocked.length > nb) row.why = blocked.slice(nb).map(function (x) { return x.why; }).join(' ');
+        row.ok = did;
         if (did) { touched = true; lines++; }
       });
+      if (headCon) {   // the header name is also the name of lines without their own: pin those first
+        (d.lines || []).forEach(function (l) { if (!l.contactId && t.contactId) l.contactId = t.contactId; });
+        d.contactId = con || '';
+      }
       if (headCls) {   // the header class is also the default for lines without their own: pin those first
         (d.lines || []).forEach(function (l) { if (!l.classId && tcls) l.classId = tcls; });
         (d.jlines || []).forEach(function (l) { if (!l.classId && tcls) l.classId = tcls; });
@@ -12539,13 +12591,13 @@
       if (touched) { delete d.splits; delete d.total; delete d.status; drafts.push(d); }
     });
     var mv = Object.keys(moves).map(function (k) { var p = k.split('>'); return { from: p[0], to: p[1], amount: moves[k] }; });
-    return { drafts: drafts, moves: mv, classes: classes, txns: drafts.length, lines: lines, blocked: blocked };
+    return { drafts: drafts, moves: mv, classes: classes, names: names, txns: drafts.length, lines: lines, blocked: blocked, detail: detail };
   }
   Book.prototype.reclassPreview = function (keys, change) {
     var p = plan(this, keys, change || {}); delete p.drafts; return p;
   };
 
-  Book.prototype.reclassify = function (keys, change, note) {
+  Book.prototype.reclassify = function (keys, change, note, opts) {
     var self = this, p;
     try { p = plan(this, keys, change || {}); } catch (e) { return Promise.reject(e); }
     if (!p.drafts.length) return Promise.reject(err(p.blocked.length ? 'None of the selected lines can be changed: ' + p.blocked[0].why : 'Nothing to change: the selected lines already use that account and class.'));
@@ -12553,11 +12605,12 @@
     var batchId = U.uid('rcl');
     return this._raw_saveTransactions(p.drafts).then(function (saved) {
       var c = U.clone(self.company), list = c.reclassBatches = (c.reclassBatches || []).slice(-49);
-      var rec = { id: batchId, at: new Date().toISOString(), note: String(note || ''), accountId: (change || {}).accountId || '', classId: (change || {}).classId,
+      var rec = { id: batchId, at: new Date().toISOString(), note: String(note || ''), source: String((opts || {}).source || ''), accountId: (change || {}).accountId || '', classId: (change || {}).classId, contactId: (change || {}).contactId,
         txns: saved.map(function (t, i) { return { id: t.id, version: t.version, before: before[i] }; }), lines: p.lines, moves: p.moves };
       list.push(rec);
       var audit = self._auditEntry('reclassify', null, 'Reclassified ' + p.lines + ' line' + (p.lines === 1 ? '' : 's') + ' in ' + saved.length + ' transaction' + (saved.length === 1 ? '' : 's') +
-        (rec.accountId ? ' to ' + self.accountLabel(rec.accountId) : '') + (rec.classId !== undefined ? ' · class ' + (rec.classId ? (self.classFullName ? self.classFullName(rec.classId) : rec.classId) : 'none') : '') + (rec.note ? ' — ' + rec.note : ''), null);
+        (rec.accountId ? ' to ' + self.accountLabel(rec.accountId) : '') + (rec.classId !== undefined ? ' · class ' + (rec.classId ? (self.classFullName ? self.classFullName(rec.classId) : rec.classId) : 'none') : '') +
+        (rec.contactId !== undefined ? ' · name ' + (rec.contactId ? self.contactLabel(rec.contactId) : 'none') : '') + (rec.source ? ' (from ' + rec.source + ')' : '') + (rec.note ? ' — ' + rec.note : ''), null);
       return self._commit([{ store: 'company', value: c }, { store: 'audit', value: audit }], function () { self.company = c; self.audit.push(audit); })
         .then(function () { return { batchId: batchId, txns: saved.length, lines: p.lines, blocked: p.blocked, moves: p.moves }; });
     });
@@ -14543,6 +14596,302 @@
     }
   };
 })(typeof window !== 'undefined' ? window : globalThis);
+
+;
+/* == js/report-shape.js == */
+/* VaultBook — report shaping: "Total by", "Sort by" and row filters over a report's own rows (1.76.0).
+ * Presentation only: it reorders, regroups and re-totals the rows a report already shows. It never reads or writes the
+ * ledger, so every figure still comes from the report's own calculation (R.entries / R.statement / R.generalLedger).
+ *
+ * A grid is plain data (built from the screen table by ui-customize.js, or by hand in the Node tests):
+ *   cols: [{ label, kind: 'text' | 'money' | 'qty' | 'none' }]          'none' = a number that must not be added (%, days, rate)
+ *   rows: [{ t: 'data', cells: [text], v: [number|null] (cents for money), dims: { date, account, name, … } }
+ *          { t: 'head', label, dims: { account } }   a section heading (account, customer …)
+ *          { t: 'open', v: [...] }                    a beginning balance line
+ *          { t: 'total' }]                           a subtotal or grand total the report printed
+ * shape(grid, opt) → null (nothing to change) or { mode: 'sort' | 'group', run, rows: [out rows] }:
+ *   { t: 'data', i (index into grid.rows), set: { col: value } }   a report row, with a recomputed running balance
+ *   { t: 'head', label, depth }  { t: 'open', label, v }  { t: 'total', label, v, grand }  { t: 'keep', i }  (sort mode)
+ * Pure functions, no DOM: loaded by the app and by the Node tests.
+ */
+(function (root) {
+  'use strict';
+  var OB = root.OB = root.OB || {};
+  var X = OB.reportShape = {};
+
+  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+  /** Total by choices, in menu order. 'period' choices need a date on the rows; the others a dimension value. */
+  X.TOTAL_BY = [
+    ['', 'Default', 'base'], ['total', 'Total only', 'base'],
+    ['day', 'Day', 'period'], ['week', 'Week', 'period'], ['week2', 'Two week', 'period'], ['week4', 'Four week', 'period'],
+    ['half', 'Half month', 'period'], ['month', 'Month', 'period'], ['quarter', 'Quarter', 'period'], ['year', 'Year', 'period'],
+    ['account', 'Account list', 'dim'], ['acctype', 'Account type', 'dim'], ['customer', 'Customer', 'dim'], ['custtype', 'Customer type', 'dim'],
+    ['job', 'Customer:Job', 'dim'], ['vendor', 'Vendor', 'dim'], ['vendtype', 'Vendor type', 'dim'], ['payee', 'Payee', 'dim'],
+    ['class', 'Class', 'dim'], ['ttype', 'Transaction type', 'dim'], ['terms', 'Terms', 'dim'], ['taxline', 'Tax line', 'dim'], ['status', 'Status', 'dim']
+  ];
+  X.label = function (id) { var x = X.TOTAL_BY.filter(function (t) { return t[0] === id; })[0]; return x ? x[1] : id; };
+
+  /* ---------- numbers ---------- */
+  /** Screen text → cents (or a plain number for quantities). Accepts $, commas, (x), -x, x-. Returns null for anything else
+   *  (text, percentages, "1.2K" rounded thousands: those must never be added up). */
+  X.parse = function (s) {
+    if (s === null || s === undefined) return null;
+    s = String(s).replace(/[\s $]/g, '').replace(/,/g, '');
+    if (!s || s === '–' || s === '-' || s === '—') return null;
+    var neg = false;
+    if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
+    if (/-$/.test(s)) { neg = !neg; s = s.slice(0, -1); }
+    if (/^[-−]/.test(s)) { neg = !neg; s = s.slice(1); }
+    if (!/^\d+(\.\d+)?$/.test(s)) return null;
+    var v = Math.round(parseFloat(s) * 100);
+    return neg ? -v : v;
+  };
+  /** Column kind from its header and its cells. */
+  X.colKind = function (label, texts) {
+    var L = String(label || '').toLowerCase(), filled = texts.filter(function (t) { return String(t || '').trim() !== ''; });
+    if (!filled.length) return /debit|credit|amount|balance|total/.test(L) ? 'money' : 'text';
+    var nums = filled.filter(function (t) { return X.parse(t) !== null; });
+    if (nums.length < filled.length * 0.6) return 'text';
+    if (/%|percent|days|day\b|rate|avg|average|price|ratio|age\b|no\.|num\b|number|#|year|terms|margin/.test(L)) return 'none';
+    if (/qty|quantity|count|lines|units|on hand|reorder/.test(L)) return 'qty';
+    if (filled.some(function (t) { return /\d\.\d\d\)?-?$/.test(String(t).trim()); })) return 'money';
+    return 'none';
+  };
+
+  /* ---------- periods ---------- */
+  var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+  var ymd = function (y, m, d) { return y + '-' + p2(m) + '-' + p2(d); };
+  var dnum = function (s) { return Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 864e5; };
+  var fromNum = function (n) { var d = new Date(n * 864e5); return ymd(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()); };
+  var short = function (s) { return MON[+s.slice(5, 7) - 1] + ' ' + (+s.slice(8, 10)); };
+  var span = function (a, b) { return a.slice(0, 4) === b.slice(0, 4) ? short(a) + ' – ' + short(b) + ', ' + a.slice(0, 4) : short(a) + ', ' + a.slice(0, 4) + ' – ' + short(b) + ', ' + b.slice(0, 4); };
+  /**
+   * The period a date falls in: { key (sorts in date order), label }.
+   * Weeks run Sunday to Saturday. Two and four week periods are counted from the Sunday on or before the report's
+   * start date (opt.from). Quarters and years follow the fiscal year (opt.fyMonth, 1 = January).
+   */
+  X.period = function (date, by, opt) {
+    opt = opt || {};
+    if (!/^\d{4}-\d{2}-\d{2}/.test(date || '')) return { key: '~', label: 'No date' };
+    var y = +date.slice(0, 4), m = +date.slice(5, 7), d = +date.slice(8, 10), n = dnum(date), fm = +opt.fyMonth || 1;
+    if (by === 'day') return { key: date, label: MON[m - 1] + ' ' + d + ', ' + y };
+    if (by === 'week' || by === 'week2' || by === 'week4') {
+      var len = by === 'week' ? 7 : by === 'week2' ? 14 : 28;
+      var dow = function (k) { return (new Date(k * 864e5).getUTCDay()); };
+      var anchor = /^\d{4}-\d{2}-\d{2}$/.test(opt.from || '') ? dnum(opt.from) : n;
+      anchor -= dow(anchor);
+      var s = anchor + Math.floor((n - anchor) / len) * len;
+      var a = fromNum(s), b = fromNum(s + len - 1);
+      return { key: a, label: span(a, b) };
+    }
+    if (by === 'half') { var first = d <= 15; var last = new Date(Date.UTC(y, m, 0)).getUTCDate(); return { key: ymd(y, m, first ? 1 : 16), label: span(ymd(y, m, first ? 1 : 16), ymd(y, m, first ? 15 : last)) }; }
+    if (by === 'month') return { key: ymd(y, m, 1), label: MONTH[m - 1] + ' ' + y };
+    // fiscal quarter / year
+    var off = (m - fm + 12) % 12, fy = m >= fm ? y : y - 1;           // months since the fiscal year began
+    if (by === 'quarter') {
+      var qs = off - off % 3, sm = (fm - 1 + qs) % 12 + 1, sy = fy + Math.floor((fm - 1 + qs) / 12);
+      var em = (sm + 1) % 12 + 1, ey = sy + (sm + 2 > 12 ? 1 : 0);
+      return { key: ymd(sy, sm, 1), label: 'Q' + (qs / 3 + 1) + ' ' + (fm === 1 ? sy : 'FY ' + fy + '–' + String(fy + 1).slice(2)) + ' (' + MON[sm - 1] + ' – ' + MON[em - 1] + (sy !== ey ? ' ' + ey : '') + ')' };
+    }
+    if (by === 'year') return { key: ymd(fy, fm, 1), label: fm === 1 ? String(fy) : 'FY ' + fy + '–' + String(fy + 1).slice(2) };
+    return { key: date, label: date };
+  };
+
+  /* ---------- running balance ---------- */
+  /**
+   * Find a running-balance column: a "Balance" money column that, row after row, moves by the row's own amount
+   * (Amount, or Debit − Credit, either sign). Returns its index or -1. When found, each data row gets .delta (its
+   * movement) and each run of rows the balance it started from, so a new order or grouping can re-run the balance.
+   */
+  X.findRun = function (grid) {
+    var cols = grid.cols, bi = -1, amt = -1, deb = -1, cre = -1, others = [];
+    cols.forEach(function (c, i) {
+      var L = c.label.toLowerCase();
+      if (c.kind !== 'money') return;
+      if (bi < 0 && /^(running |ending |open )?balance$/.test(L)) { bi = i; return; }
+      others.push(i);
+      if (deb < 0 && /^(debit|deposit)/.test(L)) deb = i;
+      else if (cre < 0 && /^(credit|payment|charge)/.test(L)) cre = i;
+      else if (amt < 0 && /amount|^total$|^net$/.test(L)) amt = i;
+    });
+    if (bi < 0) return -1;
+    if (amt < 0 && (deb < 0 || cre < 0)) {   // no telling labels: one other amount is the movement, two are in and out
+      if (others.length === 1) amt = others[0];
+      else if (others.length === 2) { deb = others[0]; cre = others[1]; }
+      else return -1;
+    }
+    var mvOf = function (r) { return amt >= 0 ? (r.v[amt] || 0) : (r.v[deb] || 0) - (r.v[cre] || 0); };
+    // runs: rows between headings / subtotals, each with the opening line before it (if any)
+    var runs = [], cur = null;
+    grid.rows.forEach(function (r) {
+      if (r.t === 'open') { cur = { open: r.v[bi] || 0, rows: [] }; runs.push(cur); return; }
+      if (r.t !== 'data') { cur = null; return; }
+      if (!cur) { cur = { open: null, rows: [] }; runs.push(cur); }
+      cur.rows.push(r);
+    });
+    var score = function (rev) {
+      var tried = 0, hit = 0, up = 0, down = 0;
+      runs.forEach(function (run) {
+        var list = rev ? run.rows.slice().reverse() : run.rows, prev = rev ? null : run.open;
+        run.up = run.down = 0;
+        list.forEach(function (r) {
+          var bal = r.v[bi], mv = mvOf(r);
+          if (bal === null || bal === undefined) return;
+          if (prev !== null && prev !== undefined) { var d = bal - prev; tried++; if (d === mv && mv) { hit++; run.up++; } else if (d === -mv && mv) { hit++; run.down++; } else if (!mv && !d) hit++; }
+          prev = bal;
+        });
+        up += run.up; down += run.down;
+      });
+      return { tried: tried, hit: hit, sign: down > up ? -1 : 1 };
+    };
+    var good = function (x) { return x.tried && x.hit >= x.tried * 0.8; };
+    var fw = score(false), useRev = false, sc = fw;
+    if (!good(fw)) { var rv = score(true); if (good(rv)) { useRev = true; sc = rv; } else if (fw.tried || !runs.some(function (x) { return x.open !== null; })) return -1; else sc = score(false); }
+    // each row's movement (with its own run's sign: debit-normal and credit-normal accounts differ) and its run's start
+    var signs = {};
+    runs.forEach(function (run) {
+      var sg = run.up > run.down ? 1 : run.down > run.up ? -1 : sc.sign;
+      signs[sg] = 1;
+      run.rows.forEach(function (r) { r.delta = sg * mvOf(r); });
+      var first = useRev ? run.rows[run.rows.length - 1] : run.rows[0];
+      var start = run.open !== null && run.open !== undefined ? run.open : first && first.v[bi] !== null && first.v[bi] !== undefined ? first.v[bi] - first.delta : 0;
+      run.rows.forEach(function (r) { r.from = start; });
+    });
+    grid.mixedRun = Object.keys(signs).length > 1;
+    return bi;
+  };
+
+  /* ---------- filters ---------- */
+  /** f: [col label, op, value]; op: has (contains), eq, ne, ge, le, blank, any (not blank). */
+  X.match = function (grid, r, f) {
+    var ci = -1; grid.cols.forEach(function (c, i) { if (ci < 0 && c.label === f[0]) ci = i; });
+    if (ci < 0) return true;   // the column is not on this report: the filter does not apply
+    var text = String(r.cells[ci] || '').trim(), op = f[1], want = String(f[2] === undefined ? '' : f[2]).trim();
+    if (op === 'blank') return text === '';
+    if (op === 'any') return text !== '';
+    var num = grid.cols[ci].kind !== 'text' ? r.v[ci] : null, wn = X.parse(want);
+    if ((op === 'ge' || op === 'le' || op === 'eq' || op === 'ne') && num !== null && num !== undefined && wn !== null) {
+      return op === 'ge' ? num >= wn : op === 'le' ? num <= wn : op === 'eq' ? num === wn : num !== wn;   // both ×100, as parse keeps them
+    }
+    var t = text.toLowerCase(), w = want.toLowerCase();
+    if (op === 'eq') return t === w;
+    if (op === 'ne') return t !== w;
+    if (op === 'ge') return t >= w;
+    if (op === 'le') return t <= w;
+    return t.indexOf(w) >= 0;
+  };
+
+  /* ---------- sort ---------- */
+  function cmpRows(grid, ci, desc, dateCol) {
+    var kind = ci >= 0 ? grid.cols[ci].kind : 'text', d = desc ? -1 : 1;
+    var isDate = ci >= 0 && ci === dateCol;
+    return function (a, b) {
+      var x, y;
+      if (isDate) { x = a.dims.date || ''; y = b.dims.date || ''; }
+      else if (kind !== 'text') { x = a.v[ci]; y = b.v[ci]; x = x === null || x === undefined ? -Infinity : x; y = y === null || y === undefined ? -Infinity : y; }
+      else { x = String(a.cells[ci] || '').toLowerCase(); y = String(b.cells[ci] || '').toLowerCase(); }
+      if (x < y) return -d; if (x > y) return d;
+      return a.order - b.order;   // stable: the report's own order breaks ties
+    };
+  }
+
+  /* ---------- totals ---------- */
+  function sums(grid, rows, run, start) {
+    var v = grid.cols.map(function (c, i) {
+      if (i === run) return null;
+      if (c.kind !== 'money' && c.kind !== 'qty') return null;
+      var any = false, t = 0;
+      rows.forEach(function (r) { var x = r.v[i]; if (x !== null && x !== undefined) { any = true; t += x; } });
+      return any || c.kind === 'money' ? t : null;
+    });
+    if (run >= 0) v[run] = (start || 0) + rows.reduce(function (t, r) { return t + (r.delta || 0); }, 0);
+    return v;
+  }
+
+  /**
+   * opt: { by: '' | 'total' | TOTAL_BY id, sort: column label ('' = the report's order), desc, filters: [[label, op, value]],
+   *        from (report start, for weeks), fyMonth, keepEmpty }
+   */
+  X.shape = function (grid, opt) {
+    opt = opt || {};
+    var by = opt.by || '', filters = (opt.filters || []).filter(function (f) { return f && f[0]; });
+    var ci = -1; if (opt.sort) grid.cols.forEach(function (c, i) { if (ci < 0 && c.label === opt.sort) ci = i; });
+    var desc = !!opt.desc;
+    if (!by && ci < 0 && !filters.length && !desc) return null;
+    grid.rows.forEach(function (r, i) { r.order = i; r.dims = r.dims || {}; });
+    var run = X.findRun(grid);
+    var stale = run >= 0 ? [] : grid.cols.map(function (c, i) { return /balance/i.test(c.label) && c.kind === 'money' && grid.cols.some(function (d) { return /^date$/i.test(d.label); }) ? i : -1; }).filter(function (i) { return i >= 0; });
+    if (stale.length) stale.forEach(function (i) { grid.cols[i].kind = 'none'; });
+    if (run >= 0 && grid.mixedRun && by && by !== '') { grid.cols[run].kind = 'none'; stale.push(run); run = -1; }
+    var dateCol = -1; grid.cols.forEach(function (c, i) { if (dateCol < 0 && /^date$/i.test(c.label)) dateCol = i; });
+    var cmp = ci >= 0 ? cmpRows(grid, ci, desc, dateCol) : desc ? function (a, b) { return b.order - a.order; } : function (a, b) { return a.order - b.order; };
+    var out = [];
+    var emitRows = function (rows, start) {
+      var bal = start || 0;
+      rows.forEach(function (r) {
+        var set = {};
+        if (run >= 0) { bal += r.delta || 0; set[run] = bal; }
+        stale.forEach(function (k) { set[k] = null; });
+        out.push({ t: 'data', i: r.order, set: set });
+      });
+    };
+
+    // 1. Sort only: keep the report's own sections, headings and subtotals; sort the rows inside each run.
+    if (!by && !filters.length) {
+      var buf = [];
+      var flush = function () {
+        if (!buf.length) return;
+        var start = run >= 0 ? buf[0].from : 0;
+        emitRows(buf.slice().sort(cmp), start);
+        buf = [];
+      };
+      grid.rows.forEach(function (r, i) { if (r.t === 'data') buf.push(r); else { flush(); out.push({ t: 'keep', i: i }); } });
+      flush();
+      return { mode: 'sort', run: run, stale: stale, rows: out };
+    }
+
+    // 2. Regroup. Rows the filters drop are left out of every total.
+    var data = grid.rows.filter(function (r) { return r.t === 'data' && filters.every(function (f) { return X.match(grid, r, f); }); });
+    var groups = [], byKey = {};
+    var keyOf = function (r) {
+      if (by === 'total') return { key: '', label: '' };
+      if (by === '') return { key: (r.sec || '') + '\u0000' + (run >= 0 ? r.from : ''), label: r.sec || '', start: run >= 0 ? r.from : undefined };
+      var per = X.TOTAL_BY.filter(function (t) { return t[0] === by; })[0];
+      if (per && per[2] === 'period') return X.period(r.dims.date, by, opt);
+      var val = r.dims[by];
+      return val ? { key: String(val).toLowerCase(), label: String(val) } : { key: '￿', label: 'No ' + X.label(by).toLowerCase() };
+    };
+    data.forEach(function (r) {
+      var k = keyOf(r), g = byKey[k.key];
+      if (!g) { g = byKey[k.key] = { key: k.key, label: k.label, rows: [], first: r.order, start: k.start }; groups.push(g); }
+      g.rows.push(r);
+    });
+    var per2 = X.TOTAL_BY.filter(function (t) { return t[0] === by; })[0];
+    if (by && by !== 'total') groups.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
+    if (per2 && per2[2] === 'period' && desc && ci < 0) groups.reverse();
+    var all = [], grandStart = 0;
+    groups.forEach(function (g) {
+      var rows = g.rows.slice().sort(cmp), start = run >= 0 && by === '' ? (g.start || 0) : 0;
+      if (by !== 'total') out.push({ t: 'head', label: g.label || 'Other', depth: 0 });
+      if (by === '' && run >= 0 && g.start) out.push({ t: 'open', label: 'Beginning balance', v: grid.cols.map(function (c, i) { return i === run ? g.start : null; }) });
+      emitRows(rows, start);
+      if (by !== 'total') out.push({ t: 'total', label: 'Total ' + (g.label || 'Other'), v: sums(grid, rows, run, start) });
+      grandStart += start;
+      all = all.concat(rows);
+    });
+    out.push({ t: 'total', grand: true, label: 'TOTAL', v: sums(grid, all, run, grandStart) });
+    return { mode: 'group', run: run, stale: stale, rows: out, count: data.length };
+  };
+
+  /** Which Total by choices make sense for a grid: base choices, periods when rows carry dates, dimensions present. */
+  X.choices = function (grid) {
+    var data = grid.rows.filter(function (r) { return r.t === 'data'; });
+    var has = function (k) { return data.some(function (r) { return r.dims && r.dims[k]; }); };
+    return X.TOTAL_BY.filter(function (t) { return t[2] === 'base' || (t[2] === 'period' ? has('date') : has(t[0])); });
+  };
+})(typeof window !== 'undefined' ? window : global);
 
 ;
 /* == js/cpa-reports.js == */
@@ -17866,7 +18215,8 @@
   routes.register = (el, r) => {
     const b = UI.book, a = b.accById[r.id];
     if (!a) { el.innerHTML = UI.page('Account not found', '', UI.empty('This account does not exist.')); return; }
-    const page = +r.params.page || 0, size = 100;
+    const czOn = !!(r.params.tb || r.params.sb || r.params.sd);   // Total by / Sort by (1.76): the whole register
+    const page = czOn ? 0 : +r.params.page || 0, size = czOn ? 5000 : 100;
     const reg = b.register(a.id, r.params.from, r.params.to);
     const q = (r.params.q || '').toLowerCase();
     let rows = reg.rows.slice().reverse();
@@ -17878,7 +18228,7 @@
     const shown = rows.slice(page * size, page * size + size);
     el.innerHTML = UI.page(b.accountLabel(a.id), `
       ${isBank ? `<a class="btn" href="#/reconcile?account=${esc(a.id)}">Reconcile</a><a class="btn" href="#/bankfeed?account=${esc(a.id)}">Bank feed</a>` : ''}
-      <a class="btn" href="#/paste?account=${esc(a.id)}" data-testid="reg-paste">Paste entries</a>${UI.columnsButton('list:register')}<button class="btn" id="reg-export">Export</button>`, `
+      <a class="btn" href="#/paste?account=${esc(a.id)}" data-testid="reg-paste">Paste entries</a>${UI.reclassPick ? UI.reclassPick.button('reg-reclass') : ''}${UI.columnsButton('list:register')}<button class="btn" id="reg-export">Export</button>`, `
       <div class="summary-strip"><div><span>${S.isBS(a.type) ? 'Balance' : 'All-time total'}</span><b>${UI.money(b.accountBalance(a.id), { symbol: true })}</b></div>
       ${isBank ? `<div><span>Reconciled balance</span><b>${UI.money(b.reconciledBalance(a.id), { symbol: true })}</b></div>` : ''}
       <div><span>Type</span><b class="plain">${esc(S.TYPE[a.type].label)}</b></div></div>
@@ -17889,15 +18239,18 @@
         <button class="btn small" id="reg-apply">Apply</button>
       </div>
       ${shown.length ? `<table class="data"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Payee / name</th><th>Account (other side)</th><th>Memo</th><th class="num">${cols[0]}</th><th class="num">${cols[1]}</th><th data-col="Cleared" title="Cleared status"><span aria-hidden="true">✓</span><span class="sr-only">Cleared</span></th><th class="num">Balance</th></tr></thead><tbody>
-      ${shown.map((x) => `<tr class="click${x.t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(x.t.id)}"><td>${UI.date(x.t.date)}</td><td>${esc(UI.typeLabel(x.t.type))}</td><td>${esc(x.t.number)}</td>
+      ${shown.map((x) => `<tr class="click${x.t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(x.t.id)}"${UI.rk(x.t, a.id, x.i)}><td>${UI.date(x.t.date)}</td><td>${esc(UI.typeLabel(x.t.type))}</td><td>${esc(x.t.number)}</td>
         <td>${esc(UI.contactName(x.s.contactId || x.t.contactId))}</td><td class="memo">${esc(b.splitCounterpart(x.t, x.i))}</td><td class="memo">${esc(x.s.memo || x.t.memo)}</td>
         <td class="num">${x.amount > 0 ? UI.money(x.amount) : ''}</td><td class="num">${x.amount < 0 ? UI.money(-x.amount) : ''}</td>
         <td class="cleared">${x.s.cleared === 'R' ? '<span title="Reconciled">R</span>' : x.s.cleared === 'C' ? '<span title="Cleared">C</span>' : ''}</td><td class="num">${UI.money(x.balance)}</td></tr>`).join('')}
       </tbody></table>${UI.pager(rows.length, page, size, (p) => UI.go('#/register/' + a.id + '?' + UI.qs(Object.assign({}, r.params, { page: p }))))}`
         : UI.empty('No transactions in this account' + (q || r.params.from ? ' match the filters.' : ' yet.'))}`);
+    UI.customize.list(el, { p: r.params, from: r.params.from, go: (ch) => UI.go('#/register/' + a.id + '?' + UI.qs(Object.assign({}, r.params, ch, { page: '' }))) });
+    // 1.77: Reclassify from the register; in a bank or card register the line that changes is the other side (the category)
+    if (UI.reclassPick) { const tbl = el.querySelector('table.data'); if (tbl) UI.reclassPick.bind(el, { button: '#reg-reclass', scope: tbl, accountId: a.id, side: isBank ? 'other' : 'row', source: 'Register ' + b.accountLabel(a.id) }); else { const x = el.querySelector('#reg-reclass'); if (x) x.remove(); } }
     UI.fillLayout(el, 'table.data', 'list:register', 1);
     UI.bindRowLinks(el);
-    const apply = () => UI.go('#/register/' + a.id + '?' + UI.qs({ q: el.querySelector('#reg-q').value, from: el.querySelector('#reg-from').value, to: el.querySelector('#reg-to').value }));
+    const apply = () => UI.go('#/register/' + a.id + '?' + UI.qs({ q: el.querySelector('#reg-q').value, from: el.querySelector('#reg-from').value, to: el.querySelector('#reg-to').value, tb: r.params.tb, sb: r.params.sb, sd: r.params.sd }));
     el.querySelector('#reg-apply').addEventListener('click', apply);
     el.querySelector('#reg-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
     el.querySelector('#reg-export').addEventListener('click', () => {
@@ -17927,14 +18280,15 @@
       ${list.map((c) => `<tr class="click${c.active ? '' : ' inactive'}" data-href="#/contact/${esc(c.id)}"><td class="${c.parentId ? 'job-name' : ''}"><a href="#/contact/${esc(c.id)}">${esc(c.parentId ? '↳ ' + b.contactLabel(c.id) : c.name)}</a>${c.jobStatus ? ` <span class="badge">${esc(c.jobStatus)}</span>` : ''}</td>${has.company ? `<td>${esc(c.company)}</td>` : ''}${has.email ? `<td>${esc(c.email)}</td>` : ''}${has.phone ? `<td>${esc(c.phone)}</td>` : ''}<td class="num">${UI.money(b.contactBalance(c.id))}</td>
         <td class="actions-cell">${b.contactBalance(c.id) > 0 ? `<a class="btn ghost small" href="#/txn/new?type=${kind === 'customer' ? 'payment' : 'billPayment'}&contact=${esc(c.id)}">${kind === 'customer' ? 'Receive payment' : 'Pay'}</a>` : ''}</td></tr>`).join('')}
       </tbody></table>` : UI.empty(q ? 'No ' + title.toLowerCase() + ' match your search.' : 'No ' + title.toLowerCase() + ' yet.', `<button class="btn primary" id="c-new2">+ New ${kind}</button>`)}`);
+    UI.customize.list(el, { p: r.params, go: (ch) => UI.go('#/' + base + '?' + UI.qs(Object.assign({}, r.params, ch))) });
     UI.fillLayout(el, 'table.data', 'list:' + kind, 1);
     UI.bindRowLinks(el);
     const nb = () => UI.editContact(null, kind).then((c) => { if (c) UI.go('#/contact/' + c.id); });
     el.querySelector('#c-new').addEventListener('click', nb);
     if (el.querySelector('#c-new2')) el.querySelector('#c-new2').addEventListener('click', nb);
     let t;
-    el.querySelector('#c-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => UI.go('#/' + base + '?' + UI.qs({ q: e.target.value, inactive: r.params.inactive })), 300); });
-    el.querySelector('#c-inactive').addEventListener('change', (e) => UI.go('#/' + base + '?' + UI.qs({ q: r.params.q, inactive: e.target.checked ? 1 : '' })));
+    el.querySelector('#c-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => UI.go('#/' + base + '?' + UI.qs({ q: e.target.value, inactive: r.params.inactive, tb: r.params.tb, sb: r.params.sb, sd: r.params.sd })), 300); });
+    el.querySelector('#c-inactive').addEventListener('change', (e) => UI.go('#/' + base + '?' + UI.qs({ q: r.params.q, inactive: e.target.checked ? 1 : '', tb: r.params.tb, sb: r.params.sb, sd: r.params.sd })));
     el.querySelector('#c-export').addEventListener('click', () => UI.exportMatrix(title, [['Name', 'Company', 'Email', 'Phone', 'Address', 'Terms', 'Active', 'Open balance']].concat(
       b.contacts.filter((c) => c.kind === kind).map((c) => [c.name, c.company, c.email, c.phone, c.address, c.terms, c.active ? 'Yes' : 'No', UI.m(b.contactBalance(c.id))])), 'csv'));
     el.querySelector('#c-import').addEventListener('change', (e) => importCSVFile(e.target.files[0], (table) => {
@@ -18038,7 +18392,8 @@
     const rg = UI.ranges()[range];
     const from = range === 'custom' ? p.from : rg ? rg[1] : '', to = range === 'custom' ? p.to : rg ? rg[2] : '';
     const list = R.transactionList(b, { from, to, type: p.type, contactId: p.contact, accountId: p.account, search: p.q, status: p.status || 'posted' });
-    const page = +p.page || 0, size = 100;
+    const czOn = !!(p.tb || p.sb || p.sd);   // Total by / Sort by (1.76) work on the whole list, not one page of it
+    const page = czOn ? 0 : +p.page || 0, size = czOn ? 5000 : 100;
     const shown = list.slice(page * size, page * size + size);
     const listTitle = p.type && S.TXN_TYPES[p.type] ? (S.TXN_TYPES[p.type].plural || S.TXN_TYPES[p.type].label + 's') : 'Transactions';   // the Invoices menu item opens "Invoices"
     el.innerHTML = UI.page(listTitle, `${UI.columnsButton('list:transactions')}<button class="btn" id="tx-bulkdel" data-testid="tx-bulkdel" title="Void many transactions at once, picked by filter">Delete by filter…</button><button class="btn" id="tx-export">Export</button><button class="btn" id="tx-iif" data-testid="iif-export">Export invoices to QuickBooks (.iif)</button><button class="btn primary" id="tx-new">+ New transaction</button>`, `
@@ -18055,6 +18410,8 @@
       ${shown.length ? `<table class="data"><thead><tr>${UI.bulk.head(shown)}<th>Date</th><th>Type</th><th>No.</th><th>Name</th><th>Memo</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
       ${shown.map((t) => `<tr class="click${t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(t.id)}">${UI.bulk.cell(t)}<td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number)}</td><td>${esc(UI.contactName(t.contactId))}</td><td class="memo">${esc(t.memo)}</td><td class="num">${UI.money(t.total)}</td><td>${UI.statusBadge(t)}</td></tr>`).join('')}
       </tbody></table>${UI.pager(list.length, page, size, (pg) => UI.go('#/transactions?' + UI.qs(Object.assign({}, p, { page: pg }))))}` : UI.empty(b.transactions.length ? 'No transactions match these filters.' : 'No transactions yet. Create an invoice, record an expense, or bring in your bank transactions to get started.')}`);
+    if (czOn && list.length > size) el.querySelector('#tx-bulkbar').insertAdjacentHTML('beforebegin', `<div class="banner info">Showing the first ${size.toLocaleString()} of ${list.length.toLocaleString()} transactions. Narrow the filters to total or sort them all.</div>`);
+    UI.customize.list(el, { p, from, go: (ch) => UI.go('#/transactions?' + UI.qs(Object.assign({}, p, ch, { page: '' }))) });
     UI.fillLayout(el, 'table.data', 'list:transactions', 2);   // the select column and Date stay put
     UI.bindRowLinks(el);
     UI.bulk.bind(el, { sig: JSON.stringify([from, to, p.type, p.contact, p.account, p.q, p.status]), list, shown });
@@ -18062,7 +18419,7 @@
     if (p.bulk === '1') { history.replaceState(null, '', '#/transactions?' + UI.qs(Object.assign({}, p, { bulk: '' }))); UI.bulk.byFilter(); }
     el.querySelector('#tx-new').addEventListener('click', UI.newMenu);
     el.querySelector('#tx-range').addEventListener('change', (e) => { el.querySelector('#tx-custom').hidden = e.target.value !== 'custom'; });
-    const apply = () => UI.go('#/transactions?' + UI.qs({ q: el.querySelector('#tx-q').value, type: el.querySelector('#tx-type').value, range: el.querySelector('#tx-range').value, from: el.querySelector('#tx-from').value, to: el.querySelector('#tx-to').value, account: el.querySelector('#tx-account').value, status: el.querySelector('#tx-status').value, contact: p.contact }));
+    const apply = () => UI.go('#/transactions?' + UI.qs({ q: el.querySelector('#tx-q').value, type: el.querySelector('#tx-type').value, range: el.querySelector('#tx-range').value, from: el.querySelector('#tx-from').value, to: el.querySelector('#tx-to').value, account: el.querySelector('#tx-account').value, status: el.querySelector('#tx-status').value, contact: p.contact, tb: p.tb, sb: p.sb, sd: p.sd }));
     el.querySelector('#tx-apply').addEventListener('click', apply);
     el.querySelector('#tx-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
     el.querySelector('#tx-iif').addEventListener('click', () => UI.exportInvoicesIif());
@@ -20909,6 +21266,434 @@
 })();
 
 ;
+/* == js/ui-customize.js == */
+/* VaultBook — Customize Report for every report and list (1.76.0).
+ * The report toolbar gets Total by, Sort by (with ascending / descending) and Zoom; a Customize Report dialog adds
+ * Display (dates, basis, columns, total by, sort by), Filters, Header/Footer and Fonts & Numbers. All choices are URL
+ * parameters, so Memorize (Save view) keeps them with the report and Refresh re-runs them.
+ *
+ * Presentation only: rows are read from the report's own screen table, regrouped and re-totalled by OB.reportShape,
+ * and written back. Nothing here reads balances from the ledger or writes to it.
+ *
+ * Parameters: tb (total by), sb (sort by: a column heading), sd ('1' = descending), flt (filters, JSON [[column, op, value]]),
+ *   hc (hidden columns, JSON [heading]), zoom (50–200), hh (default header parts hidden: co,title,period,basis,gen), hs (extra parts shown: date,time),
+ *   ttl (title), sub2 (extra subtitle), ftx (footer text), hal (header alignment), fsz (s,l,xl), ffm (serif, mono),
+ *   neg (paren, trail; default minus sign), red ('0' = negatives not red), d1000, dec ('0'), zb ('1' = zero as blank).
+ */
+(function () {
+  'use strict';
+  const U = OB.util, UI = OB.ui, X = OB.reportShape, esc = U.esc;
+  const CZ = UI.customize = {};
+  CZ.KEYS = ['tb', 'sb', 'sd', 'flt', 'hc', 'zoom', 'hh', 'hs', 'ttl', 'sub2', 'ftx', 'hal', 'fsz', 'ffm', 'neg', 'red', 'd1000', 'dec', 'zb'];
+  CZ.ZOOMS = [50, 75, 90, 100, 110, 125, 150, 175, 200];
+  const json = (s, d) => { try { const v = JSON.parse(s || ''); return Array.isArray(v) ? v : d; } catch (e) { return d; } };
+  CZ.filters = (p) => json(p.flt, []).filter((f) => Array.isArray(f) && f[0]);
+  CZ.hidden = (p) => json(p.hc, []).map(String);
+  const TOTAL_RX = /(^|\s)(grand|subtotal|total|tot|txd-tot|txd-grand|r-tot|sum|foot)(\s|$)/;
+
+  /* ---------- reading a report's rows from the screen ---------- */
+  const textOf = (cell) => (cell ? cell.textContent.replace(/\s+/g, ' ').trim() : '');
+  const headLabels = (t) => { const r = t.tHead && t.tHead.rows[t.tHead.rows.length - 1]; return r ? [...r.cells].map((c) => (c.dataset.col || c.textContent || '').replace(/\s+/g, ' ').trim()) : []; };
+  const span = (tr) => [...tr.cells].reduce((n, c) => n + (c.colSpan || 1), 0);
+  const termsLabel = (t) => (t === '' || t === undefined || t === null || isNaN(+t) ? '' : +t === 0 ? 'Due on receipt' : 'Net ' + (+t));
+
+  /** Dimensions of a row: from the transaction, contact or account it links to, then from its own cells. */
+  function dimsOf(b, tr, cellsText, labels, ctx) {
+    const d = {};
+    const a = (sel) => { const x = tr.matches(sel) ? tr : tr.querySelector(sel); return x; };
+    const idFrom = (href, pre) => decodeURIComponent(href.slice(pre.length).split(/[?#&]/)[0]);
+    let txn = null, contact = null, accountId = ctx.accountId || '';
+    const h = tr.dataset.href || '';
+    if (h.indexOf('#/txn/') === 0) txn = b.txById[idFrom(h, '#/txn/')];
+    if (!txn) { const l = a('a[href^="#/txn/"]'); if (l) txn = b.txById[idFrom(l.getAttribute('href'), '#/txn/')]; }
+    if (h.indexOf('#/contact/') === 0) contact = b.contactById[idFrom(h, '#/contact/')];
+    if (!contact) { const l = a('a[href^="#/contact/"]'); if (l) contact = b.contactById[idFrom(l.getAttribute('href'), '#/contact/')]; }
+    const ra = a('a[href^="#/register/"]'); if (ra) accountId = idFrom(ra.getAttribute('href'), '#/register/');
+    if (h.indexOf('#/register/') === 0) accountId = idFrom(h, '#/register/');
+    const col = (rx) => { const i = labels.findIndex((l) => rx.test(l)); return i >= 0 ? cellsText[i] : ''; };
+    // name: the row's contact, the transaction's, or the Name column matched to a contact
+    const nameText = col(/^(name|customer|vendor|payee|payee \/ name|customer:job|source name)$/i);
+    if (!contact && txn && txn.contactId) contact = b.contactById[txn.contactId];
+    if (!contact && nameText) contact = ctx.byName[nameText.toLowerCase()] || null;
+    if (txn) { d.date = txn.date; d.ttype = UI.typeLabel(txn.type); d.status = txn.status === 'void' ? 'Voided' : 'Posted'; }
+    if (!d.date) { const dt = col(/^(date|txn date|trans date|invoice date|bill date|due date)$/i); const iso = dt && U.parseDate(dt); if (iso) d.date = iso; }
+    if (!d.ttype) { const ty = col(/^(type|transaction type|trans type)$/i); if (ty) d.ttype = ty; }
+    if (contact) {
+      const top = contact.parentId ? b.contactById[contact.parentId] || contact : contact;
+      if (contact.kind === 'customer') { d.customer = top.name; d.job = b.contactLabel ? b.contactLabel(contact.id) : contact.name; if (contact.type || top.type) d.custtype = contact.type || top.type; }
+      else { d.vendor = contact.name; if (contact.type) d.vendtype = contact.type; }
+      d.payee = b.contactLabel ? b.contactLabel(contact.id) : contact.name;
+      const tl = termsLabel(txn && txn.terms !== '' && txn.terms !== undefined ? txn.terms : contact.terms); if (tl) d.terms = tl;
+    } else if (nameText) d.payee = nameText;
+    if (!d.terms && txn) { const tl = termsLabel(txn.terms); if (tl) d.terms = tl; }
+    const cls = col(/^class$/i);
+    if (cls) d.class = cls;
+    else if (txn) { const ids = [txn.classId].concat((txn.lines || txn.jlines || []).map((l) => l.classId)).filter(Boolean); const one = [...new Set(ids)]; if (one.length === 1 && b.classFullName) d.class = b.classFullName(one[0]); }
+    const acc = accountId && b.accById[accountId];
+    if (acc) {
+      d.account = b.accountLabel(acc.id);
+      const ty = OB.schema.TYPE[acc.type]; if (ty) d.acctype = ty.label;
+      const code = (b.company.taxLines || {})[acc.id]; if (code) d.taxline = code;
+    } else { const an = col(/^account( name)?$/i); if (an) d.account = an; }
+    return d;
+  }
+
+  /**
+   * Read the report's main table (or several tables with the same columns, like the General Ledger's one per account).
+   * Returns { grid, tables, labels, rowEls } or null when the report has no list of rows to reshape.
+   */
+  CZ.extract = (root, b) => {
+    const tables = [...root.querySelectorAll('table')].filter((t) => t.tHead && t.tBodies.length && !t.closest('.cz-skip') && headLabels(t).length >= 2);
+    if (!tables.length) return null;
+    const sig = {}; tables.forEach((t) => { const k = headLabels(t).join('\u0001'); (sig[k] = sig[k] || []).push(t); });
+    let best = null, bestN = 0;
+    Object.keys(sig).forEach((k) => {
+      const n = sig[k].reduce((s, t) => s + [...t.tBodies].reduce((m, tb) => m + tb.rows.length, 0), 0);
+      if (n > bestN) { best = sig[k]; bestN = n; }
+    });
+    if (!best || bestN < 1) return null;
+    const labels = headLabels(best[0]), n = labels.length;
+    const byName = {}; b.contacts.forEach((c) => { const k = c.name.toLowerCase(); if (!byName[k]) byName[k] = c; });
+    const rows = [], rowEls = [];
+    best.forEach((t) => {
+      const sec = t.closest('section'), hd = sec && sec.querySelector('h2,h3');
+      let section = hd && !t.contains(hd) ? textOf(hd) : '', accountId;
+      const hl = hd && hd.querySelector('a[href^="#/register/"]'); if (hl) accountId = decodeURIComponent(hl.getAttribute('href').slice(11));
+      if (section) rows.push({ t: 'head', label: section }), rowEls.push(null);
+      [...t.tBodies].forEach((tb) => [...tb.rows].forEach((tr) => {
+        const cells = [...tr.cells], txt = textOf(tr);
+        if (cells.length !== n) {   // a line spanning columns: beginning balance, a subtotal, or a section heading
+          if (/^(beginning|opening) balance|balance forward/i.test(txt)) {
+            const vals = labels.map(() => null), last = cells[cells.length - 1], at = span(tr) - (last.colSpan || 1);
+            if (at < n) vals[at] = X.parse(textOf(last));
+            rows.push({ t: 'open', v: vals }); rowEls.push(tr); return;
+          }
+          if (TOTAL_RX.test(tr.className) || /^total\b/i.test(txt)) { rows.push({ t: 'total' }); rowEls.push(tr); return; }
+          if (cells.length === 1 || !cells.slice(1).some((c) => X.parse(textOf(c)) !== null)) {
+            const al = tr.querySelector('a[href^="#/register/"]');
+            accountId = al ? decodeURIComponent(al.getAttribute('href').slice(11)) : tr.dataset.acc || undefined;
+            section = txt; rows.push({ t: 'head', label: txt }); rowEls.push(tr); return;
+          }
+          rows.push({ t: 'other' }); rowEls.push(tr); return;
+        }
+        const texts = cells.map(textOf);
+        if (TOTAL_RX.test(tr.className) || /^total\b/i.test(texts[0]) || (/^total\b/i.test(texts.find((x) => x) || '') && !tr.querySelector('a[href^="#/txn/"]'))) { rows.push({ t: 'total' }); rowEls.push(tr); return; }
+        const ctx = { accountId, section, byName, sectionIsAccount: !!accountId };
+        rows.push({ t: 'data', cells: texts, sec: section, dims: dimsOf(b, tr, texts, labels, ctx) }); rowEls.push(tr);
+      }));
+    });
+    const data = rows.filter((r) => r.t === 'data');
+    if (!data.length) return null;
+    const cols = labels.map((l, i) => ({ label: l || 'Column ' + (i + 1), kind: X.colKind(l, data.map((r) => r.cells[i])) }));
+    rows.forEach((r) => { if (r.t === 'data') r.v = r.cells.map((c, i) => cols[i].kind === 'text' ? null : X.parse(c)); });
+    // a Date column sorts by the real date: give rows without a transaction the parsed one
+    return { grid: { cols, rows }, tables: best, labels: cols.map((c) => c.label), rowEls };
+  };
+
+  /* ---------- writing it back ---------- */
+  const fmtMoney = (v, nf) => OB.reportModel.fmtNumber(v, nf, {});
+  const fmtCell = (c, v, nf) => v === null || v === undefined ? '' : c.kind === 'qty' ? (v % 100 ? (v / 100).toFixed(2) : String(v / 100)) : c.kind === 'money' ? `<span class="amt${v < 0 ? ' neg' : ''}">${esc(fmtMoney(v, nf))}</span>` : esc(String(v));
+  /** Replace the report's table(s) with the shaped rows. Returns an export matrix (heading row + rows). */
+  CZ.render = (ex, res, nf) => {
+    const { grid, tables, rowEls } = ex, n = grid.cols.length, first = tables[0];
+    const firstNum = Math.max(1, grid.cols.findIndex((c) => c.kind === 'money' || c.kind === 'qty'));
+    const mtx = [grid.cols.map((c) => ({ v: c.label, bold: true }))];
+    const cellM = (c, v) => (v === null || v === undefined ? '' : c.kind === 'money' ? UI.m(v) : c.kind === 'qty' ? v / 100 : v);
+    const txtRow = (tr, bold) => { const out = []; [...tr.cells].forEach((c) => { const t = textOf(c), v = X.parse(t); out.push(v !== null && /\.\d\d\)?-?$/.test(t) ? UI.m(v, bold) : bold && t ? { v: t, bold: true } : t); for (let k = 1; k < (c.colSpan || 1); k++) out.push(''); }); return out; };
+    const body = document.createElement('tbody');
+    res.rows.forEach((o) => {
+      if (o.t === 'keep') {
+        const r = grid.rows[o.i]; let tr = rowEls[o.i];
+        if (!tr && r.t === 'head' && tables.length > 1) { tr = document.createElement('tr'); tr.className = 'cz-h'; tr.innerHTML = `<td colspan="${n}" class="lbl">${esc(r.label)}</td>`; }
+        if (!tr) return;
+        body.appendChild(tr);
+        if (r.t === 'head') mtx.push([{ v: r.label, bold: true }]);
+        else if (r.t !== 'other') mtx.push(txtRow(tr, r.t === 'total'));
+        return;
+      }
+      if (o.t === 'data') {
+        const tr = rowEls[o.i], r = grid.rows[o.i];
+        Object.keys(o.set || {}).forEach((k) => { const td = tr.cells[+k]; if (td) td.innerHTML = fmtCell(grid.cols[+k], o.set[k], nf); });
+        body.appendChild(tr);
+        mtx.push(grid.cols.map((c, i) => (o.set && o.set[i] !== undefined ? cellM(c, o.set[i]) : c.kind === 'text' || r.v[i] === null ? r.cells[i] : cellM(c, r.v[i]))));
+        return;
+      }
+      const tr = document.createElement('tr');
+      if (o.t === 'head') { tr.className = 'cz-h'; tr.innerHTML = `<td colspan="${n}" class="lbl">${esc(o.label)}</td>`; mtx.push([{ v: o.label, bold: true }]); }
+      else {
+        tr.className = o.t === 'open' ? 'cz-open muted' : 'cz-t' + (o.grand ? ' grand cz-g' : ' subtotal');
+        tr.innerHTML = `<td colspan="${firstNum}" class="lbl">${esc(o.label)}</td>` + grid.cols.slice(firstNum).map((c, j) => `<td class="${c.kind === 'text' ? '' : 'num'}">${fmtCell(c, o.v[firstNum + j], nf)}</td>`).join('');
+        mtx.push([{ v: o.label, bold: true }].concat(grid.cols.slice(1).map((c, j) => { const v = o.v[1 + j]; return v === null || v === undefined ? '' : c.kind === 'money' ? UI.m(v, o.t !== 'open') : c.kind === 'qty' ? v / 100 : ''; })));
+      }
+      body.appendChild(tr);
+    });
+    if (!res.rows.some((o) => o.t === 'data')) { const tr = document.createElement('tr'); tr.innerHTML = `<td colspan="${n}" class="muted cz-none">No rows match the filters.</td>`; body.insertBefore(tr, body.firstChild); }
+    [...first.tBodies].forEach((tb) => tb.remove());
+    first.appendChild(body);
+    first.classList.add('cz-shaped');
+    // the other tables of the same kind (General Ledger: one per account) are now in the first one
+    tables.slice(1).forEach((t) => { const sec = t.closest('section'); (sec && sec.querySelectorAll('table').length === 1 ? sec : (t.parentElement && t.parentElement.classList.contains('scroll-x') ? t.parentElement : t)).remove(); });
+    const sec = first.closest('section'), hd = sec && sec.querySelector('h2,h3');
+    if (hd && !first.contains(hd)) hd.remove();
+    return mtx;
+  };
+
+  /** Hide columns by heading (the Display tab's column list). Matrix columns go too. */
+  CZ.hideColumns = (root, labels, mtx) => {
+    if (!labels.length) return mtx;
+    root.querySelectorAll('table').forEach((t) => {
+      const hl = headLabels(t); if (!hl.length) return;
+      const idx = hl.map((l, i) => (labels.indexOf(l) >= 0 && i > 0 ? i : -1)).filter((i) => i >= 0);
+      if (!idx.length) return;
+      const n = hl.length;
+      [...t.rows].forEach((tr) => {
+        if (tr.cells.length === n) { idx.slice().reverse().forEach((i) => { const c = tr.cells[i]; if (c) c.remove(); }); return; }
+        let pos = 0;   // a row with spanning cells: shrink the spans that cover hidden columns
+        [...tr.cells].forEach((c) => { const w = c.colSpan || 1, hits = idx.filter((i) => i >= pos && i < pos + w).length; if (hits) { if (w - hits <= 0) c.remove(); else c.colSpan = w - hits; } pos += w; });
+      });
+    });
+    if (!mtx || !mtx.length) return mtx;
+    const head = mtx[0].map((c) => (c && typeof c === 'object' ? c.v : c));
+    const drop = head.map((l, i) => (labels.indexOf(l) >= 0 && i > 0 ? i : -1)).filter((i) => i >= 0);
+    return mtx.map((r) => r.length > 1 ? r.filter((c, i) => drop.indexOf(i) < 0) : r);
+  };
+
+  /** Fonts & Numbers: reformat every amount on the report (screen only; exports get number formats from the matrix). */
+  CZ.numbers = (root, nf, p) => {
+    if (!(p.neg || p.d1000 === '1' || p.dec === '0' || p.zb === '1')) return;
+    root.querySelectorAll('td.num, td .amt').forEach((c) => {
+      const leaf = c.querySelector('.amt') || (c.children.length === 1 && c.firstElementChild.children.length === 0 ? c.firstElementChild : c.children.length ? null : c);
+      if (!leaf || leaf.dataset.czf) return;
+      const t = leaf.textContent.trim(), v = X.parse(t);
+      if (v === null || !/\.\d\d\)?-?$/.test(t.replace(/\s/g, ''))) return;
+      leaf.dataset.czf = '1';
+      leaf.textContent = v === 0 && p.zb === '1' ? '' : OB.reportModel.fmtNumber(v, nf, { symbol: /\$/.test(t) });
+    });
+  };
+  CZ.nf = (p) => ({ neg: p.neg === 'paren' || p.neg === 'trail' ? p.neg : (p.neg === 'minus' ? 'minus' : 'paren'), d1000: p.d1000 === '1' ? '1' : '', dec: p.dec === '0' ? '0' : '2' });
+
+  /* ---------- toolbar ---------- */
+  /** Hidden inputs that carry the customization through the report's own Run report form. */
+  CZ.carry = (p) => CZ.KEYS.filter((k) => ['tb', 'sb', 'sd', 'zoom'].indexOf(k) < 0 && p[k]).map((k) => `<input type="hidden" data-rp="${k}" value="${esc(p[k])}">`).join('');
+  CZ.bar = (p, choices, sortCols, noZoom) => `
+    ${choices.length > 2 ? `<label class="cz-f">Total By <select data-rp="tb" id="cz-tb" data-testid="cz-tb">${choices.map(([k, l]) => `<option value="${esc(k)}"${(p.tb || '') === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
+    ${sortCols.length ? `<label class="cz-f">Sort By <select data-rp="sb" id="cz-sb" data-testid="cz-sb"><option value="">Default</option>${sortCols.map((l) => `<option value="${esc(l)}"${p.sb === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+    <input type="hidden" data-rp="sd" id="cz-sdv" value="${p.sd === '1' ? '1' : ''}"><button type="button" class="btn small cz-dir" id="cz-sd" data-testid="cz-sd" aria-pressed="${p.sd === '1'}" title="${p.sd === '1' ? 'Descending order: click for ascending' : 'Ascending order: click for descending'}" aria-label="${p.sd === '1' ? 'Descending order' : 'Ascending order'}">${p.sd === '1' ? 'Z→A ↓' : 'A→Z ↑'}</button>` : ''}
+    ${noZoom ? '' : `<label class="cz-f">Zoom <select data-rp="zoom" id="cz-zoom" data-testid="cz-zoom">${CZ.ZOOMS.map((z) => `<option value="${z === 100 ? '' : z}"${(+p.zoom || 100) === z ? ' selected' : ''}>${z}%</option>`).join('')}</select></label>`}`;
+  /** Selects in the bar re-run the report at once (like the Dates box), through the report's own form. */
+  CZ.bindBar = (root, form) => {
+    const go = () => (form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event('submit', { cancelable: true })));
+    ['#cz-tb', '#cz-sb', '#cz-zoom'].forEach((s) => { const x = root.querySelector(s); if (x) x.addEventListener('change', go); });
+    const sd = root.querySelector('#cz-sd');
+    if (sd) sd.addEventListener('click', () => { const v = root.querySelector('#cz-sdv'); v.value = v.value === '1' ? '' : '1'; go(); });
+  };
+
+  /**
+   * List screens (Transactions, registers, customers, vendors): Total by and Sort by over the list shown.
+   * o: { p, go(changes), toolbar (selector of the bar to add to), from }
+   */
+  CZ.list = (el, o) => {
+    const p = o.p, b = UI.book;
+    let ex = null;
+    try { ex = CZ.extract(el, b); } catch (e) { console.error(e); }
+    const host = el.querySelector(o.toolbar || '.toolbar');
+    if (!ex || !host) return null;
+    const choices = X.choices(ex.grid).map((t) => [t[0], t[1]]), sortCols = ex.labels.filter((l) => l && !/^Column \d+$/.test(l));
+    const res = X.shape(ex.grid, { by: p.tb || '', sort: p.sb || '', desc: p.sd === '1', from: o.from, fyMonth: b.company.fiscalYearStartMonth || 1 });
+    if (res) { CZ.render(ex, res, CZ.nf({})); ex.tables[0].classList.add('statement'); }
+    const bar = document.createElement('span'); bar.className = 'cz-listbar'; bar.setAttribute('data-testid', 'cz-listbar');
+    bar.innerHTML = CZ.bar(p, choices, sortCols, true);
+    host.appendChild(bar);
+    const val = (s) => { const x = bar.querySelector(s); return x ? x.value : ''; };
+    const go = (ch) => o.go(Object.assign({ tb: val('#cz-tb'), sb: val('#cz-sb'), sd: val('#cz-sdv') }, ch || {}));
+    ['#cz-tb', '#cz-sb'].forEach((s) => { const x = bar.querySelector(s); if (x) x.addEventListener('change', () => go()); });
+    const sd = bar.querySelector('#cz-sd'); if (sd) sd.addEventListener('click', () => go({ sd: val('#cz-sdv') === '1' ? '' : '1' }));
+    return res;
+  };
+
+  /* ---------- the page: shape, columns, header, fonts, zoom ---------- */
+  /**
+   * Apply every customization to a rendered report. ctx: { el, b, p, from, matrix, title, basisText }
+   * Returns { matrix (for exports, or null to keep the report's own), choices, sortCols, shaped }.
+   */
+  CZ.apply = (ctx) => {
+    const { el, b, p } = ctx;
+    const art = el.querySelector('article.report') || el;
+    let ex = null;
+    try { ex = CZ.extract(art, b); } catch (e) { console.error(e); ex = null; }
+    const out = { matrix: null, choices: [], sortCols: [], shaped: false, columns: [] };
+    if (ex) {
+      out.choices = X.choices(ex.grid).map((t) => [t[0], t[1]]);
+      out.sortCols = ex.labels.filter((l) => l && !/^\s*$/.test(l));
+      out.columns = ex.labels;
+      const res = X.shape(ex.grid, { by: p.tb || '', sort: p.sb || '', desc: p.sd === '1', filters: CZ.filters(p), from: ctx.from, fyMonth: b.company.fiscalYearStartMonth || 1 });
+      if (res) {
+        out.matrix = CZ.render(ex, res, CZ.nf(p));
+        out.shaped = true;
+        art.classList.add('cz-on');
+        const note = document.createElement('p'); note.className = 'muted small cz-note no-print'; note.setAttribute('data-testid', 'cz-note');
+        const fl = CZ.filters(p).length;
+        note.textContent = [p.tb ? 'Total by ' + X.label(p.tb).toLowerCase() : '', p.sb ? 'sorted by ' + p.sb + (p.sd === '1' ? ', descending' : '') : p.sd === '1' ? 'reverse order' : '', fl ? fl + ' filter' + (fl === 1 ? '' : 's') + (res.count !== undefined ? ' (' + res.count + ' row' + (res.count === 1 ? '' : 's') + ' shown)' : '') : ''].filter(Boolean).join(' · ').replace(/^./, (c) => c.toUpperCase()) + '. Totals are recalculated from the rows shown.';
+        const host = ex.tables[0].closest('.scroll-x') || ex.tables[0];
+        if (host.parentNode) host.parentNode.insertBefore(note, host);
+      }
+    } else if (p.tb || p.sb || CZ.filters(p).length) {
+      const n = document.createElement('p'); n.className = 'muted small no-print'; n.textContent = 'This report has no list of rows to total or sort, so Total by, Sort by and filters do not change it.'; art.insertBefore(n, art.firstChild);
+    }
+    const hide = CZ.hidden(p);
+    if (hide.length) out.matrix = CZ.hideColumns(art, hide, out.matrix || ctx.matrix);
+    CZ.numbers(art, CZ.nf(p), p);
+    CZ.header(art, p, ctx);
+    CZ.look(art, p);
+    return out;
+  };
+
+  /** Header/Footer tab: [key, label, shown by default]. hh lists default parts hidden, hs extra parts shown. */
+  CZ.HEAD = [['co', 'Company name', 1], ['title', 'Report title', 1], ['period', 'Subtitle (report period)', 1], ['basis', 'Report basis', 1], ['date', 'Date prepared', 0], ['time', 'Time prepared', 0], ['gen', 'Footer: generated by VaultBook', 1]];
+  CZ.shows = (p, k) => { const d = CZ.HEAD.find((x) => x[0] === k); return d && d[2] ? (p.hh || '').split(',').indexOf(k) < 0 : (p.hs || '').split(',').indexOf(k) >= 0; };
+  CZ.header = (art, p, ctx) => {
+    const hdr = art.querySelector(':scope > header'), now = new Date();
+    if (hdr) {
+      const co = hdr.querySelector('h2'), h1 = hdr.querySelector('h1'), sub = hdr.querySelector('p');
+      if (p.ttl && h1) h1.textContent = p.ttl;
+      if (co && !CZ.shows(p, 'co')) co.hidden = true;
+      if (h1 && !CZ.shows(p, 'title')) h1.hidden = true;
+      if (sub && !CZ.shows(p, 'period')) sub.hidden = true;
+      if (sub && !CZ.shows(p, 'basis')) sub.textContent = sub.textContent.replace(/\s*·\s*(Cash|Accrual) basis/, '');
+      if (p.sub2) { const x = document.createElement('p'); x.className = 'cz-sub2'; x.textContent = p.sub2; hdr.appendChild(x); }
+      if (p.hal === 'left' || p.hal === 'right') hdr.style.textAlign = p.hal;
+      const meta = [CZ.shows(p, 'time') ? now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '', CZ.shows(p, 'date') ? U.fmtDate(U.today()) : ''].filter(Boolean);
+      if (meta.length) { const m = document.createElement('div'); m.className = 'cz-meta'; m.setAttribute('data-testid', 'cz-meta'); m.innerHTML = meta.map((x) => `<div>${esc(x)}</div>`).join(''); hdr.parentNode.insertBefore(m, hdr); }
+    }
+    const ft = art.querySelector(':scope > footer');
+    if (ft) {
+      if (!CZ.shows(p, 'gen')) ft.textContent = '';
+      if (p.ftx) { const x = document.createElement('div'); x.className = 'cz-ftx'; x.textContent = p.ftx; ft.insertBefore(x, ft.firstChild); }
+    }
+  };
+  /** Fonts, red negatives and zoom. */
+  CZ.look = (art, p) => {
+    art.classList.toggle('cz-fs-s', p.fsz === 's'); art.classList.toggle('cz-fs-l', p.fsz === 'l'); art.classList.toggle('cz-fs-xl', p.fsz === 'xl');
+    art.classList.toggle('cz-ff-serif', p.ffm === 'serif'); art.classList.toggle('cz-ff-mono', p.ffm === 'mono');
+    art.classList.toggle('cz-nored', p.red === '0');
+    const z = +p.zoom; if (z && z !== 100 && CZ.ZOOMS.indexOf(z) >= 0) art.style.zoom = z / 100;
+  };
+  /** Header lines of exports follow the Header/Footer tab. */
+  CZ.exportHeader = (p, company, title, period) => {
+    const out = [];
+    if (CZ.shows(p, 'co')) out.push([{ v: company, bold: true }]);
+    if (CZ.shows(p, 'title')) out.push([{ v: p.ttl || title, bold: true }]);
+    if (CZ.shows(p, 'period')) out.push([CZ.shows(p, 'basis') ? period : period.replace(/\s*·\s*(cash|accrual) basis/i, '')]);
+    if (p.sub2) out.push([p.sub2]);
+    out.push([]);
+    return out;
+  };
+
+  /* ---------- Customize Report dialog ---------- */
+  const OPS = [['has', 'contains'], ['eq', 'is'], ['ne', 'is not'], ['ge', 'is at least'], ['le', 'is at most'], ['any', 'is not blank'], ['blank', 'is blank']];
+  /**
+   * o: { title, p, kind ('range'|'asof'|'year'|''), basis (bool), columns: [heading], choices: [[id,label]], sortCols, apply(changes) }
+   */
+  CZ.dialog = (o) => {
+    const p = o.p, hide = CZ.hidden(p), flt = CZ.filters(p);
+    const negCur = p.neg === 'minus' || p.neg === 'trail' ? p.neg : '';
+    const radio = (name, val, label, cur) => `<label class="check"><input type="radio" name="${name}" value="${val}"${cur === val ? ' checked' : ''}> ${label}</label>`;
+    const fRow = (f) => `<div class="cz-frow"><select name="fcol" aria-label="Column"><option value="">Choose a column</option>${o.columns.map((c) => `<option${f && f[0] === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <select name="fop" aria-label="Condition">${OPS.map(([k, l]) => `<option value="${k}"${f && f[1] === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+      <input name="fval" aria-label="Value" value="${esc(f ? f[2] || '' : '')}" placeholder="Value"><button type="button" class="btn small ghost" data-frm aria-label="Remove filter">✕</button></div>`;
+    const display = `
+      <fieldset class="cz-box"><legend>Report date range</legend>
+        ${o.kind === 'range' ? `<div class="cz-line"><label>Dates ${UI.rangeSelect('czd-range', p.range || 'custom')}</label><label>From <input type="date" id="czd-from" value="${esc(p.from || '')}"></label><label>To <input type="date" id="czd-to" value="${esc(p.to || '')}"></label></div>`
+          : o.kind === 'asof' ? `<label>As of <input type="date" id="czd-asof" value="${esc(p.asOf || '')}"></label>` : '<p class="muted small">This report has no date range to change here.</p>'}
+      </fieldset>
+      ${o.basis ? `<fieldset class="cz-box"><legend>Report basis</legend><div class="cz-line">${radio('czd-basis', 'accrual', 'Accrual', p.basis || 'accrual')}${radio('czd-basis', 'cash', 'Cash', p.basis)}<span class="muted small">This setting determines how this report calculates income and expenses.</span></div></fieldset>` : ''}
+      <fieldset class="cz-box"><legend>Columns</legend><div class="cz-cols">
+        <div class="cz-colpick">${o.columns.length ? `<input type="search" id="czd-colq" placeholder="Search columns" aria-label="Search columns">
+          <div class="cz-collist" id="czd-cols" role="group" aria-label="Columns to show">${o.columns.map((c, i) => `<label class="check" data-colname="${esc(c.toLowerCase())}"><input type="checkbox" name="col" value="${esc(c)}"${hide.indexOf(c) < 0 ? ' checked' : ''}${i === 0 ? ' disabled title="The first column always shows"' : ''}> ${esc(c)}</label>`).join('')}</div>
+          <p class="muted small">Put a check mark next to each column that you want to appear in the report.</p>` : '<p class="muted small">This report has no column list.</p>'}</div>
+        <div class="cz-sortpick">
+          ${o.choices.length > 2 ? `<label class="field"><span>Total by</span><select id="czd-tb">${o.choices.map(([k, l]) => `<option value="${esc(k)}"${(p.tb || '') === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
+          ${o.sortCols.length ? `<label class="field"><span>Sort by</span><select id="czd-sb"><option value="">Default</option>${o.sortCols.map((l) => `<option${p.sb === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+          <div class="cz-line"><span>Sort in</span>${radio('czd-sd', '', 'Ascending order', p.sd === '1' ? '1' : '')}${radio('czd-sd', '1', 'Descending order', p.sd === '1' ? '1' : '')}</div>` : ''}
+          <button type="button" class="btn small" id="czd-revert" data-testid="czd-revert" title="Back to the report as it first opens">Revert</button>
+        </div></div></fieldset>`;
+    const filters = `<p class="muted small">Show only the rows that meet every filter. Totals are recalculated from the rows shown.</p>
+      <div id="czd-flist">${(flt.length ? flt : [null]).map(fRow).join('')}</div>
+      <button type="button" class="btn small" id="czd-fadd">+ Add filter</button>`;
+    const header = `<fieldset class="cz-box"><legend>Show header information</legend>
+      ${CZ.HEAD.map(([k, l]) => `<label class="check"><input type="checkbox" name="hh" value="${k}"${CZ.shows(p, k) ? ' checked' : ''}> ${l}</label>`).join('')}
+      <label class="field"><span>Report title</span><input id="czd-ttl" value="${esc(p.ttl || '')}" placeholder="${esc(o.title)}" maxlength="80"></label>
+      <label class="field"><span>Extra subtitle line</span><input id="czd-sub2" value="${esc(p.sub2 || '')}" maxlength="120"></label></fieldset>
+      <fieldset class="cz-box"><legend>Page layout</legend><div class="cz-line"><span>Alignment</span>${radio('czd-hal', '', 'Standard (centered)', p.hal || '')}${radio('czd-hal', 'left', 'Left', p.hal || '')}${radio('czd-hal', 'right', 'Right', p.hal || '')}</div>
+      <label class="field"><span>Extra footer line</span><input id="czd-ftx" value="${esc(p.ftx || '')}" maxlength="160"></label></fieldset>`;
+    const fonts = `<fieldset class="cz-box"><legend>Fonts</legend>
+      <label class="field"><span>Text size</span><select id="czd-fsz">${[['s', 'Small'], ['', 'Normal'], ['l', 'Large'], ['xl', 'Extra large']].map(([k, l]) => `<option value="${k}"${(p.fsz || '') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="field"><span>Font</span><select id="czd-ffm">${[['', 'Standard'], ['serif', 'Serif'], ['mono', 'Fixed width']].map(([k, l]) => `<option value="${k}"${(p.ffm || '') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label></fieldset>
+      <fieldset class="cz-box"><legend>Show negative numbers</legend><div class="cz-line">${radio('czd-neg', '', 'In parentheses (300.00)', negCur)}${radio('czd-neg', 'minus', 'With a minus sign -300.00', negCur)}${radio('czd-neg', 'trail', 'With a trailing minus 300.00-', negCur)}</div>
+      <label class="check"><input type="checkbox" id="czd-red"${p.red === '0' ? '' : ' checked'}> In bright red</label></fieldset>
+      <fieldset class="cz-box"><legend>Show all numbers</legend>
+      <label class="check"><input type="checkbox" id="czd-d1000"${p.d1000 === '1' ? ' checked' : ''}> Divided by 1000</label>
+      <label class="check"><input type="checkbox" id="czd-dec"${p.dec === '0' ? ' checked' : ''}> Without cents</label>
+      <label class="check"><input type="checkbox" id="czd-zb"${p.zb === '1' ? ' checked' : ''}> Except zero amounts (show them blank)</label></fieldset>`;
+    const tabs = [['display', 'Display', display], ['filters', 'Filters', filters], ['header', 'Header/Footer', header], ['fonts', 'Fonts & Numbers', fonts]];
+    return UI.modal({
+      title: 'Customize Report: ' + o.title, wide: true, cls: 'cz-dialog',
+      html: `<div class="seg cz-tabs" role="tablist" aria-label="Customize sections">${tabs.map(([k, l], i) => `<button type="button" role="tab" id="czt-${k}" aria-controls="czp-${k}" aria-selected="${i === 0}" data-cztab="${k}" data-testid="czt-${k}">${l}</button>`).join('')}</div>
+        ${tabs.map(([k, , h], i) => `<div class="cz-pane" role="tabpanel" id="czp-${k}" aria-labelledby="czt-${k}" data-czpane="${k}"${i ? ' hidden' : ''}>${h}</div>`).join('')}`,
+      onMount: (m) => {
+        const tabBtns = [...m.querySelectorAll('[data-cztab]')];
+        const pick = (t) => { tabBtns.forEach((x) => x.setAttribute('aria-selected', String(x === t))); m.querySelectorAll('[data-czpane]').forEach((x) => { x.hidden = x.dataset.czpane !== t.dataset.cztab; }); };
+        tabBtns.forEach((t, i) => {
+          t.addEventListener('click', () => pick(t));
+          t.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); const n = tabBtns[(i + (e.key === 'ArrowRight' ? 1 : tabBtns.length - 1)) % tabBtns.length]; n.focus(); pick(n); } });
+        });
+        const q = m.querySelector('#czd-colq');
+        if (q) q.addEventListener('input', () => { const s = q.value.trim().toLowerCase(); m.querySelectorAll('[data-colname]').forEach((x) => { x.hidden = !!s && x.dataset.colname.indexOf(s) < 0; }); });
+        const rs = m.querySelector('#czd-range');
+        if (rs) {
+          rs.addEventListener('change', () => { const rr = UI.ranges()[rs.value]; if (rr) { m.querySelector('#czd-from').value = rr[1]; m.querySelector('#czd-to').value = rr[2]; } });
+          ['#czd-from', '#czd-to'].forEach((s) => m.querySelector(s).addEventListener('change', () => { rs.value = 'custom'; }));
+        }
+        const list = m.querySelector('#czd-flist');
+        m.querySelector('#czd-fadd').addEventListener('click', () => { list.insertAdjacentHTML('beforeend', fRow(null)); list.lastElementChild.querySelector('select').focus(); });
+        list.addEventListener('click', (e) => { const x = e.target.closest('[data-frm]'); if (!x) return; const row = x.closest('.cz-frow'); if (list.children.length > 1) row.remove(); else { row.querySelector('[name=fcol]').value = ''; row.querySelector('[name=fval]').value = ''; } });
+        m.querySelector('#czd-revert').addEventListener('click', () => {
+          m.querySelectorAll('input[name=col]').forEach((x) => { x.checked = true; });
+          const tb = m.querySelector('#czd-tb'); if (tb) tb.value = '';
+          const sb = m.querySelector('#czd-sb'); if (sb) sb.value = '';
+          const sd = m.querySelector('input[name=czd-sd][value=""]'); if (sd) sd.checked = true;
+          UI.toast('Display settings reverted. Press OK to apply.');
+        });
+      },
+      actions: [{ label: 'Cancel', value: null }, { label: 'OK', primary: true, collect: (m) => {
+        const v = (s) => { const x = m.querySelector(s); return x ? x.value : ''; };
+        const r = (n) => { const x = m.querySelector(`input[name="${n}"]:checked`); return x ? x.value : ''; };
+        const on = (s) => { const x = m.querySelector(s); return !!(x && x.checked); };
+        const ch = {};
+        if (o.kind === 'range') {
+          ch.range = v('#czd-range'); ch.from = v('#czd-from'); ch.to = v('#czd-to');
+          if (ch.range !== 'custom') { delete ch.from; delete ch.to; }
+          else if (!U.isDate(ch.from) || !U.isDate(ch.to) || ch.from > ch.to) { UI.toast('Enter a valid date range.', 'error'); return false; }
+        } else if (o.kind === 'asof') { ch.asOf = v('#czd-asof'); if (!U.isDate(ch.asOf)) { UI.toast('Enter a valid date.', 'error'); return false; } }
+        if (o.basis) ch.basis = r('czd-basis') || 'accrual';
+        const cols = [...m.querySelectorAll('input[name=col]')];
+        const hidden = cols.filter((x) => !x.checked).map((x) => x.value);
+        ch.hc = hidden.length ? JSON.stringify(hidden) : '';
+        ch.tb = v('#czd-tb'); ch.sb = v('#czd-sb'); ch.sd = r('czd-sd') === '1' ? '1' : '';
+        const fl = [...m.querySelectorAll('.cz-frow')].map((x) => [x.querySelector('[name=fcol]').value, x.querySelector('[name=fop]').value, x.querySelector('[name=fval]').value.trim()])
+          .filter((f) => f[0] && (f[2] !== '' || f[1] === 'blank' || f[1] === 'any'));
+        ch.flt = fl.length ? JSON.stringify(fl) : '';
+        const st = (k) => { const x = m.querySelector(`input[name=hh][value="${k}"]`); return !!(x && x.checked); };
+        ch.hh = CZ.HEAD.filter((x) => x[2] && !st(x[0])).map((x) => x[0]).join(','); ch.hs = CZ.HEAD.filter((x) => !x[2] && st(x[0])).map((x) => x[0]).join(','); ch.ttl = v('#czd-ttl').trim(); ch.sub2 = v('#czd-sub2').trim(); ch.ftx = v('#czd-ftx').trim(); ch.hal = r('czd-hal');
+        ch.fsz = v('#czd-fsz'); ch.ffm = v('#czd-ffm'); ch.neg = r('czd-neg'); ch.red = on('#czd-red') ? '' : '0';
+        ch.d1000 = on('#czd-d1000') ? '1' : ''; ch.dec = on('#czd-dec') ? '0' : ''; ch.zb = on('#czd-zb') ? '1' : '';
+        return ch;
+      } }]
+    }).then((ch) => { if (ch) o.apply(ch); });
+  };
+})();
+
+;
 /* == js/ui-reports.js == */
 /* OfflineBooks US — report screens. */
 (function () {
@@ -21147,18 +21932,19 @@
     const tkey = 'report:' + key + (def.cols ? ':' + (p.columns || 'total') : '') + (def.compare ? ':' + (p.compare || 'none') : '');
     el.innerHTML = `<div class="page report-page fill">
       <div class="page-head no-print"><div><a href="#/reports" class="back">Reports</a><h1>${esc(savedView ? savedView.name : def.title)}</h1></div>
-        <div class="actions">${favEntry ? `<button type="button" class="btn rc-star${isFav ? ' on' : ''}" id="rp-fav" data-testid="rp-fav" aria-pressed="${isFav}" title="${isFav ? 'Remove from favorites' : 'Add to favorites'}">${isFav ? '★' : '☆'}<span class="sr-only"> Favorite</span></button>` : ''}<button type="button" class="btn" id="rp-saveview" data-testid="rp-saveview" title="Save these settings under a name in My reports">${savedView ? 'Save' : 'Save view'}</button>${def.kind === 'year' ? '<a class="btn" href="#/1099">1099 setup</a>' : ''}${def.fields ? '<button type="button" class="btn" id="rp-fields" data-testid="rp-fields">Fields</button>' : UI.columnsButton(tkey)}<button class="btn" id="rp-iif" data-testid="rp-iif" aria-pressed="false" title="Pick entries and download them for QuickBooks Desktop">.iif</button><button class="btn" data-x="csv">CSV</button><button class="btn" data-x="xlsx" data-key="e">Excel</button><button class="btn" data-x="pdf">PDF</button><button class="btn primary" data-print data-key="p">Print</button></div></div>
+        <div class="actions">${favEntry ? `<button type="button" class="btn rc-star${isFav ? ' on' : ''}" id="rp-fav" data-testid="rp-fav" aria-pressed="${isFav}" title="${isFav ? 'Remove from favorites' : 'Add to favorites'}">${isFav ? '★' : '☆'}<span class="sr-only"> Favorite</span></button>` : ''}<button type="button" class="btn" id="rp-customize" data-testid="rp-customize" title="Customize Report: columns, total by, sort by, filters, header and footer, fonts and numbers">Customize Report</button><button type="button" class="btn" id="rp-saveview" data-testid="rp-saveview" title="Memorize: save these settings, including the customization, under a name in My reports">${savedView ? 'Save' : 'Memorize'}</button><button type="button" class="btn" id="rp-refresh" data-testid="rp-refresh" title="Run the report again with the latest entries">Refresh</button>${def.kind === 'year' ? '<a class="btn" href="#/1099">1099 setup</a>' : ''}${def.fields ? '<button type="button" class="btn" id="rp-fields" data-testid="rp-fields">Fields</button>' : UI.columnsButton(tkey)}${UI.reclassPick ? UI.reclassPick.button() : ''}<button class="btn" id="rp-iif" data-testid="rp-iif" aria-pressed="false" title="Pick entries and download them for QuickBooks Desktop">.iif</button><button class="btn" data-x="csv">CSV</button><button class="btn" data-x="xlsx" data-key="e">Excel</button><button class="btn" data-x="pdf">PDF</button><button class="btn primary" data-print data-key="p">Print</button></div></div>
       <form class="toolbar wrap no-print" id="rp-form">
         ${def.kind === 'range' ? `<label>Period ${UI.rangeSelect('rp-range', p.range)}</label>
           <label>From <input type="date" id="rp-from" value="${esc(p.from)}"></label><label>To <input type="date" id="rp-to" value="${esc(p.to)}"></label>` : def.kind === 'year' ? `<label>Tax year <select id="rp-year">${years.map((y) => `<option${y === p.year ? ' selected' : ''}>${y}</option>`).join('')}</select></label>
           <label>Vendors <select id="rp-thr"><option value="">All 1099 vendors paid</option><option value="meets"${p.thr === 'meets' ? ' selected' : ''}>Only those over the filing threshold</option></select></label>` : `<label>As of <input type="date" id="rp-asof" value="${esc(p.asOf)}"></label>`}
         ${def.account && b.classes.length ? `<label>Class <select id="rp-class"><option value="">All</option><option value="__none"${p.class === '__none' ? ' selected' : ''}>Not specified</option>${b.sortedClasses().map((c) => `<option value="${esc(c.id)}"${p.class === c.id ? ' selected' : ''}>${esc(b.classFullName(c.id))}</option>`).join('')}</select></label>` : ''}
         ${out.toolbar || ''}
-        ${def.basis ? `<label>Basis <select id="rp-basis"><option value="accrual">Accrual</option><option value="cash"${p.basis === 'cash' ? ' selected' : ''}>Cash</option></select></label>` : ''}
+        ${def.basis ? `<label>Report Basis <select id="rp-basis"><option value="accrual">Accrual</option><option value="cash"${p.basis === 'cash' ? ' selected' : ''}>Cash</option></select></label>` : ''}
         ${def.cols ? `<label>Columns <select id="rp-cols">${[['total', 'Total only'], ['month', 'Months'], ['quarter', 'Quarters'], ['year', 'Years'], ['py', 'vs. previous year']].map(([v, l]) => `<option value="${v}"${p.columns === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
         ${def.compare ? `<label>Compare <select id="rp-cmp">${[['', 'None'], ['pm', 'Previous month end'], ['py', 'Previous year (same date)'], ['m12', 'Last 12 month ends']].map(([v, l]) => `<option value="${v}"${p.compare === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
         ${def.account ? `<label>Account ${UI.comboHtml('account', 'any', p.account, 'id="rp-acc"', { placeholder: 'All accounts', label: 'Account' })}</label>` : ''}
         ${def.detail ? `<label class="check"><input type="checkbox" id="rp-detail" ${p.detail === '1' ? 'checked' : ''}> Show documents</label>` : ''}
+        <span class="cz-bar" id="cz-bar"></span>${OB.ui.customize.carry(p)}
         <button class="btn" type="submit">Run report</button>
       </form>
       <article class="report scroll-area" tabindex="0" aria-label="${esc(def.title)}">
@@ -21166,10 +21952,15 @@
         ${out.html}
         <footer class="muted small">Generated ${esc(new Date().toLocaleString())} by VaultBook · ${ms} ms</footer>
       </article></div>`;
+    // Customize Report (1.76): total by, sort by, filters, columns, header/footer, fonts and numbers, zoom
+    const CZ = UI.customize;
+    const cz = CZ.apply({ el, b, p, from: p.from, matrix: out.matrix, basisText: def.basis ? (p.basis === 'cash' ? 'Cash Basis' : 'Accrual Basis') : '' });
+    el.querySelector('#cz-bar').innerHTML = CZ.bar(p, cz.choices, cz.sortCols);
     const tables = [...el.querySelectorAll('article.report table')].filter((t) => t.tHead && t.tHead.rows.length);
     tables.forEach((t) => { t.dataset.tkey = t.dataset.tsub ? tkey + ':' + t.dataset.tsub : tkey; t.dataset.sticky = '1'; }); // data-tsub: a second table with other columns
     if (!tables.length || headLen(tables[0]) < 3) { const cb = el.querySelector('[data-columns-for]'); if (cb) cb.remove(); }
     const form = el.querySelector('#rp-form');
+    CZ.bindBar(el, form);
     const rangeSel = el.querySelector('#rp-range');
     if (rangeSel) rangeSel.addEventListener('change', () => { const rr = UI.ranges()[rangeSel.value]; if (rr) { el.querySelector('#rp-from').value = rr[1]; el.querySelector('#rp-to').value = rr[2]; } });
     ['#rp-from', '#rp-to'].forEach((id) => { const x = el.querySelector(id); if (x) x.addEventListener('change', () => { rangeSel.value = 'custom'; }); });
@@ -21205,11 +21996,15 @@
       UI.prompt('Save view', 'Name', def.title + ' (' + period + ')', { ok: 'Save' }).then((n) => n && b.saveReport({ name: n, report: key, params }).then((x) => { UI.toast('Saved to My reports.'); UI.go('#/report/' + key + '?' + UI.qs(Object.assign({}, params, { saved: x.id }))); }, UI.error));
     });
     const pb = el.querySelector('[data-print]'); if (pb) pb.addEventListener('click', () => window.print());
+    el.querySelector('#rp-refresh').addEventListener('click', () => UI.render());
+    el.querySelector('#rp-customize').addEventListener('click', () => CZ.dialog({ title: out.title || def.title, p, kind: def.kind, basis: !!def.basis, columns: cz.columns, choices: cz.choices, sortCols: cz.sortCols, apply: rerun }));
     el.querySelectorAll('[data-x]').forEach((btn) => btn.addEventListener('click', () => {
-      const header = [[{ v: b.company.name, bold: true }], [{ v: out.title || def.title, bold: true }], [period + (def.basis ? ' · ' + p.basis + ' basis' : '')], []];
-      UI.exportMatrix(def.title.replace(/[^A-Za-z]+/g, '_'), header.concat(out.matrix), btn.dataset.x, { report: true });
+      const header = CZ.exportHeader(p, b.company.name, out.title || def.title, period + (def.basis ? ' · ' + p.basis + ' basis' : ''));
+      UI.exportMatrix(def.title.replace(/[^A-Za-z]+/g, '_'), header.concat(cz.matrix || out.matrix), btn.dataset.x, { report: true });
     }));
     bindIIF(el, b, def, period);
+    // 1.77: tick rows and reclassify them right here (account, class, name), with a before/after review and undo
+    if (UI.reclassPick) UI.reclassPick.bind(el, { scope: el.querySelector('article.report'), accountId: def.account ? p.account || '' : '', source: out.title || def.title });
   };
 
   /**
@@ -21336,7 +22131,7 @@
         <tr class="muted"><td colspan="8">Beginning balance</td>${cell(a.opening)}</tr>`;
       mtx.push([{ v: a.label, bold: true }]); mtx.push(['', '', 'Beginning balance', '', '', '', '', '', '', m(a.opening)]);
       a.rows.forEach((x) => {
-        if (shown < MAX) html += `<tr><td>${UI.date(x.date)}</td><td>${UI.txnLink(x.t, x.type)}</td><td>${esc(x.number)}</td><td>${esc(x.name)}</td><td class="memo">${esc(x.memo)}</td><td class="memo">${esc(x.split)}</td><td class="num">${x.debit ? UI.money(x.debit) : ''}</td><td class="num">${x.credit ? UI.money(x.credit) : ''}</td>${cell(x.balance)}</tr>`;
+        if (shown < MAX) html += `<tr${UI.rk(x.t, a.accountId, x.i)}><td>${UI.date(x.date)}</td><td>${UI.txnLink(x.t, x.type)}</td><td>${esc(x.number)}</td><td>${esc(x.name)}</td><td class="memo">${esc(x.memo)}</td><td class="memo">${esc(x.split)}</td><td class="num">${x.debit ? UI.money(x.debit) : ''}</td><td class="num">${x.credit ? UI.money(x.credit) : ''}</td>${cell(x.balance)}</tr>`;
         else truncated = true;
         shown++;
         mtx.push(['', U.fmtDate(x.date), x.type, x.number, x.name, x.memo, x.split, x.debit ? m(x.debit) : '', x.credit ? m(x.credit) : '', m(x.balance)]);
@@ -21381,11 +22176,11 @@
       const leaf = n.accountId && !(n.children || []).some((c) => c.accountId || c.kind === 'group');
       if (leaf) {
         const a = byAcc[n.accountId]; if (!a || (!a.rows.length && !a.opening)) return null;
-        html += `<tr class="txd-acc"><td class="lbl" colspan="9" ${pad(depth)}>${esc(n.label)}</td></tr>`; mtx.push([{ v: n.label, bold: true }]);
+        html += `<tr class="txd-acc" data-acc="${esc(n.accountId)}"><td class="lbl" colspan="9" ${pad(depth)}>${esc(n.label)}</td></tr>`; mtx.push([{ v: n.label, bold: true }]);
         if (a.opening) { html += `<tr class="txd-open muted"><td colspan="8" class="txd-t">Beginning balance</td><td class="num">${UI.money(a.opening)}</td></tr>`; mtx.push(['', 'Beginning balance', '', '', '', '', '', '', '', m(a.opening)]); }
         a.rows.forEach((x) => {
           rows++;
-          html += `<tr class="click txd-row" data-href="#/txn/${esc(x.t.id)}"><td class="txd-t">${UI.txnLink(x.t, x.type)}</td><td>${UI.date(x.date)}</td><td>${esc(x.number || '')}</td><td class="memo"><span title="${esc(x.name)}">${esc(x.name)}</span></td><td class="memo"><span title="${esc(x.memo || '')}">${esc(x.memo || '')}</span></td><td class="memo"><span title="${esc(x.split)}">${esc(x.split)}</span></td><td class="num">${money(x.debit)}</td><td class="num">${money(x.credit)}</td><td class="num">${UI.money(x.balance)}</td></tr>`;
+          html += `<tr class="click txd-row" data-href="#/txn/${esc(x.t.id)}"${UI.rk(x.t, n.accountId, x.i)}><td class="txd-t">${UI.txnLink(x.t, x.type)}</td><td>${UI.date(x.date)}</td><td>${esc(x.number || '')}</td><td class="memo"><span title="${esc(x.name)}">${esc(x.name)}</span></td><td class="memo"><span title="${esc(x.memo || '')}">${esc(x.memo || '')}</span></td><td class="memo"><span title="${esc(x.split)}">${esc(x.split)}</span></td><td class="num">${money(x.debit)}</td><td class="num">${money(x.credit)}</td><td class="num">${UI.money(x.balance)}</td></tr>`;
           mtx.push(['', x.type, U.fmtDate(x.date), x.number || '', x.name, x.memo || '', x.split, x.debit ? m(x.debit) : '', x.credit ? m(x.credit) : '', m(x.balance)]);
         });
         t.debit = a.totalDebit; t.credit = a.totalCredit; t.balance = a.closing;
@@ -21421,7 +22216,7 @@
     let td = 0, tc = 0, n = 0;
     list.forEach((t) => {
       t.splits.forEach((s, i) => {
-        if (n < 6000) html += `<tr class="${i === 0 ? 'first' : ''}"><td>${i === 0 ? UI.date(t.date) : ''}</td><td>${i === 0 ? UI.txnLink(t, UI.typeLabel(t.type)) : ''}</td><td>${i === 0 ? esc(t.number) : ''}</td><td>${esc(UI.contactName(s.contactId))}</td><td>${esc(b.accountLabel(s.accountId))}</td><td class="memo">${esc(s.memo)}</td><td class="num">${s.amount > 0 ? UI.money(s.amount) : ''}</td><td class="num">${s.amount < 0 ? UI.money(-s.amount) : ''}</td></tr>`;
+        if (n < 6000) html += `<tr class="${i === 0 ? 'first' : ''}"${UI.rk(t, s.accountId, i)}><td>${i === 0 ? UI.date(t.date) : ''}</td><td>${i === 0 ? UI.txnLink(t, UI.typeLabel(t.type)) : ''}</td><td>${i === 0 ? esc(t.number) : ''}</td><td>${esc(UI.contactName(s.contactId))}</td><td>${esc(b.accountLabel(s.accountId))}</td><td class="memo">${esc(s.memo)}</td><td class="num">${s.amount > 0 ? UI.money(s.amount) : ''}</td><td class="num">${s.amount < 0 ? UI.money(-s.amount) : ''}</td></tr>`;
         n++;
         if (s.amount > 0) td += s.amount; else tc -= s.amount;
         mtx.push([U.fmtDate(t.date), UI.typeLabel(t.type), t.number, UI.contactName(s.contactId), s.memo || t.memo, b.accountLabel(s.accountId), s.amount > 0 ? m(s.amount) : '', s.amount < 0 ? m(-s.amount) : '']);
@@ -22134,6 +22929,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
           ${kind === 'bs' ? '' : `<label class="sb-f"><span>From</span><input type="date" id="st-from" value="${esc(p.from)}"></label>`}
           <label class="sb-f"><span>${kind === 'bs' ? 'As of' : 'To'}</span><input type="date" id="st-to" value="${esc(p.to)}"></label>
           <label class="sb-f"><span>Show Columns</span><select id="st-by">${BY.filter((x) => (kind !== 'bs' || ['class', 'customer', 'vendor'].indexOf(x[0]) < 0) && (x[0] !== 'class' || b.feature('classes') || p.by === 'class')).map(([k, l]) => `<option value="${k}"${p.by === k ? ' selected' : ''}>${k === 'total' ? 'Total only' : l}</option>`).join('')}</select></label>
+          <label class="sb-f"><span>Sort By</span><select id="st-sortby" data-testid="st-sortby"><option value="">Default</option>${st.cols.map((c, i) => `<option value="${i}"${parseSort(p.sort) && parseSort(p.sort).col === i ? ' selected' : ''}>${esc(c.label || 'Total')}</option>`).join('')}</select></label>
+          ${parseSort(p.sort) ? `<button type="button" class="btn small cz-dir" id="st-sortdir" data-testid="st-sortdir" aria-label="${parseSort(p.sort).dir === 'asc' ? 'Ascending order' : 'Descending order'}" title="Click to reverse the order">${parseSort(p.sort).dir === 'asc' ? 'Low→High ↑' : 'High→Low ↓'}</button>` : ''}
           ${kind === 'bva' ? `<label class="sb-f"><span>Budget</span><select id="st-budget">${b.activeBudgets().map((x) => `<option value="${esc(x.id)}"${vbudget && vbudget.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
           <div class="sb-f sb-cmp"><span id="st-cmp-l">${kind === 'bva' ? 'Show' : 'Compare to'}</span>
             <button type="button" class="sb-select" id="st-cmp" aria-haspopup="true" aria-expanded="false" aria-labelledby="st-cmp-l st-cmp">${cmpCount ? (cmpCount === 1 ? esc(R.COMPARE_LABELS[p.cmpList[0]]) : 'Multiple (' + cmpCount + ')') : '<span class="muted">None</span>'}</button>
@@ -22219,6 +23016,9 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     }); });
     el.querySelectorAll('[data-basis]').forEach((x) => x.addEventListener('click', () => nav({ basis: x.dataset.basis })));
     el.querySelector('#st-by').addEventListener('change', (e) => nav({ by: e.target.value }));
+    // Sort By (1.76): the same sort as the column header buttons, kept with the report and its saved view
+    el.querySelector('#st-sortby').addEventListener('change', (e) => nav({ sort: e.target.value === '' ? '' : e.target.value + ':desc' }));
+    const sdir = el.querySelector('#st-sortdir'); if (sdir) sdir.addEventListener('click', () => { const cur = parseSort(p.sort); nav({ sort: cur.col + ':' + (cur.dir === 'asc' ? 'desc' : 'asc') }); });
     const bsel = el.querySelector('#st-budget'); if (bsel) bsel.addEventListener('change', () => nav({ budget: bsel.value }));
     const csel = el.querySelector('#st-class'); if (csel) csel.addEventListener('change', () => nav({ class: csel.value }));
     el.querySelector('#st-form').addEventListener('submit', (e) => e.preventDefault());
@@ -27576,6 +28376,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
   function cents(v) { const s = String(v || '').replace(/[$,\s]/g, ''); return s && isFinite(+s) ? U.toCents(s) : ''; }
 
+  UI.reclassHistory = (b) => history(b);   // also the History button of Reclassify on reports (1.77)
   function history(b) {
     const list = b.reclassBatches();
     return UI.modal({ title: 'Reclassify history', wide: true,
@@ -27586,6 +28387,232 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
         <p class="muted small">Undo puts every transaction of that change back as it was, if none was edited since. Each change and undo is in the audit log.</p>` : '<p class="muted">Nothing reclassified yet.</p>',
       onMount: (m, close) => m.querySelectorAll('[data-undo]').forEach((x) => x.addEventListener('click', () => b.undoReclass(x.dataset.undo).then(() => { UI.toast('Reclassification undone.'); close(null); UI.render(); }, UI.error))),
       actions: [{ label: 'Close', value: null }] });
+  }
+})();
+
+;
+/* == js/ui-reclass-pick.js == */
+/* VaultBook — Reclassify from any report or register (1.77.0).
+ * A "Reclassify" button on every report and register that lists transactions. Pressed, each transaction row gets a
+ * tick box; Shift+click ticks a range, the box on a group heading (or its Total line) ticks the whole group, and
+ * "Select rows containing…" ticks every row whose text has a word (a payee, a memo). Reclassify opens a review that
+ * shows each line before and after; the change goes through Book.reclassify (one atomic write, every rule re-checked:
+ * closed periods, reconciled lines, bank-feed matches, A/R and A/P lines), is kept in the audit trail and the
+ * Reclassify history, and can be undone from the bar. The report then runs again.
+ *
+ * Rows say which line they are with data-rk (transaction id), data-racc (the account the row is on) and data-rsi
+ * (the split index); see UI.rk. A row without them is resolved from its transaction link alone (one category line).
+ *
+ * UI.reclassPick.button(id) → button HTML. UI.reclassPick.bind(el, { scope, accountId, side, source, key }).
+ */
+(function () {
+  'use strict';
+  const UI = OB.ui, U = OB.util, esc = U.esc;
+  const st = { on: false, key: '', sel: new Map(), anchor: '', undo: null };
+
+  /** Row attributes that name the line a report row shows. */
+  UI.rk = (t, accountId, si) => ` data-rk="${esc(t && t.id ? t.id : t || '')}" data-racc="${esc(accountId || '')}" data-rsi="${si === undefined || si === null ? '' : esc(String(si))}"`;
+
+  const P = UI.reclassPick = {};
+  P.button = (id) => `<button type="button" class="btn${st.on ? ' on' : ''}" id="${id || 'rp-reclass'}" data-testid="rp-reclass" aria-pressed="${st.on}" title="Tick lines in this report and move them to another account, class or name">Reclassify</button>`;
+  P.state = st;
+
+  const txnOf = (b, tr) => {
+    let id = tr.dataset.rk || '';
+    if (!id && (tr.dataset.href || '').indexOf('#/txn/') === 0) id = decodeURIComponent(tr.dataset.href.slice(6).split(/[?#&]/)[0]);
+    if (!id) { const a = tr.querySelector('a[href^="#/txn/"]'); if (a) id = decodeURIComponent(a.getAttribute('href').slice(6).split(/[?#&]/)[0]); }
+    const t = id && b.txById[id];
+    return t && t.status === 'posted' ? t : null;
+  };
+  const rowText = (tr) => tr.textContent.replace(/\s+/g, ' ').trim();
+  const TOTAL = /(^|\s)(grand|subtotal|total|txd-tot|txd-grand|cz-t|sum)(\s|$)/;
+  const isHeading = (tr) => /(^|\s)(cz-h|txd-acc|txd-grp)(\s|$)/.test(tr.className) || (tr.cells.length === 1 && !TOTAL.test(tr.className) && !/^(beginning|opening) balance|balance forward|^total\b/i.test(rowText(tr)));
+
+  P.bind = (el, o) => {
+    const b = UI.book, btn = el.querySelector(o.button || '#rp-reclass'), scope = o.scope || el;
+    if (!btn) return;
+    const all = [...scope.querySelectorAll('tbody tr')];
+    const rows = [];
+    all.forEach((tr) => {
+      const t = txnOf(b, tr); if (!t) return;
+      const acc = tr.dataset.racc || o.accountId || '', si = tr.dataset.rsi || '';
+      rows.push({ tr, id: t.id + '|' + acc + '|' + si, txnId: t.id, acc, si });
+    });
+    if (!rows.length) { btn.remove(); return; }
+    const key = b.company.id + '|' + (o.key || location.hash.split('?')[0]);
+    if (st.key !== key) { st.key = key; st.on = false; st.sel.clear(); st.anchor = ''; st.undo = null; }   // another report or register starts unticked
+    btn.classList.toggle('on', st.on); btn.setAttribute('aria-pressed', String(st.on));
+    btn.addEventListener('click', () => { st.on = !st.on; if (!st.on) { st.sel.clear(); st.undo = null; } UI.render(); });
+    if (!st.on) return;
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    [...st.sel.keys()].forEach((k) => { if (!byId.has(k)) st.sel.delete(k); });   // rows no longer shown are not selected
+    scope.classList.add('rcp-on');
+
+    // one box per row, at the start of its first cell
+    rows.forEach((r) => {
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.className = 'rcp-box no-print'; cb.dataset.rid = r.id;
+      const t = b.txById[r.txnId];
+      cb.setAttribute('aria-label', 'Select ' + UI.typeLabel(t.type) + (t.number ? ' ' + t.number : '') + ' ' + U.fmtDate(t.date));
+      r.tr.cells[0].insertBefore(cb, r.tr.cells[0].firstChild); r.box = cb;
+    });
+    // groups: runs of rows between headings and totals; the box goes on the heading, else on the group's Total line
+    const groups = [];
+    let cur = null, lastHead = null;
+    all.forEach((tr) => {
+      const r = rows.find((x) => x.tr === tr);
+      if (r) { if (!cur) { cur = { rows: [], head: lastHead }; groups.push(cur); } cur.rows.push(r); lastHead = null; return; }
+      if (cur && !cur.foot && TOTAL.test(tr.className + ' ' + (/^total\b/i.test(rowText(tr)) ? 'total' : ''))) cur.foot = tr;
+      cur = null;
+      lastHead = isHeading(tr) ? tr : null;
+    });
+    groups.filter((g) => g.rows.length > 1 && (g.head || g.foot)).forEach((g) => {
+      const host = (g.head || g.foot).cells[0]; if (!host) return;
+      const label = rowText(g.head || g.foot).replace(/^total\s+/i, '');
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.className = 'rcp-grp no-print';
+      cb.setAttribute('aria-label', 'Select all ' + g.rows.length + ' in ' + label); cb.title = 'Select all ' + g.rows.length + ' rows in ' + label;
+      host.insertBefore(cb, host.firstChild); g.box = cb;
+    });
+
+    const bar = document.createElement('div'); bar.className = 'banner info rcp-bar no-print'; bar.setAttribute('data-testid', 'rcp-bar');
+    bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Reclassify selection');
+    (o.barBefore || scope).parentNode.insertBefore(bar, o.barBefore || scope);
+    const amountOf = (r) => { const s = r.si !== '' ? (b.txById[r.txnId].splits || [])[+r.si] : null; return s ? s.amount : 0; };
+    const draw = () => {
+      const n = st.sel.size, tot = [...st.sel.values()].reduce((s, r) => s + amountOf(r), 0), u = st.undo;
+      bar.innerHTML = `<span><strong data-testid="rcp-count">${n}</strong> of ${rows.length} selected${n && tot ? ' · ' + esc(U.fmt(Math.abs(tot), { symbol: true })) + (tot < 0 ? ' Cr' : ' Dr') : ''}</span>
+        <label class="rcp-find">Select rows containing <input type="search" id="rcp-q" data-testid="rcp-q" placeholder="e.g. Walmart" aria-label="Select rows containing"></label>
+        <button class="btn small" id="rcp-all">Select all ${rows.length}</button>
+        <button class="btn small" id="rcp-none" ${n ? '' : 'disabled'}>Clear</button>
+        <button class="btn small primary" id="rcp-go" data-testid="rcp-go" ${n ? '' : 'disabled'}>Reclassify ${n || ''}…</button>
+        <button class="btn small" id="rcp-hist" title="Earlier reclassifications, with Undo">History</button>
+        ${u ? `<span class="rcp-done" data-testid="rcp-done" role="status">${esc(u.text)} <button class="btn small" id="rcp-undo" data-testid="rcp-undo">Undo</button></span>` : ''}
+        <button class="btn small rcp-x" id="rcp-close" aria-label="Stop reclassifying" title="Done">×</button>`;
+      const on = (q, f) => { const x = bar.querySelector(q); if (x) x.addEventListener('click', f); };
+      on('#rcp-all', () => { rows.forEach((r) => st.sel.set(r.id, r)); sync(); });
+      on('#rcp-none', () => { st.sel.clear(); sync(); });
+      on('#rcp-go', () => review(b, rows, o));
+      on('#rcp-hist', () => (UI.reclassHistory ? UI.reclassHistory(b) : UI.go('#/reclassify')));
+      on('#rcp-close', () => { st.on = false; st.sel.clear(); st.undo = null; UI.render(); });
+      on('#rcp-undo', () => b.undoReclass(u.batchId).then(() => { st.undo = null; UI.toast('Reclassification undone.'); UI.render(); }, UI.error));
+      const q = bar.querySelector('#rcp-q');
+      q.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return; e.preventDefault();
+        const w = q.value.trim().toLowerCase(); if (!w) return;
+        const hit = rows.filter((r) => rowText(r.tr).toLowerCase().indexOf(w) >= 0);
+        hit.forEach((r) => st.sel.set(r.id, r));
+        UI.toast(hit.length ? 'Selected ' + hit.length + ' row' + (hit.length === 1 ? '' : 's') + ' containing “' + q.value.trim() + '”.' : 'No rows contain “' + q.value.trim() + '”.', hit.length ? 'ok' : 'warn');
+        sync(); const nq = bar.querySelector('#rcp-q'); if (nq) nq.focus();
+      });
+    };
+    const sync = () => {
+      rows.forEach((r) => { r.box.checked = st.sel.has(r.id); r.tr.classList.toggle('rcp-sel', r.box.checked); });
+      groups.forEach((g) => { if (!g.box) return; const k = g.rows.filter((r) => st.sel.has(r.id)).length; g.box.checked = k === g.rows.length; g.box.indeterminate = k > 0 && k < g.rows.length; });
+      draw();
+    };
+    let shift = false;
+    scope.addEventListener('click', (e) => {
+      if (!e.target.closest || !e.target.closest('.rcp-box, .rcp-grp')) return;
+      shift = e.shiftKey; e.stopPropagation();   // a tick does not open the entry
+    }, true);
+    scope.addEventListener('change', (e) => {
+      const c = e.target;
+      if (c.classList.contains('rcp-grp')) { const g = groups.find((x) => x.box === c); if (g) g.rows.forEach((r) => (c.checked ? st.sel.set(r.id, r) : st.sel.delete(r.id))); sync(); return; }
+      if (!c.classList.contains('rcp-box')) return;
+      const ids = rows.map((r) => r.id), a = ids.indexOf(st.anchor), z = ids.indexOf(c.dataset.rid);
+      if (shift && a >= 0 && z >= 0) rows.slice(Math.min(a, z), Math.max(a, z) + 1).forEach((r) => (c.checked ? st.sel.set(r.id, r) : st.sel.delete(r.id)));   // Shift+click: the range from the last ticked row
+      else { const r = byId.get(c.dataset.rid); if (c.checked) st.sel.set(r.id, r); else st.sel.delete(r.id); st.anchor = c.dataset.rid; }
+      shift = false; sync();
+    });
+    sync();
+  };
+
+  /* ---------- review: before and after, then one atomic change ---------- */
+  function review(b, rows, o) {
+    const picked = [...st.sel.values()];
+    if (!picked.length) return;
+    const useClass = b.feature('classes') || (b.classes || []).length > 0;
+    const anyAcc = picked.some((r) => r.acc);
+    let side = o.side === 'other' ? 'other' : 'row';
+    const resolve = () => {
+      const keys = [], skipped = [], seen = new Set();
+      picked.forEach((r) => {
+        const k = b.reclassKeyForRow(r.txnId, r.acc, r.si, side);
+        if (k.key) { if (!seen.has(k.key)) { seen.add(k.key); keys.push(k.key); } }
+        else skipped.push({ r, why: k.why });
+      });
+      return { keys, skipped };
+    };
+    const acctName = (id) => (id ? b.accountLabel(id) : '');
+    const arrow = (a, z, f) => (a === z ? `<span class="muted">${esc(f(a))}</span>` : `<s>${esc(f(a)) || '—'}</s> → <b>${esc(f(z)) || '—'}</b>`);
+    const html = `<div class="rcp-review">
+      ${anyAcc ? `<fieldset class="rcp-side"><legend>Which line to change</legend>
+        <label><input type="radio" name="rcp-side" value="row"${side === 'row' ? ' checked' : ''}> The line on this report's account</label>
+        <label><input type="radio" name="rcp-side" value="other"${side === 'other' ? ' checked' : ''}> The other side (the Split column)</label></fieldset>` : ''}
+      <div class="rcp-fields">
+        <label class="field"><span>New account</span>${UI.comboHtml('account', 'line', '', 'id="rcp-acc"', { placeholder: 'Keep the account', label: 'New account' })}</label>
+        ${useClass ? `<label class="field"><span>Class</span><select id="rcp-cls"><option value="__keep">Keep the class</option><option value="">(no class)</option>${b.sortedClasses().map((c) => `<option value="${esc(c.id)}">${esc(b.classFullName(c.id))}</option>`).join('')}</select></label>` : ''}
+        <label class="field"><span><input type="checkbox" id="rcp-docon"> Customer:job / name</span>${UI.comboHtml('contact', 'any', '', 'id="rcp-con"', { placeholder: 'Keep the name', label: 'New name' })}</label>
+        <label class="field rcp-note"><span>Note for the audit trail (optional)</span><input id="rcp-note" maxlength="200"></label>
+      </div>
+      <div id="rcp-pv" aria-live="polite"></div></div>`;
+    let last = null;
+    const change = (m) => {
+      const c = {}, acc = m.querySelector('#rcp-acc').value, cls = m.querySelector('#rcp-cls'), con = m.querySelector('#rcp-con').value;
+      if (acc) c.accountId = acc;
+      if (cls && cls.value !== '__keep') c.classId = cls.value;
+      if (m.querySelector('#rcp-docon').checked) c.contactId = con;
+      return c;
+    };
+    const paint = (m) => {
+      const pv = m.querySelector('#rcp-pv'), c = change(m), res = resolve();
+      last = { keys: res.keys, change: c, lines: 0 };
+      const skip = res.skipped.map((x) => { const t = b.txById[x.r.txnId]; return `<li>${esc(UI.typeLabel(t.type) + ' ' + (t.number || '') + ' · ' + U.fmtDate(t.date))} — ${esc(x.why)}</li>`; }).join('');
+      if (!c.accountId && c.classId === undefined && c.contactId === undefined) {
+        pv.innerHTML = `<p class="muted">${res.keys.length} line${res.keys.length === 1 ? '' : 's'} selected. Choose a new account${useClass ? ', class' : ''} or name to see the change.</p>${skip ? `<div class="banner warn"><p><b>${res.skipped.length} row${res.skipped.length === 1 ? '' : 's'} can’t be used:</b></p><ul>${skip}</ul></div>` : ''}`;
+        return;
+      }
+      let p;
+      try { p = b.reclassPreview(res.keys, c); } catch (e) { pv.innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
+      last.lines = p.lines;
+      const moves = p.moves.map((x) => `<li><b>${esc(U.fmt(Math.abs(x.amount), { symbol: true }))}</b> from ${esc(acctName(x.from))} to <b>${esc(acctName(x.to))}</b></li>`).join('');
+      const MAX = 200;
+      const tr = p.detail.slice(0, MAX).map((d) => {
+        const t = b.txById[d.txnId];
+        return `<tr class="${d.ok ? '' : 'rcp-blocked'}"><td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number || '')}</td><td class="memo" title="${esc(t.memo || '')}">${esc(t.memo || '')}</td><td class="num">${UI.money(Math.abs(d.amount))}<span class="muted small"> ${d.amount < 0 ? 'Cr' : 'Dr'}</span></td>
+          <td>${arrow(d.before.accountId, d.after.accountId, acctName)}</td>${useClass ? `<td>${arrow(d.before.classId, d.after.classId, (id) => (id ? b.classFullName(id) : ''))}</td>` : ''}<td>${arrow(d.before.contactId, d.after.contactId, (id) => (id ? b.contactLabel(id) : ''))}</td>
+          <td>${d.ok ? '<span class="ok-text">Will change</span>' : `<span class="warn-text" title="${esc(d.why || '')}">Skipped: ${esc(d.why || 'nothing to change')}</span>`}</td></tr>`;
+      }).join('');
+      pv.innerHTML = `<p data-testid="rcp-summary">${p.lines ? `<b>${p.lines}</b> line${p.lines === 1 ? '' : 's'} in <b>${p.txns}</b> transaction${p.txns === 1 ? '' : 's'} will change.` : '<b>Nothing will change.</b>'}${p.blocked.length ? ` ${p.blocked.length} will be skipped.` : ''}</p>
+        ${moves ? `<ul class="rcp-moves">${moves}</ul>` : ''}
+        <div class="rcp-tbl scroll-area"><table class="data compact" data-testid="rcp-detail"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Memo</th><th class="num">Amount</th><th>Account</th>${useClass ? '<th>Class</th>' : ''}<th>Name</th><th>Result</th></tr></thead><tbody>${tr}</tbody></table></div>
+        ${p.detail.length > MAX ? `<p class="muted small">and ${p.detail.length - MAX} more lines.</p>` : ''}
+        ${skip ? `<div class="banner warn"><p><b>${res.skipped.length} row${res.skipped.length === 1 ? '' : 's'} can’t be used:</b></p><ul>${skip}</ul></div>` : ''}
+        <p class="muted small">Only the lines shown change; the other side of each transaction (for example the bank deposit) stays as it is. Closed-period, reconciled and bank-matched entries are skipped. You can undo this afterwards.</p>`;
+    };
+    return UI.modal({
+      title: 'Reclassify ' + picked.length + ' selected row' + (picked.length === 1 ? '' : 's'), wide: true, cls: 'rcp-modal', html,
+      onMount: (m) => {
+        m.addEventListener('change', (e) => {
+          if (e.target.name === 'rcp-side') side = e.target.value;
+          if (e.target.id === 'rcp-con') m.querySelector('#rcp-docon').checked = true;
+          paint(m);
+        });
+        paint(m);
+      },
+      actions: [{ label: 'Cancel', value: null }, { label: 'Reclassify', primary: true, collect: (m) => {
+        paint(m);
+        if (!last || !last.lines) { UI.toast(last && (last.change.accountId || last.change.classId !== undefined || last.change.contactId !== undefined) ? 'Nothing to change for the selected lines.' : 'Choose a new account, class or name first.', 'error'); return false; }
+        return { keys: last.keys, change: last.change, note: m.querySelector('#rcp-note').value };
+      } }]
+    }).then((v) => {
+      if (!v) return;
+      return b.reclassify(v.keys, v.change, v.note, { source: o.source || '' }).then((res) => {
+        const text = `Reclassified ${res.lines} line${res.lines === 1 ? '' : 's'} in ${res.txns} transaction${res.txns === 1 ? '' : 's'}.` + (res.blocked.length ? ' ' + res.blocked.length + ' skipped.' : '');
+        st.sel.clear(); st.anchor = ''; st.undo = { batchId: res.batchId, text };
+        UI.toast(text);
+        UI.render();   // the report runs again with the change
+      });
+    }).catch(UI.error);
   }
 })();
 

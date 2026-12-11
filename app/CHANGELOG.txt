@@ -1,7 +1,7 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
-1.74.1  (2026-12-11)  Fix: "The database connection is closing" on .qbw drop
+1.77.1  (2026-12-11)  Fix: "The database connection is closing" on .qbw drop
 ---------------------------------------------------------------------------
   * Fixed: dropping a QuickBooks company file (.qbw), and other actions,
     could fail with "Failed to execute 'transaction' on 'IDBDatabase': The
@@ -16,6 +16,54 @@ VaultBook (formerly OfflineBooks US) — Changelog
     or after the company was closed or locked on purpose.
   * At startup VaultBook opened the company list twice; it now opens once.
   * No data format change.
+1.77.0  (2026-12-11)  Reclassify from any report or register
+---------------------------------------------------------------------------
+  * New "Reclassify" button on every report that lists transactions
+    (General Ledger, Transaction Detail by Account, Journal, the detail and
+    list reports) and on every account register. Pressed, each row gets a
+    tick box: Shift+click ticks a range, the box on a group heading (Total
+    by payee, customer, month...) or on its Total line ticks the whole
+    group, and "Select rows containing" ticks every row with a word in it
+    (for example Walmart).
+  * Reclassify N... opens a review: the new account, class and/or
+    customer:job / name, and every line before and after, with the reason
+    for any line that will be skipped. Only the selected line changes; the
+    other side (for example the bank line of a deposit) stays as it is. In
+    a bank or card register the line that changes is the other side (the
+    category); a switch in the review picks either side anywhere.
+  * Same rules as Accountant > Reclassify and bulk delete: closed-period,
+    reconciled and bank-matched entries, A/R and A/P lines and product
+    lines are skipped and say why. One atomic change, recorded in the audit
+    trail (with the report it came from) and in Reclassify history; Undo
+    sits in the bar right after, and History has Undo for earlier ones.
+  * The report runs again after the change.
+
+1.76.0  (2026-12-11)  Total by, Sort by and Customize Report on every report
+---------------------------------------------------------------------------
+  * New on every report (Reports Center): Total By (Total only, Day, Week,
+    Two week, Four week, Half month, Month, Quarter, Year, Account list,
+    Account type, Customer, Customer type, Customer:Job, Vendor, Vendor
+    type, Payee, Class, Transaction type, Terms, Tax line, Status — each
+    offered only when the report's rows carry it), Sort By (Default or any
+    column) with an ascending / descending button, and Zoom (50–200%).
+  * New "Customize Report" dialog with four tabs: Display (dates, report
+    basis, column list with search, total by, sort by and order, Revert),
+    Filters (any column: contains, is, is not, at least, at most, blank),
+    Header/Footer (company name, title, subtitle, basis, date and time
+    prepared, extra lines, alignment) and Fonts & Numbers (text size,
+    font, negative numbers, red, divide by 1000, without cents, zero as
+    blank).
+  * "Save view" is now "Memorize": the customization is saved with the
+    report. New Refresh button. Excel, CSV, PDF and Print follow the
+    regrouped rows, hidden columns and header settings.
+  * Totals of a regrouped or filtered report are recalculated from the
+    rows shown; running balances are re-run in the new order (each
+    account keeps its own sign); a balance that cannot be re-run is left
+    blank rather than shown wrong. Screen only: the ledger is not changed.
+  * Profit and Loss, Balance Sheet and Budget vs. Actuals: new Sort By box
+    with a high/low order button (same sort as the column headers).
+  * Transactions list, account registers, Customers and Vendors: Total By
+    and Sort By over the whole list.
 
 1.74.0  (2026-12-11)  Optional encrypted backup to your own Google Drive
 ---------------------------------------------------------------------------

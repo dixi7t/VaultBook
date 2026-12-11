@@ -6,6 +6,7 @@
   var T = OB.tests;
   function test(name, fn) { T.push({ name: name, fn: fn }); }
   function eq(a, b, msg) { if (a !== b) throw new Error((msg || 'Expected equal') + ': expected ' + JSON.stringify(b) + ', got ' + JSON.stringify(a)); }
+  function ok(v, msg) { if (!v) throw new Error(msg || 'Expected true'); }
   function rejects(p, re, msg) {
     return p.then(function () { throw new Error((msg || 'Expected rejection') + ' but it succeeded'); }, function (e) {
       if (re && !re.test(e.message)) throw new Error((msg || 'Wrong error') + ': ' + e.message);
@@ -144,6 +145,56 @@
           var r = b.reclassRows({ accountId: A('Meals') });
           eq(r.every(function (y) { return !y.canAccount && /closed period/.test(y.why); }), true, 'closed period blocks');
           return rejects(b.reclassify([r[0].key], { accountId: A('Rent & Lease') }), /closed period/);
+        });
+      });
+    });
+  });
+  test('TP-06 Reclassify from a report row: the row’s own line or the other side, names, before/after, reconciled lines', function () {
+    return rbook().then(function (x) {
+      var b = x.b, A = x.A, wal;
+      return b.saveContact({ kind: 'customer', name: 'Walmart' }).then(function (w) {
+        wal = w.id;
+        return b.saveTransactions([
+          { type: 'deposit', date: '2026-03-10', accountId: A('Checking'), memo: 'Walmart autocashout', lines: [{ accountId: A('Services'), amount: '120', description: 'Walmart' }] },
+          { type: 'deposit', date: '2026-03-11', accountId: A('Checking'), lines: [{ accountId: A('Services'), amount: '80' }, { accountId: A('Services'), amount: '5' }] }
+        ]);
+      }).then(function (dep) {
+        var d1 = b.txById[dep[0].id], si = d1.splits.findIndex(function (s) { return s.accountId === A('Services'); });
+        // a General Ledger row for Services: the Services line, never the bank side
+        var k = b.reclassKeyForRow(d1.id, A('Services'), si);
+        eq(k.key, d1.id + '|line|0', 'the row on Services is the deposit line');
+        // a bank register row: the other side (Split column) is the Services line too
+        var bi = d1.splits.findIndex(function (s) { return s.accountId === A('Checking'); });
+        eq(b.reclassKeyForRow(d1.id, A('Checking'), bi, 'other').key, d1.id + '|line|0', 'other side of the bank line');
+        eq(b.reclassKeyForRow(d1.id, A('Checking'), bi).key, d1.id + '|head|0', 'the bank line itself');
+        // two lines on one account and no split index: ask for the General Ledger
+        ok(/Several lines/.test(b.reclassKeyForRow(dep[1].id, A('Services')).why || ''), 'ambiguous rows explain');
+        ok(/split over 2/.test(b.reclassKeyForRow(dep[1].id, A('Checking'), null, 'other').why || ''), 'split other side explains');
+        // a row with no account known (a list of transactions): the single category line
+        eq(b.reclassKeyForRow(d1.id).key, d1.id + '|line|0');
+        var pv = b.reclassPreview([k.key], { accountId: A('Meals'), contactId: wal });
+        eq(pv.lines, 1); eq(pv.names, 1); eq(pv.detail.length, 1);
+        eq(pv.detail[0].before.accountId, A('Services')); eq(pv.detail[0].after.accountId, A('Meals')); eq(pv.detail[0].after.contactId, wal);
+        var bank0 = b.accountBalance(A('Checking'));
+        return b.reclassify([k.key], { accountId: A('Meals'), contactId: wal }, '', { source: 'General Ledger' }).then(function (res) {
+          var t = b.txById[d1.id];
+          eq(t.accountId, A('Checking'), 'bank side untouched'); eq(b.accountBalance(A('Checking')), bank0, 'bank balance unchanged');
+          eq(t.lines[0].accountId, A('Meals')); eq(t.lines[0].contactId, wal, 'line name set');
+          eq(t.splits.find(function (s) { return s.accountId === A('Meals'); }).contactId, wal, 'posted split carries the name');
+          ok(/from General Ledger/.test(JSON.stringify(b.audit.slice(-2))), 'audit names the report');
+          eq(b.checkIntegrity().issues.length, 0);
+          return b.undoReclass(res.batchId);
+        }).then(function () {
+          var t = b.txById[d1.id]; eq(t.lines[0].accountId, A('Services')); eq(t.lines[0].contactId || '', '', 'undo restores the name');
+          // the name of an invoice line can't change here (it follows the invoice's customer through A/R)
+          var inv = b.reclassRows({ accountId: b.sys('AR').id })[0];
+          var p2 = b.reclassPreview([inv.key], { contactId: wal });
+          eq(p2.lines, 0); ok(/follow their customer/.test(p2.blocked[0].why));
+          // a reconciled line blocks the whole transaction
+          b.txById[d1.id].splits.forEach(function (s) { s.cleared = 'R'; });
+          var p3 = b.reclassPreview([k.key], { accountId: A('Meals') });
+          eq(p3.lines, 0); ok(/Reconciled/.test(p3.blocked[0].why));
+          eq(p3.detail[0].why, p3.blocked[0].why, 'the review shows why');
         });
       });
     });

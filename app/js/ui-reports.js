@@ -235,18 +235,19 @@
     const tkey = 'report:' + key + (def.cols ? ':' + (p.columns || 'total') : '') + (def.compare ? ':' + (p.compare || 'none') : '');
     el.innerHTML = `<div class="page report-page fill">
       <div class="page-head no-print"><div><a href="#/reports" class="back">Reports</a><h1>${esc(savedView ? savedView.name : def.title)}</h1></div>
-        <div class="actions">${favEntry ? `<button type="button" class="btn rc-star${isFav ? ' on' : ''}" id="rp-fav" data-testid="rp-fav" aria-pressed="${isFav}" title="${isFav ? 'Remove from favorites' : 'Add to favorites'}">${isFav ? '★' : '☆'}<span class="sr-only"> Favorite</span></button>` : ''}<button type="button" class="btn" id="rp-saveview" data-testid="rp-saveview" title="Save these settings under a name in My reports">${savedView ? 'Save' : 'Save view'}</button>${def.kind === 'year' ? '<a class="btn" href="#/1099">1099 setup</a>' : ''}${def.fields ? '<button type="button" class="btn" id="rp-fields" data-testid="rp-fields">Fields</button>' : UI.columnsButton(tkey)}<button class="btn" id="rp-iif" data-testid="rp-iif" aria-pressed="false" title="Pick entries and download them for QuickBooks Desktop">.iif</button><button class="btn" data-x="csv">CSV</button><button class="btn" data-x="xlsx" data-key="e">Excel</button><button class="btn" data-x="pdf">PDF</button><button class="btn primary" data-print data-key="p">Print</button></div></div>
+        <div class="actions">${favEntry ? `<button type="button" class="btn rc-star${isFav ? ' on' : ''}" id="rp-fav" data-testid="rp-fav" aria-pressed="${isFav}" title="${isFav ? 'Remove from favorites' : 'Add to favorites'}">${isFav ? '★' : '☆'}<span class="sr-only"> Favorite</span></button>` : ''}<button type="button" class="btn" id="rp-customize" data-testid="rp-customize" title="Customize Report: columns, total by, sort by, filters, header and footer, fonts and numbers">Customize Report</button><button type="button" class="btn" id="rp-saveview" data-testid="rp-saveview" title="Memorize: save these settings, including the customization, under a name in My reports">${savedView ? 'Save' : 'Memorize'}</button><button type="button" class="btn" id="rp-refresh" data-testid="rp-refresh" title="Run the report again with the latest entries">Refresh</button>${def.kind === 'year' ? '<a class="btn" href="#/1099">1099 setup</a>' : ''}${def.fields ? '<button type="button" class="btn" id="rp-fields" data-testid="rp-fields">Fields</button>' : UI.columnsButton(tkey)}${UI.reclassPick ? UI.reclassPick.button() : ''}<button class="btn" id="rp-iif" data-testid="rp-iif" aria-pressed="false" title="Pick entries and download them for QuickBooks Desktop">.iif</button><button class="btn" data-x="csv">CSV</button><button class="btn" data-x="xlsx" data-key="e">Excel</button><button class="btn" data-x="pdf">PDF</button><button class="btn primary" data-print data-key="p">Print</button></div></div>
       <form class="toolbar wrap no-print" id="rp-form">
         ${def.kind === 'range' ? `<label>Period ${UI.rangeSelect('rp-range', p.range)}</label>
           <label>From <input type="date" id="rp-from" value="${esc(p.from)}"></label><label>To <input type="date" id="rp-to" value="${esc(p.to)}"></label>` : def.kind === 'year' ? `<label>Tax year <select id="rp-year">${years.map((y) => `<option${y === p.year ? ' selected' : ''}>${y}</option>`).join('')}</select></label>
           <label>Vendors <select id="rp-thr"><option value="">All 1099 vendors paid</option><option value="meets"${p.thr === 'meets' ? ' selected' : ''}>Only those over the filing threshold</option></select></label>` : `<label>As of <input type="date" id="rp-asof" value="${esc(p.asOf)}"></label>`}
         ${def.account && b.classes.length ? `<label>Class <select id="rp-class"><option value="">All</option><option value="__none"${p.class === '__none' ? ' selected' : ''}>Not specified</option>${b.sortedClasses().map((c) => `<option value="${esc(c.id)}"${p.class === c.id ? ' selected' : ''}>${esc(b.classFullName(c.id))}</option>`).join('')}</select></label>` : ''}
         ${out.toolbar || ''}
-        ${def.basis ? `<label>Basis <select id="rp-basis"><option value="accrual">Accrual</option><option value="cash"${p.basis === 'cash' ? ' selected' : ''}>Cash</option></select></label>` : ''}
+        ${def.basis ? `<label>Report Basis <select id="rp-basis"><option value="accrual">Accrual</option><option value="cash"${p.basis === 'cash' ? ' selected' : ''}>Cash</option></select></label>` : ''}
         ${def.cols ? `<label>Columns <select id="rp-cols">${[['total', 'Total only'], ['month', 'Months'], ['quarter', 'Quarters'], ['year', 'Years'], ['py', 'vs. previous year']].map(([v, l]) => `<option value="${v}"${p.columns === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
         ${def.compare ? `<label>Compare <select id="rp-cmp">${[['', 'None'], ['pm', 'Previous month end'], ['py', 'Previous year (same date)'], ['m12', 'Last 12 month ends']].map(([v, l]) => `<option value="${v}"${p.compare === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
         ${def.account ? `<label>Account ${UI.comboHtml('account', 'any', p.account, 'id="rp-acc"', { placeholder: 'All accounts', label: 'Account' })}</label>` : ''}
         ${def.detail ? `<label class="check"><input type="checkbox" id="rp-detail" ${p.detail === '1' ? 'checked' : ''}> Show documents</label>` : ''}
+        <span class="cz-bar" id="cz-bar"></span>${OB.ui.customize.carry(p)}
         <button class="btn" type="submit">Run report</button>
       </form>
       <article class="report scroll-area" tabindex="0" aria-label="${esc(def.title)}">
@@ -254,10 +255,15 @@
         ${out.html}
         <footer class="muted small">Generated ${esc(new Date().toLocaleString())} by VaultBook · ${ms} ms</footer>
       </article></div>`;
+    // Customize Report (1.76): total by, sort by, filters, columns, header/footer, fonts and numbers, zoom
+    const CZ = UI.customize;
+    const cz = CZ.apply({ el, b, p, from: p.from, matrix: out.matrix, basisText: def.basis ? (p.basis === 'cash' ? 'Cash Basis' : 'Accrual Basis') : '' });
+    el.querySelector('#cz-bar').innerHTML = CZ.bar(p, cz.choices, cz.sortCols);
     const tables = [...el.querySelectorAll('article.report table')].filter((t) => t.tHead && t.tHead.rows.length);
     tables.forEach((t) => { t.dataset.tkey = t.dataset.tsub ? tkey + ':' + t.dataset.tsub : tkey; t.dataset.sticky = '1'; }); // data-tsub: a second table with other columns
     if (!tables.length || headLen(tables[0]) < 3) { const cb = el.querySelector('[data-columns-for]'); if (cb) cb.remove(); }
     const form = el.querySelector('#rp-form');
+    CZ.bindBar(el, form);
     const rangeSel = el.querySelector('#rp-range');
     if (rangeSel) rangeSel.addEventListener('change', () => { const rr = UI.ranges()[rangeSel.value]; if (rr) { el.querySelector('#rp-from').value = rr[1]; el.querySelector('#rp-to').value = rr[2]; } });
     ['#rp-from', '#rp-to'].forEach((id) => { const x = el.querySelector(id); if (x) x.addEventListener('change', () => { rangeSel.value = 'custom'; }); });
@@ -293,11 +299,15 @@
       UI.prompt('Save view', 'Name', def.title + ' (' + period + ')', { ok: 'Save' }).then((n) => n && b.saveReport({ name: n, report: key, params }).then((x) => { UI.toast('Saved to My reports.'); UI.go('#/report/' + key + '?' + UI.qs(Object.assign({}, params, { saved: x.id }))); }, UI.error));
     });
     const pb = el.querySelector('[data-print]'); if (pb) pb.addEventListener('click', () => window.print());
+    el.querySelector('#rp-refresh').addEventListener('click', () => UI.render());
+    el.querySelector('#rp-customize').addEventListener('click', () => CZ.dialog({ title: out.title || def.title, p, kind: def.kind, basis: !!def.basis, columns: cz.columns, choices: cz.choices, sortCols: cz.sortCols, apply: rerun }));
     el.querySelectorAll('[data-x]').forEach((btn) => btn.addEventListener('click', () => {
-      const header = [[{ v: b.company.name, bold: true }], [{ v: out.title || def.title, bold: true }], [period + (def.basis ? ' · ' + p.basis + ' basis' : '')], []];
-      UI.exportMatrix(def.title.replace(/[^A-Za-z]+/g, '_'), header.concat(out.matrix), btn.dataset.x, { report: true });
+      const header = CZ.exportHeader(p, b.company.name, out.title || def.title, period + (def.basis ? ' · ' + p.basis + ' basis' : ''));
+      UI.exportMatrix(def.title.replace(/[^A-Za-z]+/g, '_'), header.concat(cz.matrix || out.matrix), btn.dataset.x, { report: true });
     }));
     bindIIF(el, b, def, period);
+    // 1.77: tick rows and reclassify them right here (account, class, name), with a before/after review and undo
+    if (UI.reclassPick) UI.reclassPick.bind(el, { scope: el.querySelector('article.report'), accountId: def.account ? p.account || '' : '', source: out.title || def.title });
   };
 
   /**
@@ -424,7 +434,7 @@
         <tr class="muted"><td colspan="8">Beginning balance</td>${cell(a.opening)}</tr>`;
       mtx.push([{ v: a.label, bold: true }]); mtx.push(['', '', 'Beginning balance', '', '', '', '', '', '', m(a.opening)]);
       a.rows.forEach((x) => {
-        if (shown < MAX) html += `<tr><td>${UI.date(x.date)}</td><td>${UI.txnLink(x.t, x.type)}</td><td>${esc(x.number)}</td><td>${esc(x.name)}</td><td class="memo">${esc(x.memo)}</td><td class="memo">${esc(x.split)}</td><td class="num">${x.debit ? UI.money(x.debit) : ''}</td><td class="num">${x.credit ? UI.money(x.credit) : ''}</td>${cell(x.balance)}</tr>`;
+        if (shown < MAX) html += `<tr${UI.rk(x.t, a.accountId, x.i)}><td>${UI.date(x.date)}</td><td>${UI.txnLink(x.t, x.type)}</td><td>${esc(x.number)}</td><td>${esc(x.name)}</td><td class="memo">${esc(x.memo)}</td><td class="memo">${esc(x.split)}</td><td class="num">${x.debit ? UI.money(x.debit) : ''}</td><td class="num">${x.credit ? UI.money(x.credit) : ''}</td>${cell(x.balance)}</tr>`;
         else truncated = true;
         shown++;
         mtx.push(['', U.fmtDate(x.date), x.type, x.number, x.name, x.memo, x.split, x.debit ? m(x.debit) : '', x.credit ? m(x.credit) : '', m(x.balance)]);
@@ -469,11 +479,11 @@
       const leaf = n.accountId && !(n.children || []).some((c) => c.accountId || c.kind === 'group');
       if (leaf) {
         const a = byAcc[n.accountId]; if (!a || (!a.rows.length && !a.opening)) return null;
-        html += `<tr class="txd-acc"><td class="lbl" colspan="9" ${pad(depth)}>${esc(n.label)}</td></tr>`; mtx.push([{ v: n.label, bold: true }]);
+        html += `<tr class="txd-acc" data-acc="${esc(n.accountId)}"><td class="lbl" colspan="9" ${pad(depth)}>${esc(n.label)}</td></tr>`; mtx.push([{ v: n.label, bold: true }]);
         if (a.opening) { html += `<tr class="txd-open muted"><td colspan="8" class="txd-t">Beginning balance</td><td class="num">${UI.money(a.opening)}</td></tr>`; mtx.push(['', 'Beginning balance', '', '', '', '', '', '', '', m(a.opening)]); }
         a.rows.forEach((x) => {
           rows++;
-          html += `<tr class="click txd-row" data-href="#/txn/${esc(x.t.id)}"><td class="txd-t">${UI.txnLink(x.t, x.type)}</td><td>${UI.date(x.date)}</td><td>${esc(x.number || '')}</td><td class="memo"><span title="${esc(x.name)}">${esc(x.name)}</span></td><td class="memo"><span title="${esc(x.memo || '')}">${esc(x.memo || '')}</span></td><td class="memo"><span title="${esc(x.split)}">${esc(x.split)}</span></td><td class="num">${money(x.debit)}</td><td class="num">${money(x.credit)}</td><td class="num">${UI.money(x.balance)}</td></tr>`;
+          html += `<tr class="click txd-row" data-href="#/txn/${esc(x.t.id)}"${UI.rk(x.t, n.accountId, x.i)}><td class="txd-t">${UI.txnLink(x.t, x.type)}</td><td>${UI.date(x.date)}</td><td>${esc(x.number || '')}</td><td class="memo"><span title="${esc(x.name)}">${esc(x.name)}</span></td><td class="memo"><span title="${esc(x.memo || '')}">${esc(x.memo || '')}</span></td><td class="memo"><span title="${esc(x.split)}">${esc(x.split)}</span></td><td class="num">${money(x.debit)}</td><td class="num">${money(x.credit)}</td><td class="num">${UI.money(x.balance)}</td></tr>`;
           mtx.push(['', x.type, U.fmtDate(x.date), x.number || '', x.name, x.memo || '', x.split, x.debit ? m(x.debit) : '', x.credit ? m(x.credit) : '', m(x.balance)]);
         });
         t.debit = a.totalDebit; t.credit = a.totalCredit; t.balance = a.closing;
@@ -509,7 +519,7 @@
     let td = 0, tc = 0, n = 0;
     list.forEach((t) => {
       t.splits.forEach((s, i) => {
-        if (n < 6000) html += `<tr class="${i === 0 ? 'first' : ''}"><td>${i === 0 ? UI.date(t.date) : ''}</td><td>${i === 0 ? UI.txnLink(t, UI.typeLabel(t.type)) : ''}</td><td>${i === 0 ? esc(t.number) : ''}</td><td>${esc(UI.contactName(s.contactId))}</td><td>${esc(b.accountLabel(s.accountId))}</td><td class="memo">${esc(s.memo)}</td><td class="num">${s.amount > 0 ? UI.money(s.amount) : ''}</td><td class="num">${s.amount < 0 ? UI.money(-s.amount) : ''}</td></tr>`;
+        if (n < 6000) html += `<tr class="${i === 0 ? 'first' : ''}"${UI.rk(t, s.accountId, i)}><td>${i === 0 ? UI.date(t.date) : ''}</td><td>${i === 0 ? UI.txnLink(t, UI.typeLabel(t.type)) : ''}</td><td>${i === 0 ? esc(t.number) : ''}</td><td>${esc(UI.contactName(s.contactId))}</td><td>${esc(b.accountLabel(s.accountId))}</td><td class="memo">${esc(s.memo)}</td><td class="num">${s.amount > 0 ? UI.money(s.amount) : ''}</td><td class="num">${s.amount < 0 ? UI.money(-s.amount) : ''}</td></tr>`;
         n++;
         if (s.amount > 0) td += s.amount; else tc -= s.amount;
         mtx.push([U.fmtDate(t.date), UI.typeLabel(t.type), t.number, UI.contactName(s.contactId), s.memo || t.memo, b.accountLabel(s.accountId), s.amount > 0 ? m(s.amount) : '', s.amount < 0 ? m(-s.amount) : '']);

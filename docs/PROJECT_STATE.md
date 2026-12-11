@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.74.1: stale IndexedDB connection fix; 1.74.0: bulk delete 1.72.0, demo company 1.73.0 and Google Drive backup 1.74.0 merged into main, data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.77.1: .qbw stale IndexedDB connection fix (PR 16, was 1.74.1) merged onto main 1.77.0; PR 15 open; data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -608,7 +608,7 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Blocker: OAuth client ID must be created by the user in Google Cloud (steps in docs/GOOGLE_DRIVE_BACKUP.md).
 - Next action: user creates the client ID, sets `G.CLIENT_ID` in app/js/gdrive.js (or pastes it in Settings), then connects, backs up and restores in a second browser.
 
-## 1.74.1 checkpoint (2026-12-11) — fix "The database connection is closing" on .qbw drop
+## 1.77.1 checkpoint (2026-12-11, first numbered 1.74.1) — fix "The database connection is closing" on .qbw drop
 - Branch: `claude/project-thread-mw7msz` (from main 17fec51).
 - Root cause (reproduced): `app/js/db.js` cached the registry connection (`registryDb`) forever and never checked whether the browser had closed it (no `onclose` handling). Once closed, every later `listCompanies`/`registerCompany`/`getSetting`/`setSetting` threw InvalidStateError "The database connection is closing." The .qbw drop creates a company and registers it, so it failed. Company adapters had the same weakness for the open company.
 - Fix: connections are flagged on `onclose`/`onversionchange`; the registry is reopened when gone (one shared opening), and registry calls retry once on InvalidStateError. `CompanyAdapter._withTx` reopens the company database and retries once on InvalidStateError, except after the adapter's own `close()` or a versionchange (another tab deleting/upgrading the company). A transaction that failed to start wrote nothing, so the retry cannot double-write.
@@ -616,3 +616,23 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: `qbw_ui.py` 22/22 (new section 4 fails on 1.74.0 with the exact user error, passes with the fix); `run-node.js` 343/343; `e2e_playwright.py` 192/192; `migrate_ui.py` 39/39; `qbfrom_ui.py` 19/19; `gdrive_ui.py` 24/24.
 - Not verified: the user's own hosted-site browser state (why the browser closed the connection there). NEEDS VERIFICATION on https://dixi7t.github.io/VaultBook/app/ after merge.
 - Next action: after merge, reload the hosted app (the service worker serves the new build on the next open) and drop the .qbw again.
+- Renumbered 1.77.1 when main (1.77.0) was merged into the branch.
+
+## 1.76.0 checkpoint (2026-12-11) — Total by, Sort by and Customize Report on every report
+- Branch `claude/project-thread-02utfr` on main 1.74.0 (17fec51). Numbered 1.76.0 because open PR 15 is 1.75.0.
+- Change: report toolbar gets Total By, Sort By (+ ascending/descending button) and Zoom; Customize Report dialog (Display, Filters, Header/Footer, Fonts & Numbers); Save view renamed Memorize and keeps all choices; Refresh button; exports follow the regrouped rows. Statements gain a Sort By box. Transactions list, registers, Customers and Vendors gain Total By / Sort By over the whole list (paging off while active, up to 5,000 rows). DEC-059.
+- Files: new `app/js/report-shape.js`, `app/js/ui-customize.js`, `app/tests/shape.tests.js`, `app/tests/dev/customize_ui.py`; changed `app/js/ui-reports.js` (frame, txdetail rows carry data-acc), `app/js/ui-statements.js`, `app/js/ui-pages.js`, `app/css/reports.css`, `app/index.src.html` (+ rebuilt index.html and bundles), `app/tests/run-node.js`, `app/tests/tests.html`, `app/js/schema.js` (1.76.0), CHANGELOG, USER_GUIDE, DECISIONS, RESUME.
+- No schema change: choices are URL parameters stored in the existing saved-report params.
+- Tests: Node 353/353 (10 new SH-01…10); customize_ui 23/23 on the demo company (all 73 Reports Center reports run with Total by + Sort by; GL sorted keeps each account's closing balance; Total by customer ties grand debits/credits to the default report); reportcenter_ui 42/42; build-site --check up to date; e2e 192/192.
+- Risks: amounts are read back from screen text (see DEC-059); reports without a row list (statement-style CPA reports) get Sort By only or nothing.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user reviews the PR; if PR 15 merges first, merge main and keep 1.76.0.
+
+## 1.77.0 checkpoint (2026-12-11) — Reclassify from any report or register
+- Branch `claude/project-thread-g9972a` on main 1.76.0 (bab4ec6). PR 15 (right-click menu, 1.75.0) and PR 16 (1.74.1) are still open, so there is no right-click hook yet.
+- Change: Reclassify button on every report with transaction rows and on registers; tick boxes, Shift+click, group boxes, "Select rows containing"; review with account / class / name and before-after per line; Undo in the bar; report refreshes. Engine: `Book.reclassKeyForRow`, name change, per-line detail, source in the audit summary. DEC-060.
+- Files: new `app/js/ui-reclass-pick.js`, `app/tests/dev/reclass_pick_ui.py`; changed `app/js/reclass.js`, `app/js/ui-reclass.js` (history exported), `app/js/ui-reports.js` (button, bind, row attributes on GL, Transaction Detail, Journal), `app/js/ui-pages.js` (register), `app/css/studio.css`, `app/index.src.html` (+ rebuilt index.html and bundles), `app/js/schema.js` (1.77.0), `app/tests/tally.tests.js` (TP-06), CHANGELOG, USER_GUIDE, DECISIONS, RESUME.
+- No schema change (DATA_VERSION 8).
+- Tests: Node 354/354; reclass_pick_ui 14/14 on the demo company (Walmart deposits on an income account: Shift+click, group, containing, review, only the income line moves and the bank balance is unchanged, audit names the report, Undo, bank register other side, closed period skipped); e2e 191/192, the one failure is a manifest CORS console error under this container's Chromium (same on main, see PR); build-site --check up to date.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user reviews the PR; after PR 15 merges, add "Reclassify" to the right-click menu (call `UI.reclassPick` with the clicked row).

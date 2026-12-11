@@ -151,6 +151,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
           ${kind === 'bs' ? '' : `<label class="sb-f"><span>From</span><input type="date" id="st-from" value="${esc(p.from)}"></label>`}
           <label class="sb-f"><span>${kind === 'bs' ? 'As of' : 'To'}</span><input type="date" id="st-to" value="${esc(p.to)}"></label>
           <label class="sb-f"><span>Show Columns</span><select id="st-by">${BY.filter((x) => (kind !== 'bs' || ['class', 'customer', 'vendor'].indexOf(x[0]) < 0) && (x[0] !== 'class' || b.feature('classes') || p.by === 'class')).map(([k, l]) => `<option value="${k}"${p.by === k ? ' selected' : ''}>${k === 'total' ? 'Total only' : l}</option>`).join('')}</select></label>
+          <label class="sb-f"><span>Sort By</span><select id="st-sortby" data-testid="st-sortby"><option value="">Default</option>${st.cols.map((c, i) => `<option value="${i}"${parseSort(p.sort) && parseSort(p.sort).col === i ? ' selected' : ''}>${esc(c.label || 'Total')}</option>`).join('')}</select></label>
+          ${parseSort(p.sort) ? `<button type="button" class="btn small cz-dir" id="st-sortdir" data-testid="st-sortdir" aria-label="${parseSort(p.sort).dir === 'asc' ? 'Ascending order' : 'Descending order'}" title="Click to reverse the order">${parseSort(p.sort).dir === 'asc' ? 'Low→High ↑' : 'High→Low ↓'}</button>` : ''}
           ${kind === 'bva' ? `<label class="sb-f"><span>Budget</span><select id="st-budget">${b.activeBudgets().map((x) => `<option value="${esc(x.id)}"${vbudget && vbudget.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
           <div class="sb-f sb-cmp"><span id="st-cmp-l">${kind === 'bva' ? 'Show' : 'Compare to'}</span>
             <button type="button" class="sb-select" id="st-cmp" aria-haspopup="true" aria-expanded="false" aria-labelledby="st-cmp-l st-cmp">${cmpCount ? (cmpCount === 1 ? esc(R.COMPARE_LABELS[p.cmpList[0]]) : 'Multiple (' + cmpCount + ')') : '<span class="muted">None</span>'}</button>
@@ -236,6 +238,9 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     }); });
     el.querySelectorAll('[data-basis]').forEach((x) => x.addEventListener('click', () => nav({ basis: x.dataset.basis })));
     el.querySelector('#st-by').addEventListener('change', (e) => nav({ by: e.target.value }));
+    // Sort By (1.76): the same sort as the column header buttons, kept with the report and its saved view
+    el.querySelector('#st-sortby').addEventListener('change', (e) => nav({ sort: e.target.value === '' ? '' : e.target.value + ':desc' }));
+    const sdir = el.querySelector('#st-sortdir'); if (sdir) sdir.addEventListener('click', () => { const cur = parseSort(p.sort); nav({ sort: cur.col + ':' + (cur.dir === 'asc' ? 'desc' : 'asc') }); });
     const bsel = el.querySelector('#st-budget'); if (bsel) bsel.addEventListener('change', () => nav({ budget: bsel.value }));
     const csel = el.querySelector('#st-class'); if (csel) csel.addEventListener('change', () => nav({ class: csel.value }));
     el.querySelector('#st-form').addEventListener('submit', (e) => e.preventDefault());
