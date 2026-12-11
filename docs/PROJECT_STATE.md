@@ -574,6 +574,14 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: Node 332/332 (BD-01…06); bulkdelete_ui 21/21; e2e 192/192; txdetail_ui 24/24; tally_ui 32/32; vaultbook_ui 45/45; invoice_ui 17/17; panels_ui 13/13; menubar_ui 17/17; axe (wcag2a/aa) on the list, review and filter dialogs: 0 violations. find_ui "amount > 100,000" fails the same way on the unchanged base.
 - Status: PASS in automation; NEEDS VERIFICATION by the user on their real company.
 - Next action: user reviews the PR. Possible follow-ups: the same selection on registers and customer/vendor lists (make inactive), and bank feed bulk actions already exist.
+## 1.71.0 checkpoint (2026-12-11) — customizable toolbar, one Home window tab
+- Branch `claude/project-thread-dexty6` on 1.70.0 (43f2c9a).
+- Change 1: `#/gateway` and `#/dashboard` are one Home window in `app/js/ui-windows.js` (`basePath` maps both to `#/gateway`, `WM.isHome`, title fixed to "Home"); the page tabs (Get things done / Business overview) switch views. Saved window lists from older versions merge the two into one pinned Home window.
+- Change 2: `app/js/ui-menubar.js` toolbar reads `OB.prefs` key `toolbarItems` (array of hrefs and `|` dividers; null = default). Editor dialog (button `#tbar-edit`, View menu, right-click) with drag/↑↓ reorder, remove, add from a 40-entry catalog, dividers, Reset. Drag and right-click on the toolbar itself. Default puts Reports after Bank feed. Browser preference like `homeWidgets` and `toolbar`; no company data or schema change.
+- Files: `app/js/ui-windows.js`, `app/js/ui-menubar.js`, `app/css/studio.css`, `app/js/schema.js`, `app/CHANGELOG.txt`, test `app/tests/dev/toolbar_ui.py` (new).
+- Tests: toolbar_ui 17/17; Node 326/326; e2e 192/192; menubar_ui 17/17; studio_ui 40/40; panels_ui 13/13; build-site --check up to date.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user reviews the PR.
 
 ## 1.70.0 checkpoint (2026-12-11) — side panels open by default, company setting
 - Branch `claude/project-thread-3kqjmg` on 1.69.0 (d7da160).

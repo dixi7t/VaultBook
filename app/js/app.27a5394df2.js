@@ -26658,8 +26658,14 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   const hashOf = (w) => w.hash || '#/gateway';
   // one tab per page: #/settings?tab=backup reuses the Settings tab, #/gateway?m=vouchers the Gateway tab
   // (only one-level pages: #/txn/new?type=bill never reuses a new-invoice tab)
-  const basePath = (h) => { const p = String(h || '').split('?')[0]; return /^#\/[^/]+$/.test(p) ? p : String(h || ''); };
-  const findByHash = (hash) => WM.list.find((w) => w.hash === hash) || WM.list.find((w) => basePath(w.hash) === basePath(hash));
+  // 1.71: the Gateway ("Get things done") and the dashboard ("Business overview") are two views of one Home window,
+  // switched by the tabs on the page, so the window strip no longer repeats them as two tabs
+  const HOME_VIEWS = ['#/gateway', '#/dashboard'];
+  const basePath = (h) => { const p = String(h || '').split('?')[0]; return HOME_VIEWS.includes(p) ? '#/gateway' : /^#\/[^/]+$/.test(p) ? p : String(h || ''); };
+  const isHome = (w) => !!w && basePath(w.hash) === '#/gateway';
+  WM.isHome = isHome;
+  const findByHash = (hash) => { const cur = WM.list.find((w) => w.id === WM.activeId);   // the window in front keeps its own page (two Home windows after +)
+    return WM.list.find((w) => w.hash === hash) || (cur && basePath(cur.hash) === basePath(hash) ? cur : null) || WM.list.find((w) => basePath(w.hash) === basePath(hash)); };
   const MAX_RESTORED = 10;   // tabs brought back after a reload: the Gateway, the active tab and the most recent others
   const findById = (id) => WM.list.find((w) => w.id === id);
   /* Unsaved-changes protection (BUG-002): a window action that leaves or re-renders the
@@ -26670,7 +26676,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   // Titles come from route name; are later refreshed from <h1> after render.
   const titleFromRoute = (routeName, id) => {
     const map = {
-      gateway: 'Gateway', dashboard: 'Dashboard', snapshot: 'Company Snapshot',
+      gateway: 'Home', dashboard: 'Home', snapshot: 'Company Snapshot',
       accounts: 'Chart of Accounts', pdfimport: 'Import Statement',
       import: 'Import Bank CSV', reconcile: 'Reconcile',
       rules: 'Bank Rules', customers: 'Customers', vendors: 'Vendors',
@@ -26727,7 +26733,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     // Prevent closing last window
     if (WM.list.length === 1) {
       // Keep dashboard as the base
-      WM.list[0] = { id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true };
+      WM.list[0] = { id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true };
       WM.activeId = WM.list[0].id;
       UI._allowNav = true;
       if (location.hash !== '#/gateway') location.hash = '#/gateway'; else UI.render();
@@ -26760,7 +26766,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   };
 
   WM.closeAll = () => leaving(() => {
-    WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true }];
+    WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true }];
     WM.activeId = WM.list[0].id;
     UI._allowNav = true;
     if (location.hash !== '#/gateway') location.hash = '#/gateway'; else UI.render();
@@ -26797,7 +26803,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
   /** Open a fresh Dashboard window (new-tab button, Ctrl+T where the browser passes it through). */
   WM.newTab = () => leaving(() => {
-    const fresh = { id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: false };
+    const fresh = { id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: false };
     WM.list.push(fresh); WM.activeId = fresh.id;
     UI._allowNav = true;
     if (location.hash !== '#/gateway') location.hash = '#/gateway'; else UI.render();
@@ -26831,10 +26837,10 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       </button>`;
     }).join('');
 
-    const home = WM.list.find((w) => w.hash === '#/gateway') || WM.list.find((w) => w.pinned), cur = WM.list.find((w) => w.id === WM.activeId);
+    const home = WM.list.find((w) => w.pinned && isHome(w)) || WM.list.find(isHome) || WM.list.find((w) => w.pinned), cur = WM.list.find((w) => w.id === WM.activeId);
     const atHome = !cur || (home && cur.id === home.id);
     const ctl = atHome ? '' : `<span class="win-ctl" role="group" aria-label="Window">`
-      + (home ? `<button class="win-ctl-b" data-focus="${home.id}" title="Go to the Gateway (this window stays open)" data-testid="win-home"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M3.5 9.5 10 4l6.5 5.5M5.5 8v8h9V8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Home</span></button>` : '')
+      + (home ? `<button class="win-ctl-b" data-focus="${home.id}" title="Go to Home (this window stays open)" data-testid="win-home"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M3.5 9.5 10 4l6.5 5.5M5.5 8v8h9V8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Home</span></button>` : '')
       + (cur && !cur.pinned ? `<button class="win-ctl-b" data-close="${cur.id}" title="Close this window (Esc)" data-testid="win-close-active"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Close</span></button>` : '')
       + '</span>';
     tabs.innerHTML = html + `<button class="win-newtab" id="win-newtab" title="New window" aria-label="New window">+</button>` + ctl;
@@ -26970,6 +26976,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   function syncTitle() {
     const w = findById(WM.activeId);
     if (!w) return;
+    if (isHome(w)) { if (w.title !== 'Home' || w.iconKey !== 'gateway') { w.title = 'Home'; w.iconKey = 'gateway'; renderChrome(); save(); } return; }
     const h1 = document.querySelector('#main h1');
     if (h1 && h1.textContent.trim()) {
       const t = h1.textContent.trim();
@@ -27034,15 +27041,19 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     if (data && data.list.length) {
       WM.list = data.list.map((w) => ({ ...w, id: w.id || makeId() }));
       // drop duplicates of one page (older versions opened a new tab for each Settings or Gateway section)
-      WM.list = WM.list.filter((w, i, a) => a.findIndex((x) => basePath(x.hash) === basePath(w.hash)) === i || w.id === data.activeId);
+      WM.list = WM.list.filter((w, i, a) => a.findIndex((x) => basePath(x.hash) === basePath(w.hash)) === i || (w.id === data.activeId && !isHome(w)));
+      // an older Gateway tab and Business overview tab become the one Home window, showing the view that was active
+      const homes = data.list.filter(isHome), keptHome = WM.list.find(isHome), act = data.list.find((w) => w.id === data.activeId);
+      if (keptHome) { keptHome.pinned = true; if (homes.length > 1 && isHome(act)) { keptHome.hash = act.hash; data.activeId = keptHome.id; } }
+      WM.list.forEach((w) => { if (isHome(w)) { w.title = 'Home'; w.iconKey = 'gateway'; } });
       if (WM.list.length > MAX_RESTORED) WM.list = WM.list.filter((w, i, a) => w.pinned || w.id === data.activeId || i >= a.length - (MAX_RESTORED - 2));
       WM.activeId = data.activeId && findById(data.activeId) ? data.activeId : WM.list[0].id;
       // ensure dashboard pinned entry exists first
-      if (!WM.list.some((w) => basePath(w.hash) === '#/gateway' && w.pinned)) {
-        WM.list.unshift({ id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true });
+      if (!WM.list.some((w) => isHome(w) && w.pinned)) {
+        WM.list.unshift({ id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true });
       }
     } else {
-      WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true }];
+      WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true }];
       WM.activeId = WM.list[0].id;
     }
     renderChrome();
@@ -27098,7 +27109,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
 ;
 /* == js/ui-menubar.js == */
-/* VaultBook 1.51.0: menu bar (File ... Help) and icon toolbar across the top. Every item opens a screen that already
+/* VaultBook 1.51.0: menu bar (File ... Help) and icon toolbar across the top (1.71: the toolbar is the person's choice). Every item opens a screen that already
  * exists; the side menu is now a View choice. Icons are taken from the side menu links so there is one icon set. */
 (function () {
   'use strict';
@@ -27131,7 +27142,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       ['Import', cmd('O'), 'Alt+O'], ['Export', cmd('X'), 'Alt+X'], SEP, ['Print', cmd('P'), 'Alt+P'], SEP, ['Lock company', $('btn-lock').hidden ? '' : click('btn-lock')], ['Settings', '#/settings']],
     Edit: () => [['Search or go to', () => UI.openPalette(), 'Ctrl+K'], ['Find transactions', '#/find'], SEP, ['Change the period', click('st-period'), 'Alt+F2'], ['New', click('st-new'), 'F10']],
     View: () => [['Home', '#/dashboard'], ['Gateway', '#/gateway'], ['Calendar', '#/calendar'], ['Company Snapshot', '#/snapshot'], SEP,
-      [sideOff() ? 'Show the side menu' : 'Hide the side menu', click('nav-toggle'), 'Ctrl+\\'], tabsItem(), tbItem(), fkItem(), [$('theme-toggle').getAttribute('aria-label'), click('theme-toggle')]],
+      [sideOff() ? 'Show the side menu' : 'Hide the side menu', click('nav-toggle'), 'Ctrl+\\'], tabsItem(), tbItem(), ['Customize the toolbar…', () => customizeTools()], fkItem(), [$('theme-toggle').getAttribute('aria-label'), click('theme-toggle')]],
     Lists: () => [['Chart of accounts', '#/accounts'], ['Products & services', '#/items'], ['Customers', '#/customers'], ['Vendors', '#/vendors'], ['Classes', '#/classes'], SEP, ['Recurring', '#/recurring'], ['Bank rules', '#/rules']],
     Company: () => [['Calendar', '#/calendar'], ['Doc Center', '#/docs'], ['Budgets', '#/budgets'], SEP, ['Company Snapshot', '#/snapshot'], ['Lists and settings', () => UI.gearMenu && UI.gearMenu(), 'Ctrl+Alt+L']],
     Customers: () => [['Customers', '#/customers'], ['Invoices', '#/transactions?type=invoice'], SEP, ['Create invoice', '#/txn/new?type=invoice', 'F8'], ['Receive payment', '#/txn/new?type=payment'],
@@ -27196,18 +27207,141 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     e.preventDefault(); e.stopPropagation();
   });
 
-  /* ---------- icon toolbar ---------- */
-  const TOOLS = [['Home', '#/dashboard'], ['Calendar', '#/calendar'], SEP, ['Customers', '#/customers'], ['Vendors', '#/vendors'], ['Payroll', '#/payroll'], SEP,
-    ['Bank feed', '#/bankfeed'], ['Reconcile', '#/reconcile'], ['Close books', '#/close'], ['Reports', '#/reports'], SEP, ['Paste entries', '#/paste'], ['Docs', '#/docs'], ['Snapshot', '#/snapshot'], SEP,
-    ['Send to QBD', '#/qbsend?tab=date'], ['Backup', '#/settings?tab=backup']];
+  /* ---------- icon toolbar (1.71: the person picks the buttons, their order and dividers) ---------- */
+  /* every shortcut the toolbar can hold: [label, href, fallback icon when the side menu has no link for it] */
+  const PLUS = '<path d="M5.5 2.8h6l3.5 3.5v10.9h-9.5z"/><path d="M10 9v5.5M7.3 11.8h5.4"/>';
+  const CATALOG = [['Home', '#/dashboard'], ['Gateway', '#/gateway'], ['Calendar', '#/calendar'], ['Snapshot', '#/snapshot'],
+    ['Customers', '#/customers'], ['Invoices', '#/transactions?type=invoice'], ['Create invoice', '#/txn/new?type=invoice', PLUS], ['Receive payment', '#/txn/new?type=payment', PLUS],
+    ['Vendors', '#/vendors'], ['Bills', '#/transactions?type=bill'], ['Enter bill', '#/txn/new?type=bill', PLUS], ['Pay bills', '#/txn/new?type=billPayment', PLUS], ['Record expense', '#/txn/new?type=expense', PLUS], ['Write check', '#/txn/new?type=check', PLUS],
+    ['Payroll', '#/payroll'], ['1099 setup', '#/1099'],
+    ['Bank feed', '#/bankfeed'], ['Import statement', '#/pdfimport'], ['Reconcile', '#/reconcile'], ['Bank rules', '#/rules'], ['Transactions', '#/transactions'], ['Make deposit', '#/txn/new?type=deposit', PLUS], ['Transfer', '#/txn/new?type=transfer', PLUS],
+    ['Chart of accounts', '#/accounts'], ['Products', '#/items'], ['Classes', '#/classes'], ['Recurring', '#/recurring'], ['Budgets', '#/budgets'],
+    ['Reports', '#/reports'], ['Profit and loss', '#/report/pnl', '<path d="M4 16.5V9M8.5 16.5V4M13 16.5v-6M17 16.5H3"/>'], ['Balance sheet', '#/report/bs', '<path d="M10 3v14M4 6h12M5 6l-2 5h4zM15 6l-2 5h4zM7 17h6"/>'],
+    ['Close books', '#/close'], ['Journal entry', '#/txn/new?type=journal', PLUS], ['Reclassify', '#/reclassify'], ['Paste entries', '#/paste'], ['Find', '#/find', '<circle cx="9" cy="9" r="5.5"/><path d="M13 13l4 4"/>'],
+    ['Docs', '#/docs'], ['Send to QBD', '#/qbsend?tab=date'], ['QuickBooks Desktop', '#/qbd'], ['Import from QuickBooks', '#/migrate'], ['Backup', '#/settings?tab=backup'], ['Settings', '#/settings']];
+  const DIV = '|';
+  const DEFAULT_TOOLS = ['#/dashboard', '#/calendar', DIV, '#/customers', '#/vendors', '#/payroll', DIV, '#/bankfeed', '#/reports', '#/reconcile', '#/close', DIV,
+    '#/paste', '#/docs', '#/snapshot', DIV, '#/qbsend?tab=date', '#/settings?tab=backup'];
+  const byHref = (h) => CATALOG.find((c) => c[1] === h);
+  /* the saved choice, cleaned: unknown shortcuts and repeats dropped, no divider at either end or two in a row */
+  const tidy = (list) => {
+    const out = [];
+    (Array.isArray(list) ? list : []).forEach((h) => { if (h === DIV ? out.length && out[out.length - 1] !== DIV : byHref(h) && out.indexOf(h) < 0) out.push(h); });
+    while (out[out.length - 1] === DIV) out.pop();
+    return out;
+  };
+  const toolList = () => { const v = OB.prefs.get('toolbarItems'); return Array.isArray(v) ? tidy(v) : DEFAULT_TOOLS.slice(); };
+  const iconFor = (c) => {
+    const h = c[1], q = (sel) => document.querySelector('#sidebar a[href' + sel + '] svg');
+    const s = q('="' + h + '"') || q('="' + h.split('?')[0] + '"') || q('^="' + h.split('?')[0] + '?"');   // the side link may open another tab of the same screen
+    return s ? s.outerHTML : `<svg viewBox="0 0 20 20" aria-hidden="true">${c[2] || '<rect x="3.5" y="3.5" width="13" height="13" rx="2"/>'}</svg>`;
+  };
   const tb = document.createElement('div');
   tb.id = 'tbar'; tb.className = 'tbar'; tb.setAttribute('role', 'toolbar'); tb.setAttribute('aria-label', 'Main toolbar'); tb.dataset.testid = 'toolbar';
-  tb.innerHTML = TOOLS.map((x) => { if (!x) return '<i aria-hidden="true"></i>'; const s = document.querySelector('#sidebar a[href="' + x[1] + '"] svg') || document.querySelector('#sidebar a[href="' + x[1].split('?')[0] + '"] svg') || document.querySelector('#sidebar a[href^="' + x[1].split('?')[0] + '?"] svg');   // the side link may open another tab of the same screen
-    return `<a href="${x[1]}">${s ? s.outerHTML : ''}<span>${x[0]}</span></a>`; }).join('');
   topbar.insertBefore(tb, topbar.firstChild);
+  /* the button that opens the editor sits outside the strip, so it never drops out when the buttons do not fit */
+  const tbEdit = document.createElement('button');
+  tbEdit.type = 'button'; tbEdit.id = 'tbar-edit'; tbEdit.className = 'tbar-edit'; tbEdit.dataset.testid = 'toolbar-customize';
+  tbEdit.title = 'Customize the toolbar: add, remove or reorder buttons'; tbEdit.setAttribute('aria-label', 'Customize the toolbar');
+  tbEdit.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h7"/><path d="M15 12.5v5M12.5 15h5"/></svg>';
+  tb.after(tbEdit);
   const name = (h) => h.slice(2).split(/[/?]/)[0];
-  const mark = () => { const n = name(location.hash || '#/dashboard'); tb.querySelectorAll('a').forEach((a) => { if (name(a.getAttribute('href')) === n) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
-  window.addEventListener('hashchange', mark); mark();
+  const mark = () => { const cur = location.hash || '#/dashboard', n = name(cur); tb.querySelectorAll('a').forEach((a) => { const h = a.getAttribute('href'); if (/^#\/txn\//.test(h) ? cur === h : name(h) === n) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
+  const drawTools = () => {
+    tb.innerHTML = toolList().map((h) => { if (h === DIV) return '<i aria-hidden="true"></i>'; const c = byHref(h); return `<a href="${esc(h)}" draggable="true">${iconFor(c)}<span>${esc(c[0])}</span></a>`; }).join('');
+    mark();
+  };
+  const saveTools = (list) => { const t = tidy(list); OB.prefs.set('toolbarItems', JSON.stringify(t) === JSON.stringify(DEFAULT_TOOLS) ? null : t); drawTools(); };
+  drawTools();
+  window.addEventListener('hashchange', mark);
+
+  /* drag a button along the toolbar to move it; the editor does the same with the keyboard */
+  let dragHref = null;
+  tb.addEventListener('dragstart', (e) => { const a = e.target.closest && e.target.closest('a'); if (!a) return; dragHref = a.getAttribute('href'); a.classList.add('tb-dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragHref); });
+  tb.addEventListener('dragover', (e) => { if (!dragHref) return; e.preventDefault(); const a = e.target.closest('a'); tb.querySelectorAll('.tb-drop').forEach((x) => { if (x !== a) x.classList.remove('tb-drop'); }); if (a && a.getAttribute('href') !== dragHref) a.classList.add('tb-drop'); });
+  tb.addEventListener('drop', (e) => {
+    if (!dragHref) return; e.preventDefault();
+    const a = e.target.closest('a'), to = a && a.getAttribute('href'), list = toolList();
+    if (to && to !== dragHref) {
+      const from = list.indexOf(dragHref); list.splice(from, 1);
+      const r = a.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      list.splice(list.indexOf(to) + (after ? 1 : 0), 0, dragHref); saveTools(list);
+    }
+  });
+  tb.addEventListener('dragend', () => { dragHref = null; tb.querySelectorAll('.tb-dragging,.tb-drop').forEach((x) => x.classList.remove('tb-dragging', 'tb-drop')); });
+
+  /* right-click a button: remove it, or open the editor */
+  const tbMenu = (x, y, href) => {
+    document.querySelectorAll('.tb-ctx').forEach((n) => n.remove());
+    const c = href && byHref(href), m = document.createElement('div');
+    m.className = 'tb-ctx mb-menu'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Toolbar');
+    m.innerHTML = (c ? `<button type="button" role="menuitem" data-k="remove"><span>Remove “${esc(c[0])}” from the toolbar</span></button>` : '')
+      + '<button type="button" role="menuitem" data-k="edit"><span>Customize the toolbar…</span></button><button type="button" role="menuitem" data-k="reset"><span>Reset the toolbar to default</span></button>'
+      + '<hr><button type="button" role="menuitem" data-k="hide"><span>Hide the toolbar</span></button>';
+    document.body.appendChild(m);
+    const r = m.getBoundingClientRect();
+    m.style.position = 'fixed'; m.style.left = Math.min(x, innerWidth - r.width - 6) + 'px'; m.style.top = Math.min(y, innerHeight - r.height - 6) + 'px';
+    const done = () => { m.remove(); document.removeEventListener('mousedown', onDoc, true); document.removeEventListener('keydown', onEsc, true); };
+    const onDoc = (e) => { if (!m.contains(e.target)) done(); };
+    const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } };
+    document.addEventListener('mousedown', onDoc, true); document.addEventListener('keydown', onEsc, true);
+    m.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-k]'); if (!b) return; done();
+      if (b.dataset.k === 'remove') saveTools(toolList().filter((h) => h !== href));
+      else if (b.dataset.k === 'edit') customizeTools();
+      else if (b.dataset.k === 'reset') saveTools(DEFAULT_TOOLS);
+      else { OB.prefs.set('toolbar', false); applyTb(); }
+    });
+    const f = m.querySelector('[role=menuitem]'); if (f) f.focus();
+  };
+  tb.addEventListener('contextmenu', (e) => { e.preventDefault(); const a = e.target.closest('a'); tbMenu(e.clientX, e.clientY, a && a.getAttribute('href')); });
+  tbEdit.addEventListener('click', () => customizeTools());
+
+  /* the editor: the buttons in order (drag, or ↑ ↓ to move, × to remove), a list to add from, a divider, and Reset */
+  function customizeTools() {
+    const row = (h) => { const c = h === DIV ? null : byHref(h), label = c ? c[0] : 'Divider';
+      return `<li class="tb-row${c ? '' : ' tb-div'}" data-h="${esc(h)}" draggable="true"><span class="tb-grip" aria-hidden="true">⋮⋮</span>${c ? iconFor(c) : '<span class="tb-divline" aria-hidden="true"></span>'}<span class="tb-name">${esc(label)}</span>
+        <button type="button" class="btn small ghost" data-mv="-1" aria-label="Move ${esc(label)} up (left on the toolbar)">↑</button><button type="button" class="btn small ghost" data-mv="1" aria-label="Move ${esc(label)} down (right on the toolbar)">↓</button>
+        <button type="button" class="btn small ghost" data-rm aria-label="Remove ${esc(label)}">×</button></li>`; };
+    const html = `<p class="muted small">Pick the buttons for the toolbar. Drag a row (or use ↑ ↓) to change the order; the top of the list is the left of the toolbar. You can also drag buttons on the toolbar itself, or right-click one to remove it.</p>
+      <ol class="tb-list" id="tb-list" data-testid="toolbar-list">${toolList().map(row).join('')}</ol>
+      <p class="tb-empty muted small" hidden>No buttons. The toolbar will be empty until you add some.</p>
+      <div class="tb-add"><label for="tb-pick">Add a button</label><select id="tb-pick" data-testid="toolbar-pick"></select>
+        <button type="button" class="btn small" id="tb-addbtn" data-testid="toolbar-add">Add</button><button type="button" class="btn small ghost" id="tb-adddiv" data-testid="toolbar-add-divider">Add divider</button></div>`;
+    return UI.modal({ title: 'Customize the toolbar', html, cls: 'tb-modal', onMount: (m) => {
+      const list = m.querySelector('#tb-list'), pick = m.querySelector('#tb-pick');
+      const cur = () => [...list.children].map((li) => li.dataset.h);
+      const sync = () => {
+        const have = cur(), left = CATALOG.filter((c) => have.indexOf(c[1]) < 0);
+        pick.innerHTML = left.length ? left.map((c) => `<option value="${esc(c[1])}">${esc(c[0])}</option>`).join('') : '<option value="">Every button is on the toolbar</option>';
+        pick.disabled = m.querySelector('#tb-addbtn').disabled = !left.length;
+        m.querySelector('.tb-empty').hidden = have.some((h) => h !== DIV);
+      };
+      const add = (h) => { list.insertAdjacentHTML('beforeend', row(h)); sync(); list.lastElementChild.scrollIntoView({ block: 'nearest' }); };
+      m.querySelector('#tb-addbtn').addEventListener('click', () => { if (pick.value) add(pick.value); pick.focus(); });
+      m.querySelector('#tb-adddiv').addEventListener('click', () => add(DIV));
+      list.addEventListener('click', (e) => {
+        const li = e.target.closest('li'); if (!li) return;
+        if (e.target.closest('[data-rm]')) { const nx = li.nextElementSibling || li.previousElementSibling; li.remove(); sync(); const f = nx ? nx.querySelector('[data-rm]') : pick; if (f) f.focus(); return; }
+        const mv = e.target.closest('[data-mv]'); if (!mv) return;
+        const to = +mv.dataset.mv < 0 ? li.previousElementSibling : li.nextElementSibling; if (!to) return;
+        if (+mv.dataset.mv < 0) to.before(li); else to.after(li); mv.focus();
+      });
+      let drag = null;
+      list.addEventListener('dragstart', (e) => { drag = e.target.closest('li'); if (!drag) return; drag.classList.add('tb-dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', drag.dataset.h); });
+      list.addEventListener('dragover', (e) => {
+        if (!drag) return; e.preventDefault();
+        const li = e.target.closest('li'); if (!li || li === drag) return;
+        const r = li.getBoundingClientRect(); if (e.clientY > r.top + r.height / 2) li.after(drag); else li.before(drag);
+      });
+      list.addEventListener('drop', (e) => { if (drag) e.preventDefault(); });
+      list.addEventListener('dragend', () => { if (drag) drag.classList.remove('tb-dragging'); drag = null; });
+      sync();
+    }, actions: [{ label: 'Reset to default', value: 'reset' }, { label: 'Cancel', value: null }, { label: 'Save', primary: true, collect: (m) => [...m.querySelectorAll('#tb-list li')].map((li) => li.dataset.h) }] })
+      .then((v) => { if (!v) return; saveTools(v === 'reset' ? DEFAULT_TOOLS : v); if (tbOff()) { OB.prefs.set('toolbar', true); applyTb(); } });
+  }
+  UI.customizeToolbar = customizeTools;
+  UI.toolbarItems = toolList;
 })();
 
 ;

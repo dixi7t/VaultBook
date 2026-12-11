@@ -63,8 +63,14 @@
   const hashOf = (w) => w.hash || '#/gateway';
   // one tab per page: #/settings?tab=backup reuses the Settings tab, #/gateway?m=vouchers the Gateway tab
   // (only one-level pages: #/txn/new?type=bill never reuses a new-invoice tab)
-  const basePath = (h) => { const p = String(h || '').split('?')[0]; return /^#\/[^/]+$/.test(p) ? p : String(h || ''); };
-  const findByHash = (hash) => WM.list.find((w) => w.hash === hash) || WM.list.find((w) => basePath(w.hash) === basePath(hash));
+  // 1.71: the Gateway ("Get things done") and the dashboard ("Business overview") are two views of one Home window,
+  // switched by the tabs on the page, so the window strip no longer repeats them as two tabs
+  const HOME_VIEWS = ['#/gateway', '#/dashboard'];
+  const basePath = (h) => { const p = String(h || '').split('?')[0]; return HOME_VIEWS.includes(p) ? '#/gateway' : /^#\/[^/]+$/.test(p) ? p : String(h || ''); };
+  const isHome = (w) => !!w && basePath(w.hash) === '#/gateway';
+  WM.isHome = isHome;
+  const findByHash = (hash) => { const cur = WM.list.find((w) => w.id === WM.activeId);   // the window in front keeps its own page (two Home windows after +)
+    return WM.list.find((w) => w.hash === hash) || (cur && basePath(cur.hash) === basePath(hash) ? cur : null) || WM.list.find((w) => basePath(w.hash) === basePath(hash)); };
   const MAX_RESTORED = 10;   // tabs brought back after a reload: the Gateway, the active tab and the most recent others
   const findById = (id) => WM.list.find((w) => w.id === id);
   /* Unsaved-changes protection (BUG-002): a window action that leaves or re-renders the
@@ -75,7 +81,7 @@
   // Titles come from route name; are later refreshed from <h1> after render.
   const titleFromRoute = (routeName, id) => {
     const map = {
-      gateway: 'Gateway', dashboard: 'Dashboard', snapshot: 'Company Snapshot',
+      gateway: 'Home', dashboard: 'Home', snapshot: 'Company Snapshot',
       accounts: 'Chart of Accounts', pdfimport: 'Import Statement',
       import: 'Import Bank CSV', reconcile: 'Reconcile',
       rules: 'Bank Rules', customers: 'Customers', vendors: 'Vendors',
@@ -132,7 +138,7 @@
     // Prevent closing last window
     if (WM.list.length === 1) {
       // Keep dashboard as the base
-      WM.list[0] = { id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true };
+      WM.list[0] = { id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true };
       WM.activeId = WM.list[0].id;
       UI._allowNav = true;
       if (location.hash !== '#/gateway') location.hash = '#/gateway'; else UI.render();
@@ -165,7 +171,7 @@
   };
 
   WM.closeAll = () => leaving(() => {
-    WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true }];
+    WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true }];
     WM.activeId = WM.list[0].id;
     UI._allowNav = true;
     if (location.hash !== '#/gateway') location.hash = '#/gateway'; else UI.render();
@@ -202,7 +208,7 @@
 
   /** Open a fresh Dashboard window (new-tab button, Ctrl+T where the browser passes it through). */
   WM.newTab = () => leaving(() => {
-    const fresh = { id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: false };
+    const fresh = { id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: false };
     WM.list.push(fresh); WM.activeId = fresh.id;
     UI._allowNav = true;
     if (location.hash !== '#/gateway') location.hash = '#/gateway'; else UI.render();
@@ -236,10 +242,10 @@
       </button>`;
     }).join('');
 
-    const home = WM.list.find((w) => w.hash === '#/gateway') || WM.list.find((w) => w.pinned), cur = WM.list.find((w) => w.id === WM.activeId);
+    const home = WM.list.find((w) => w.pinned && isHome(w)) || WM.list.find(isHome) || WM.list.find((w) => w.pinned), cur = WM.list.find((w) => w.id === WM.activeId);
     const atHome = !cur || (home && cur.id === home.id);
     const ctl = atHome ? '' : `<span class="win-ctl" role="group" aria-label="Window">`
-      + (home ? `<button class="win-ctl-b" data-focus="${home.id}" title="Go to the Gateway (this window stays open)" data-testid="win-home"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M3.5 9.5 10 4l6.5 5.5M5.5 8v8h9V8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Home</span></button>` : '')
+      + (home ? `<button class="win-ctl-b" data-focus="${home.id}" title="Go to Home (this window stays open)" data-testid="win-home"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M3.5 9.5 10 4l6.5 5.5M5.5 8v8h9V8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Home</span></button>` : '')
       + (cur && !cur.pinned ? `<button class="win-ctl-b" data-close="${cur.id}" title="Close this window (Esc)" data-testid="win-close-active"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Close</span></button>` : '')
       + '</span>';
     tabs.innerHTML = html + `<button class="win-newtab" id="win-newtab" title="New window" aria-label="New window">+</button>` + ctl;
@@ -375,6 +381,7 @@
   function syncTitle() {
     const w = findById(WM.activeId);
     if (!w) return;
+    if (isHome(w)) { if (w.title !== 'Home' || w.iconKey !== 'gateway') { w.title = 'Home'; w.iconKey = 'gateway'; renderChrome(); save(); } return; }
     const h1 = document.querySelector('#main h1');
     if (h1 && h1.textContent.trim()) {
       const t = h1.textContent.trim();
@@ -439,15 +446,19 @@
     if (data && data.list.length) {
       WM.list = data.list.map((w) => ({ ...w, id: w.id || makeId() }));
       // drop duplicates of one page (older versions opened a new tab for each Settings or Gateway section)
-      WM.list = WM.list.filter((w, i, a) => a.findIndex((x) => basePath(x.hash) === basePath(w.hash)) === i || w.id === data.activeId);
+      WM.list = WM.list.filter((w, i, a) => a.findIndex((x) => basePath(x.hash) === basePath(w.hash)) === i || (w.id === data.activeId && !isHome(w)));
+      // an older Gateway tab and Business overview tab become the one Home window, showing the view that was active
+      const homes = data.list.filter(isHome), keptHome = WM.list.find(isHome), act = data.list.find((w) => w.id === data.activeId);
+      if (keptHome) { keptHome.pinned = true; if (homes.length > 1 && isHome(act)) { keptHome.hash = act.hash; data.activeId = keptHome.id; } }
+      WM.list.forEach((w) => { if (isHome(w)) { w.title = 'Home'; w.iconKey = 'gateway'; } });
       if (WM.list.length > MAX_RESTORED) WM.list = WM.list.filter((w, i, a) => w.pinned || w.id === data.activeId || i >= a.length - (MAX_RESTORED - 2));
       WM.activeId = data.activeId && findById(data.activeId) ? data.activeId : WM.list[0].id;
       // ensure dashboard pinned entry exists first
-      if (!WM.list.some((w) => basePath(w.hash) === '#/gateway' && w.pinned)) {
-        WM.list.unshift({ id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true });
+      if (!WM.list.some((w) => isHome(w) && w.pinned)) {
+        WM.list.unshift({ id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true });
       }
     } else {
-      WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Gateway', iconKey: 'gateway', pinned: true }];
+      WM.list = [{ id: makeId(), hash: '#/gateway', title: 'Home', iconKey: 'gateway', pinned: true }];
       WM.activeId = WM.list[0].id;
     }
     renderChrome();
