@@ -366,7 +366,8 @@
   routes.register = (el, r) => {
     const b = UI.book, a = b.accById[r.id];
     if (!a) { el.innerHTML = UI.page('Account not found', '', UI.empty('This account does not exist.')); return; }
-    const page = +r.params.page || 0, size = 100;
+    const czOn = !!(r.params.tb || r.params.sb || r.params.sd);   // Total by / Sort by (1.76): the whole register
+    const page = czOn ? 0 : +r.params.page || 0, size = czOn ? 5000 : 100;
     const reg = b.register(a.id, r.params.from, r.params.to);
     const q = (r.params.q || '').toLowerCase();
     let rows = reg.rows.slice().reverse();
@@ -395,9 +396,10 @@
         <td class="cleared">${x.s.cleared === 'R' ? '<span title="Reconciled">R</span>' : x.s.cleared === 'C' ? '<span title="Cleared">C</span>' : ''}</td><td class="num">${UI.money(x.balance)}</td></tr>`).join('')}
       </tbody></table>${UI.pager(rows.length, page, size, (p) => UI.go('#/register/' + a.id + '?' + UI.qs(Object.assign({}, r.params, { page: p }))))}`
         : UI.empty('No transactions in this account' + (q || r.params.from ? ' match the filters.' : ' yet.'))}`);
+    UI.customize.list(el, { p: r.params, from: r.params.from, go: (ch) => UI.go('#/register/' + a.id + '?' + UI.qs(Object.assign({}, r.params, ch, { page: '' }))) });
     UI.fillLayout(el, 'table.data', 'list:register', 1);
     UI.bindRowLinks(el);
-    const apply = () => UI.go('#/register/' + a.id + '?' + UI.qs({ q: el.querySelector('#reg-q').value, from: el.querySelector('#reg-from').value, to: el.querySelector('#reg-to').value }));
+    const apply = () => UI.go('#/register/' + a.id + '?' + UI.qs({ q: el.querySelector('#reg-q').value, from: el.querySelector('#reg-from').value, to: el.querySelector('#reg-to').value, tb: r.params.tb, sb: r.params.sb, sd: r.params.sd }));
     el.querySelector('#reg-apply').addEventListener('click', apply);
     el.querySelector('#reg-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
     el.querySelector('#reg-export').addEventListener('click', () => {
@@ -427,14 +429,15 @@
       ${list.map((c) => `<tr class="click${c.active ? '' : ' inactive'}" data-href="#/contact/${esc(c.id)}"><td class="${c.parentId ? 'job-name' : ''}"><a href="#/contact/${esc(c.id)}">${esc(c.parentId ? '↳ ' + b.contactLabel(c.id) : c.name)}</a>${c.jobStatus ? ` <span class="badge">${esc(c.jobStatus)}</span>` : ''}</td>${has.company ? `<td>${esc(c.company)}</td>` : ''}${has.email ? `<td>${esc(c.email)}</td>` : ''}${has.phone ? `<td>${esc(c.phone)}</td>` : ''}<td class="num">${UI.money(b.contactBalance(c.id))}</td>
         <td class="actions-cell">${b.contactBalance(c.id) > 0 ? `<a class="btn ghost small" href="#/txn/new?type=${kind === 'customer' ? 'payment' : 'billPayment'}&contact=${esc(c.id)}">${kind === 'customer' ? 'Receive payment' : 'Pay'}</a>` : ''}</td></tr>`).join('')}
       </tbody></table>` : UI.empty(q ? 'No ' + title.toLowerCase() + ' match your search.' : 'No ' + title.toLowerCase() + ' yet.', `<button class="btn primary" id="c-new2">+ New ${kind}</button>`)}`);
+    UI.customize.list(el, { p: r.params, go: (ch) => UI.go('#/' + base + '?' + UI.qs(Object.assign({}, r.params, ch))) });
     UI.fillLayout(el, 'table.data', 'list:' + kind, 1);
     UI.bindRowLinks(el);
     const nb = () => UI.editContact(null, kind).then((c) => { if (c) UI.go('#/contact/' + c.id); });
     el.querySelector('#c-new').addEventListener('click', nb);
     if (el.querySelector('#c-new2')) el.querySelector('#c-new2').addEventListener('click', nb);
     let t;
-    el.querySelector('#c-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => UI.go('#/' + base + '?' + UI.qs({ q: e.target.value, inactive: r.params.inactive })), 300); });
-    el.querySelector('#c-inactive').addEventListener('change', (e) => UI.go('#/' + base + '?' + UI.qs({ q: r.params.q, inactive: e.target.checked ? 1 : '' })));
+    el.querySelector('#c-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => UI.go('#/' + base + '?' + UI.qs({ q: e.target.value, inactive: r.params.inactive, tb: r.params.tb, sb: r.params.sb, sd: r.params.sd })), 300); });
+    el.querySelector('#c-inactive').addEventListener('change', (e) => UI.go('#/' + base + '?' + UI.qs({ q: r.params.q, inactive: e.target.checked ? 1 : '', tb: r.params.tb, sb: r.params.sb, sd: r.params.sd })));
     el.querySelector('#c-export').addEventListener('click', () => UI.exportMatrix(title, [['Name', 'Company', 'Email', 'Phone', 'Address', 'Terms', 'Active', 'Open balance']].concat(
       b.contacts.filter((c) => c.kind === kind).map((c) => [c.name, c.company, c.email, c.phone, c.address, c.terms, c.active ? 'Yes' : 'No', UI.m(b.contactBalance(c.id))])), 'csv'));
     el.querySelector('#c-import').addEventListener('change', (e) => importCSVFile(e.target.files[0], (table) => {
@@ -538,7 +541,8 @@
     const rg = UI.ranges()[range];
     const from = range === 'custom' ? p.from : rg ? rg[1] : '', to = range === 'custom' ? p.to : rg ? rg[2] : '';
     const list = R.transactionList(b, { from, to, type: p.type, contactId: p.contact, accountId: p.account, search: p.q, status: p.status || 'posted' });
-    const page = +p.page || 0, size = 100;
+    const czOn = !!(p.tb || p.sb || p.sd);   // Total by / Sort by (1.76) work on the whole list, not one page of it
+    const page = czOn ? 0 : +p.page || 0, size = czOn ? 5000 : 100;
     const shown = list.slice(page * size, page * size + size);
     const listTitle = p.type && S.TXN_TYPES[p.type] ? (S.TXN_TYPES[p.type].plural || S.TXN_TYPES[p.type].label + 's') : 'Transactions';   // the Invoices menu item opens "Invoices"
     el.innerHTML = UI.page(listTitle, `${UI.columnsButton('list:transactions')}<button class="btn" id="tx-bulkdel" data-testid="tx-bulkdel" title="Void many transactions at once, picked by filter">Delete by filter…</button><button class="btn" id="tx-export">Export</button><button class="btn" id="tx-iif" data-testid="iif-export">Export invoices to QuickBooks (.iif)</button><button class="btn primary" id="tx-new">+ New transaction</button>`, `
@@ -555,6 +559,8 @@
       ${shown.length ? `<table class="data"><thead><tr>${UI.bulk.head(shown)}<th>Date</th><th>Type</th><th>No.</th><th>Name</th><th>Memo</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
       ${shown.map((t) => `<tr class="click${t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(t.id)}">${UI.bulk.cell(t)}<td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number)}</td><td>${esc(UI.contactName(t.contactId))}</td><td class="memo">${esc(t.memo)}</td><td class="num">${UI.money(t.total)}</td><td>${UI.statusBadge(t)}</td></tr>`).join('')}
       </tbody></table>${UI.pager(list.length, page, size, (pg) => UI.go('#/transactions?' + UI.qs(Object.assign({}, p, { page: pg }))))}` : UI.empty(b.transactions.length ? 'No transactions match these filters.' : 'No transactions yet. Create an invoice, record an expense, or bring in your bank transactions to get started.')}`);
+    if (czOn && list.length > size) el.querySelector('#tx-bulkbar').insertAdjacentHTML('beforebegin', `<div class="banner info">Showing the first ${size.toLocaleString()} of ${list.length.toLocaleString()} transactions. Narrow the filters to total or sort them all.</div>`);
+    UI.customize.list(el, { p, from, go: (ch) => UI.go('#/transactions?' + UI.qs(Object.assign({}, p, ch, { page: '' }))) });
     UI.fillLayout(el, 'table.data', 'list:transactions', 2);   // the select column and Date stay put
     UI.bindRowLinks(el);
     UI.bulk.bind(el, { sig: JSON.stringify([from, to, p.type, p.contact, p.account, p.q, p.status]), list, shown });
@@ -562,7 +568,7 @@
     if (p.bulk === '1') { history.replaceState(null, '', '#/transactions?' + UI.qs(Object.assign({}, p, { bulk: '' }))); UI.bulk.byFilter(); }
     el.querySelector('#tx-new').addEventListener('click', UI.newMenu);
     el.querySelector('#tx-range').addEventListener('change', (e) => { el.querySelector('#tx-custom').hidden = e.target.value !== 'custom'; });
-    const apply = () => UI.go('#/transactions?' + UI.qs({ q: el.querySelector('#tx-q').value, type: el.querySelector('#tx-type').value, range: el.querySelector('#tx-range').value, from: el.querySelector('#tx-from').value, to: el.querySelector('#tx-to').value, account: el.querySelector('#tx-account').value, status: el.querySelector('#tx-status').value, contact: p.contact }));
+    const apply = () => UI.go('#/transactions?' + UI.qs({ q: el.querySelector('#tx-q').value, type: el.querySelector('#tx-type').value, range: el.querySelector('#tx-range').value, from: el.querySelector('#tx-from').value, to: el.querySelector('#tx-to').value, account: el.querySelector('#tx-account').value, status: el.querySelector('#tx-status').value, contact: p.contact, tb: p.tb, sb: p.sb, sd: p.sd }));
     el.querySelector('#tx-apply').addEventListener('click', apply);
     el.querySelector('#tx-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
     el.querySelector('#tx-iif').addEventListener('click', () => UI.exportInvoicesIif());
