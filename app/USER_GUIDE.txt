@@ -853,6 +853,19 @@ move say why: A/R and A/P lines follow their invoice or bill, product lines
 take their account from the item (class only), reconciled and closed-period
 transactions are locked. History lists every change with Undo.
 
+RECLASSIFY FROM ANY REPORT OR REGISTER (1.77)
+Open a report that lists transactions (for example the General Ledger for
+one account, Total by Payee, Sort by Memo) or an account register, and
+press Reclassify. Tick rows: Shift+click ticks a range, the box on a group
+heading or Total line ticks the group, and "Select rows containing" + Enter
+ticks every row with that word (Walmart). Press Reclassify N..., choose the
+new account, class and/or name, check the before and after, and confirm.
+Only the ticked line moves; the bank side of a deposit or check stays. In a
+bank or card register the category (other side) changes; the review lets
+you switch. Locked lines (closed period, reconciled, matched in the bank
+feed, A/R and A/P lines) are skipped with the reason. Undo is in the bar
+right after; History keeps earlier ones.
+
 BANK FEED: SURE, TO CHECK, NO SUGGESTION (1.57)
 - VaultBook reads the payee from each bank line and looks at where that
   payee was posted before in your books, including history brought in from
@@ -1036,7 +1049,7 @@ Income Tax, Budgets & Planning and Lists. Use Up/Down on the list of areas.
 - Search: type in the box to search every area by name, other name or number.
 - Favorites: press the star beside a report (or on an open report). Your
   favorites and recently opened reports are kept for each company.
-- My reports: on any report, set the options and press "Save view".
+- My reports: on any report, set the options and press "Memorize".
 - "View of ..." means the report opens an existing report with options set;
   "Custom report builder view" opens the builder with columns and filters set.
 - Planned: reports that need data VaultBook does not keep yet. Open the
@@ -1051,6 +1064,27 @@ COMPARE COLUMNS (Profit and Loss "Compare to")
 Previous year, previous period, month-to-date (MTD), quarter-to-date (QTD,
 fiscal quarters), year-to-date (YTD) and previous year-to-date, plus $ change,
 % change and % of income / expense / row / column.
+
+TOTAL BY, SORT BY AND CUSTOMIZE REPORT (every report; 1.76)
+- Total By: Total only, Day, Week, Two week, Four week, Half month, Month,
+  Quarter, Year, Account list, Account type, Customer, Customer type,
+  Customer:Job, Vendor, Vendor type, Payee, Class, Transaction type, Terms,
+  Tax line or Status. A report offers only the ones its rows carry.
+- Sort By: Default or any column. The A->Z / Z->A button flips the order.
+- Zoom: 50% to 200% (screen only).
+- Customize Report: Display (dates, basis, columns with search, total by,
+  sort by, order, Revert), Filters (any column: contains, is, is not, at
+  least, at most, blank, not blank), Header/Footer (what the heading shows,
+  your own title, extra subtitle and footer lines, alignment), Fonts &
+  Numbers (size, font, negative numbers, red, divide by 1000, without cents,
+  zero as blank).
+- Totals of a regrouped or filtered report are added up again from the rows
+  shown. Running balances restart in each group; when a balance can't be
+  re-run it is left blank. Nothing in your books changes.
+- Memorize saves all of it under My reports; Refresh runs it again.
+- Profit and Loss, Balance Sheet and Budget vs. Actuals have a Sort By box.
+- Transactions, account registers, Customers and Vendors have Total By and
+  Sort By above the list.
 
 REPORT RECONCILIATION (Reports -> For my accountant)
 One page that proves the trial balance, balance sheet, profit and loss, cash

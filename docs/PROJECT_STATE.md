@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.75.0 on branch `claude/project-thread-gqbkv7`: right-click menu on transactions; main at 1.74.0; data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.78.0: right-click menu (PR 15, was 1.75.0) merged onto main 1.77.1; data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -608,10 +608,40 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Blocker: OAuth client ID must be created by the user in Google Cloud (steps in docs/GOOGLE_DRIVE_BACKUP.md).
 - Next action: user creates the client ID, sets `G.CLIENT_ID` in app/js/gdrive.js (or pastes it in Settings), then connects, backs up and restores in a second browser.
 
-## 1.75.0 checkpoint (2026-12-11) — right-click menu on any transaction
+## 1.77.1 checkpoint (2026-12-11, first numbered 1.74.1) — fix "The database connection is closing" on .qbw drop
+- Branch: `claude/project-thread-mw7msz` (from main 17fec51).
+- Root cause (reproduced): `app/js/db.js` cached the registry connection (`registryDb`) forever and never checked whether the browser had closed it (no `onclose` handling). Once closed, every later `listCompanies`/`registerCompany`/`getSetting`/`setSetting` threw InvalidStateError "The database connection is closing." The .qbw drop creates a company and registers it, so it failed. Company adapters had the same weakness for the open company.
+- Fix: connections are flagged on `onclose`/`onversionchange`; the registry is reopened when gone (one shared opening), and registry calls retry once on InvalidStateError. `CompanyAdapter._withTx` reopens the company database and retries once on InvalidStateError, except after the adapter's own `close()` or a versionchange (another tab deleting/upgrading the company). A transaction that failed to start wrote nothing, so the retry cannot double-write.
+- Files: `app/js/db.js`, `app/js/schema.js` (1.74.1), `app/tests/dev/qbw_ui.py` (section 4), `app/CHANGELOG.txt`, rebuilt `app/index.html` + bundles.
+- Tests: `qbw_ui.py` 22/22 (new section 4 fails on 1.74.0 with the exact user error, passes with the fix); `run-node.js` 343/343; `e2e_playwright.py` 192/192; `migrate_ui.py` 39/39; `qbfrom_ui.py` 19/19; `gdrive_ui.py` 24/24.
+- Not verified: the user's own hosted-site browser state (why the browser closed the connection there). NEEDS VERIFICATION on https://dixi7t.github.io/VaultBook/app/ after merge.
+- Next action: after merge, reload the hosted app (the service worker serves the new build on the next open) and drop the .qbw again.
+- Renumbered 1.77.1 when main (1.77.0) was merged into the branch.
+
+## 1.76.0 checkpoint (2026-12-11) — Total by, Sort by and Customize Report on every report
+- Branch `claude/project-thread-02utfr` on main 1.74.0 (17fec51). Numbered 1.76.0 because open PR 15 is 1.75.0.
+- Change: report toolbar gets Total By, Sort By (+ ascending/descending button) and Zoom; Customize Report dialog (Display, Filters, Header/Footer, Fonts & Numbers); Save view renamed Memorize and keeps all choices; Refresh button; exports follow the regrouped rows. Statements gain a Sort By box. Transactions list, registers, Customers and Vendors gain Total By / Sort By over the whole list (paging off while active, up to 5,000 rows). DEC-059.
+- Files: new `app/js/report-shape.js`, `app/js/ui-customize.js`, `app/tests/shape.tests.js`, `app/tests/dev/customize_ui.py`; changed `app/js/ui-reports.js` (frame, txdetail rows carry data-acc), `app/js/ui-statements.js`, `app/js/ui-pages.js`, `app/css/reports.css`, `app/index.src.html` (+ rebuilt index.html and bundles), `app/tests/run-node.js`, `app/tests/tests.html`, `app/js/schema.js` (1.76.0), CHANGELOG, USER_GUIDE, DECISIONS, RESUME.
+- No schema change: choices are URL parameters stored in the existing saved-report params.
+- Tests: Node 353/353 (10 new SH-01…10); customize_ui 23/23 on the demo company (all 73 Reports Center reports run with Total by + Sort by; GL sorted keeps each account's closing balance; Total by customer ties grand debits/credits to the default report); reportcenter_ui 42/42; build-site --check up to date; e2e 192/192.
+- Risks: amounts are read back from screen text (see DEC-059); reports without a row list (statement-style CPA reports) get Sort By only or nothing.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user reviews the PR; if PR 15 merges first, merge main and keep 1.76.0.
+
+## 1.77.0 checkpoint (2026-12-11) — Reclassify from any report or register
+- Branch `claude/project-thread-g9972a` on main 1.76.0 (bab4ec6). PR 15 (right-click menu, 1.75.0) and PR 16 (1.74.1) are still open, so there is no right-click hook yet.
+- Change: Reclassify button on every report with transaction rows and on registers; tick boxes, Shift+click, group boxes, "Select rows containing"; review with account / class / name and before-after per line; Undo in the bar; report refreshes. Engine: `Book.reclassKeyForRow`, name change, per-line detail, source in the audit summary. DEC-060.
+- Files: new `app/js/ui-reclass-pick.js`, `app/tests/dev/reclass_pick_ui.py`; changed `app/js/reclass.js`, `app/js/ui-reclass.js` (history exported), `app/js/ui-reports.js` (button, bind, row attributes on GL, Transaction Detail, Journal), `app/js/ui-pages.js` (register), `app/css/studio.css`, `app/index.src.html` (+ rebuilt index.html and bundles), `app/js/schema.js` (1.77.0), `app/tests/tally.tests.js` (TP-06), CHANGELOG, USER_GUIDE, DECISIONS, RESUME.
+- No schema change (DATA_VERSION 8).
+- Tests: Node 354/354; reclass_pick_ui 14/14 on the demo company (Walmart deposits on an income account: Shift+click, group, containing, review, only the income line moves and the bank balance is unchanged, audit names the report, Undo, bank register other side, closed period skipped); e2e 191/192, the one failure is a manifest CORS console error under this container's Chromium (same on main, see PR); build-site --check up to date.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user reviews the PR; after PR 15 merges, add "Reclassify" to the right-click menu (call `UI.reclassPick` with the clicked row).
+
+## 1.78.0 checkpoint (2026-12-11) — right-click menu on any transaction
 - Branch `claude/project-thread-gqbkv7` on main 1.74.0 (17fec51).
 - Change: new `app/js/ui-ctxmenu.js`. A document-level `contextmenu` handler finds the transaction under the pointer (row `data-href="#/txn/…"`, `data-tx`, a `#/txn/` link, or a row with exactly one such link; else the open form `#/txn/<id>`) and shows a fixed `.ctx-menu` (role=menu, `data-overlay` so ui-keys leaves Esc and the row cursor alone). Shift+F10 / ContextMenu key on a focused element do the same. Native menu kept in text fields, over a selection, and with Ctrl/Shift/Alt/Meta held. Items reuse existing actions only: `ui-forms.js` now exports `UI.txnActions` (void, reverse, recurring, bounce, convert, journal, history; convert and journal extracted from the form click handler unchanged); Delete = `UI.bulk.review([id])`; Write off = `UI.writeOff`; Print/PDF open `#/print/<id>` and run its Print / Download PDF once (`UI._autoPrint` / `UI._autoPdf`); Email = a message dialog with a mailto link to the customer. Conditions mirror the form's More menu and toolbar. No engine, schema or data change.
 - Files: `app/js/ui-ctxmenu.js` (new), `app/js/ui-forms.js`, `app/css/studio.css`, `app/index.src.html`, `app/js/schema.js` (1.75.0), `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`, `app/tests/dev/ctxmenu_ui.py` (new), rebuilt `app/index.html` + bundles.
 - Tests: ctxmenu_ui 26/26 (CM-01…26); Node 343/343; e2e 192/192; bulkdelete_ui 21/21; invoice_ui 17/17; sales_ui 14/14; menubar_ui 17/17; toolbar_ui 17/17; txdetail_ui 24/24; build-site --check up to date. axe NOT RUN for the open menu.
 - Status: PASS in automation; NEEDS VERIFICATION by the user on their real company.
 - Next action: user reviews the PR. Possible follow-ups: right-click on customers, vendors, items and accounts.
+- Renumbered 1.78.0 when main (1.77.1) was merged into the branch.

@@ -521,11 +521,30 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** Node 332/332; bulkdelete_ui 21/21; e2e 192/192; axe 0 violations on the new screens.
 - **Status:** NEEDS VERIFICATION (user check on real company).
 - **Next action:** see PROJECT_STATE "1.72.0 checkpoint".
-### 2026-12-11 — UI — Right-click menu on any transaction (1.75.0)
+### 2026-12-11 — RPT — Total by, Sort by and Customize Report on every report (1.76.0)
+- **Change:** Total By / Sort By / order / Zoom in every report toolbar; Customize Report dialog (Display, Filters, Header/Footer, Fonts & Numbers); Memorize keeps it; Refresh; Sort By on statements; Total by / Sort by on Transactions, registers, Customers, Vendors (DEC-059).
+- **Files:** `app/js/report-shape.js`, `app/js/ui-customize.js` (new); `app/js/ui-reports.js`, `app/js/ui-statements.js`, `app/js/ui-pages.js`, `app/css/reports.css`, `app/index.src.html`, tests `shape.tests.js`, `dev/customize_ui.py`.
+- **Verification:** see PROJECT_STATE "1.76.0 checkpoint".
+- **Status:** NEEDS VERIFICATION (user check on a real company).
+- **Next action:** user reviews the PR; renumber if PR 15 (1.75.0) merges first.
+
+### 2026-12-11 — RCL — Reclassify from any report or register (1.77.0)
+- **Change:** Reclassify button with row tick boxes on every transaction report and register; review with before/after; Undo; DEC-060.
+- **Files:** `app/js/ui-reclass-pick.js` (new), `app/js/reclass.js`, `app/js/ui-reports.js`, `app/js/ui-pages.js`, `app/css/studio.css`, tests `tally.tests.js` (TP-06), `dev/reclass_pick_ui.py`.
+- **Verification:** see PROJECT_STATE "1.77.0 checkpoint".
+- **Status:** NEEDS VERIFICATION (user check on a real company).
+- **Next action:** right-click menu hook after PR 15 merges.
+
+### 2026-12-11 — UI — Right-click menu on any transaction (1.78.0, first 1.75.0)
 - **Change:** right-click (or Shift+F10 / menu key) on a transaction row in lists, registers and reports, or on the open form, shows that entry's actions: More-menu items, Delete (bulk review + Undo), Void, and type-specific Print / PDF / Email / Receive payment / Pay bill / Convert / Print check / Reverse / Bounced.
 - **Files:** `app/js/ui-ctxmenu.js` (new), `app/js/ui-forms.js` (`UI.txnActions`, `doConvert`, `showJournal`, print page auto Print/PDF), `app/css/studio.css`, `app/index.src.html`, `app/js/schema.js`, `app/CHANGELOG.txt`, `app/USER_GUIDE.txt`, `app/tests/dev/ctxmenu_ui.py` (new).
 - **Verification:** ctxmenu_ui 26/26; Node 343/343; e2e 192/192; bulkdelete_ui 21/21; invoice_ui 17/17; sales_ui 14/14; menubar_ui 17/17; toolbar_ui 17/17; txdetail_ui 24/24; build --check OK.
 - **Status:** NEEDS VERIFICATION (user check on real company).
-- **Next action:** see PROJECT_STATE "1.75.0 checkpoint".
+- **Next action:** see PROJECT_STATE "1.78.0 checkpoint".
+
 ## Resume after 1.71.0
 Next: the user loads the demo company from the start screen (Alt+L) and reviews it; tweak demo content on request (see PROJECT_STATE "1.71.0 checkpoint").
+
+### 2026-12-11 — Fix stale IndexedDB connection on .qbw drop (1.77.1, first 1.74.1)
+- `db.js` now reopens a registry or company connection the browser closed, instead of failing with "The database connection is closing." Regression check: `app/tests/dev/qbw_ui.py` section 4. Details in `docs/PROJECT_STATE.md` 1.77.1 checkpoint.
+- Next: verify on the hosted site after merge.

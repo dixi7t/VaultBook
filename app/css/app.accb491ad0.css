@@ -2067,6 +2067,41 @@ table.sb-table td.num.nil { border-top-color: transparent !important; border-bot
 @media (max-width: 760px) { .rc-layout { grid-template-columns: 1fr; } .rc-cats { position: static; flex-direction: row; flex-wrap: wrap; } }
 @media print { .rc-cats, .rc-star { display: none; } }
 
+/* ---------- Customize Report (1.75): Total by, Sort by, zoom, dialog ---------- */
+.cz-bar { display: contents; }
+.cz-f { white-space: nowrap; }
+.cz-dir { min-width: 4.2rem; font-variant-numeric: tabular-nums; }
+.cz-note { margin: 0 0 .35rem; }
+table.statement tr.cz-h > td { font-weight: 600; padding-top: .5rem; background: var(--surface-2, rgba(0,0,0,.04)); }
+table.statement tr.cz-t > td { font-weight: 600; border-top: 1px solid var(--line, #ccc); }
+table.statement tr.cz-g > td { border-top: 2px solid var(--ink, #333); border-bottom: 3px double var(--ink, #333); }
+.cz-none { text-align: center; padding: 1rem; }
+article.report .cz-meta { float: left; font-size: var(--fs-footnote); font-weight: 600; line-height: 1.5; padding: .2rem .6rem 0 0; }
+article.report .cz-sub2 { margin: .1rem 0 0; }
+article.report .cz-ftx { margin-bottom: .25rem; }
+article.report.cz-fs-s { font-size: 85%; }
+article.report.cz-fs-l { font-size: 112%; }
+article.report.cz-fs-xl { font-size: 125%; }
+article.report.cz-ff-serif { font-family: Georgia, 'Times New Roman', serif; }
+article.report.cz-ff-mono { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; }
+article.report.cz-nored .amt.neg, article.report.cz-nored .neg-red { color: inherit; }
+.cz-dialog .cz-tabs { margin-bottom: .6rem; }
+.cz-dialog .cz-box { border: 1px solid var(--line, #ccc); border-radius: 6px; padding: .5rem .7rem .6rem; margin: 0 0 .6rem; }
+.cz-dialog .cz-box legend { font-size: var(--fs-footnote); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; padding: 0 .3rem; }
+.cz-dialog .cz-line { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; }
+.cz-dialog .cz-cols { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(12rem, 1fr); gap: .8rem; }
+.cz-dialog .cz-collist { max-height: 12rem; overflow: auto; border: 1px solid var(--line, #ccc); border-radius: 4px; padding: .25rem .5rem; margin-top: .3rem; }
+.cz-dialog .cz-collist .check { display: flex; }
+.cz-dialog .cz-collist .check[hidden] { display: none; }
+.cz-dialog .cz-frow { display: grid; grid-template-columns: 1.3fr 1fr 1.3fr auto; gap: .4rem; margin-bottom: .4rem; }
+@media (max-width: 640px) { .cz-dialog .cz-cols, .cz-dialog .cz-frow { grid-template-columns: 1fr; } }
+@media print { article.report { zoom: 1 !important; } }
+.cz-dialog input[type=radio], .cz-dialog input[type=checkbox] { width: auto; flex: none; margin: 0; }
+.cz-dialog .check { display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap; }
+.cz-dialog .cz-sortpick .cz-line { flex-direction: column; align-items: flex-start; gap: .3rem; margin: .3rem 0 .6rem; }
+.cz-f select { min-width: 8.5rem; }
+.cz-listbar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; margin-left: auto; }
+
 /* == css/nav.css == */
 /* OfflineBooks US — QuickBooks-style hover-triggered flyout navigation.
    Primary items stay in the rail; hovering a group opens a floating submenu
@@ -3600,6 +3635,29 @@ table.sb-table tr.r-grand td, table.sb-table tr.r-grand-bs td { font-size: 1.08e
 .ctx-menu [role="menuitem"].ctx-default { font-weight: 600; }
 .ctx-menu [role="menuitem"].danger { color: var(--red-ink); }
 .ctx-menu [role="menuitem"].danger:hover, .ctx-menu [role="menuitem"].danger:focus { background: var(--red-wash); color: var(--red-ink); }
+
+/* Reclassify from any report or register (1.77) */
+.rcp-bar { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin: 0 0 .8rem; position: sticky; top: 0; z-index: 5; }
+.rcp-bar .rcp-find { display: inline-flex; align-items: center; gap: .35rem; }
+.rcp-bar .rcp-find input { width: 11rem; }
+.rcp-bar .rcp-done { display: inline-flex; align-items: center; gap: .4rem; font-weight: 600; }
+.rcp-bar .rcp-x { padding-inline: .6rem; }
+.rcp-bar.banner { max-width: none; }
+.rcp-on .rcp-box, .rcp-on .rcp-grp { margin: 0 .45rem 0 0; vertical-align: -2px; width: 15px; height: 15px; cursor: pointer; }
+#rp-reclass.on, #reg-reclass.on { background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent); }
+.rcp-on tr.rcp-sel > td { background: var(--accent-soft); }
+.rcp-modal .rcp-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .6rem 1rem; margin: .4rem 0 .8rem; }
+.rcp-modal .rcp-side { border: 0; padding: 0; margin: 0 0 .4rem; display: flex; gap: 1.2rem; flex-wrap: wrap; }
+.rcp-modal .rcp-side legend { font-weight: 600; margin-bottom: .2rem; }
+.rcp-modal .rcp-side label { display: inline-flex; align-items: center; gap: .4rem; }
+.rcp-modal .rcp-side input { width: auto; margin: 0; }
+.rcp-modal .rcp-tbl table { font-size: .86rem; }
+.rcp-modal .rcp-tbl td.memo { max-width: 13rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rcp-modal .rcp-tbl td { white-space: nowrap; }
+.rcp-modal .rcp-tbl { max-height: 40vh; overflow: auto; }
+.rcp-modal tr.rcp-blocked td { opacity: .7; }
+.rcp-modal .rcp-moves { margin: .2rem 0 .6rem 1.1rem; }
+@media print { .rcp-box, .rcp-grp, .rcp-bar { display: none; } }
 
 /* == css/mobile.css == */
 /* VaultBook on iPhone and iPad (html.m-phone, html.m-touch). See js/ui-mobile.js.

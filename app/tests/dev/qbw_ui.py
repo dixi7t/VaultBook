@@ -99,6 +99,32 @@ async def main():
         after = await ev("async () => (await OB.db.listCompanies()).length")
         check(after == before + 1, 'Dropping a .qbw anywhere opens a new company from it', (before, after))
 
+        # 4. (1.74.1) the browser closed the database connections under the app (site data cleared, storage error,
+        #    tab frozen): dropping a .qbw must still work, on live connections, not fail with
+        #    "Failed to execute 'transaction' on 'IDBDatabase': The database connection is closing."
+        await pg.add_init_script("""(() => { window.__vbDbs = []; const o = IDBFactory.prototype.open;
+          IDBFactory.prototype.open = function () { const r = o.apply(this, arguments); r.addEventListener('success', () => window.__vbDbs.push(r.result)); return r; }; })()""")
+        await pg.goto(URL); await pg.wait_for_function("OB.ui.book && document.querySelector('#main .page')", timeout=20000)
+        await ev("location.hash = '#/companies'"); await pg.wait_for_selector('#newco')   # the open company already has an import waiting
+        kill = "() => { const n = window.__vbDbs.length; window.__vbDbs.forEach((d) => d.close()); window.__vbDbs = []; return n; }"
+        closed = await ev(kill)
+        await ev("""raw => { const r = JSON.parse(raw); r.info.name = 'Third Co'; OB.qbw.read = () => Promise.resolve(r);
+          const e0 = OB.ui.error; window.__vbErr = ''; OB.ui.error = (x) => { window.__vbErr = String(x && x.message || x); e0(x); };
+          const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(64)], 'Third.qbw'));
+          document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })); }""", raw)
+        await pg.wait_for_function("(OB.ui.book && OB.ui.book.company.name === 'Third Co' && !!document.querySelector('[data-testid=migrate-preview]')) || !!window.__vbErr", timeout=20000)
+        txt = await ev('window.__vbErr')
+        check(closed >= 2 and not txt and await ev("OB.ui.book && OB.ui.book.company.name") == 'Third Co',
+              'After the browser closed the database connections, dropping a .qbw still creates the company', (closed, txt))
+        await ev(kill)   # and again before Import: the open company's own connection is gone too
+        await pg.click('#mg-go')
+        await pg.wait_for_selector('[data-testid=migrate-result]', timeout=30000)
+        n3 = await ev("OB.ui.book.transactions.filter(t => t.status === 'posted').length")
+        reread = await ev("async () => { const a = await OB.db.openCompanyAdapter(OB.ui.book.company.id); const d = await a.loadAll(); a.close(); return d.transactions.filter(t => t.status === 'posted').length; }")
+        check(n3 == 8 and reread == 8, 'Import after a closed connection saves every transaction to the database', (n3, reread))
+        names = await ev("async () => (await OB.db.listCompanies()).map(c => c.name)")
+        check('Third Co' in names, 'The company list reads again after its connection was closed', names)
+
         check(not errors, 'No page errors', errors[:3])
         await ctx.close()
     bad = [n for ok, n in results if not ok]
