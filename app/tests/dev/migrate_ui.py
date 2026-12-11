@@ -55,7 +55,7 @@ async def main():
 
         # Open Invoices is reachable from Reports
         await pg.goto(URL + '#/reports'); await pg.wait_for_selector('.report-links')
-        links = await ev("[...document.querySelectorAll('.report-links a')].map(a => a.getAttribute('href'))")
+        links = await ev("""[...document.querySelectorAll('.rc-cat')].flatMap(c => { c.click(); return [...document.querySelectorAll('.report-links a')].map(a => a.getAttribute('href')); })""")   # 1.69 Reports Center: every business area
         for k in ['openinv', 'unpaidbills', 'custdetail', 'venddetail', 'salescust', 'salesitem', 'depdetail', 'checkdetail', 'acctlist', 'custlist', 'vendlist']:
             check(('#/report/' + k) in links, 'Reports page lists ' + k)
         check('#/items' in links, 'Reports page links the Product/Service list')
@@ -92,7 +92,9 @@ async def main():
         await ev("location.hash = '#/gateway?m=company'"); await pg.wait_for_selector('.gw-item')
         check('Import from QuickBooks' in await pg.inner_text('.gw-menu'), 'Gateway › Company shows Import from QuickBooks')
         await ev("location.hash = '#/gateway?m=reports'"); await pg.wait_for_selector('.gw-item')
-        check('Open Invoices' in await pg.inner_text('.gw-menu'), 'Gateway › Display More Reports shows Open Invoices')
+        check('Sales & Customers' in await pg.inner_text('.gw-menu'), 'Gateway › Display More Reports lists report areas')
+        await ev("location.hash = '#/gateway?m=rc_sales'"); await pg.wait_for_timeout(300)
+        check('Open Invoice Report' in await pg.inner_text('.gw-menu'), 'Gateway › Display More Reports › Sales & Customers shows Open Invoices')
         await pg.goto(URL + '#/settings?tab=data'); await pg.wait_for_selector('[data-testid=settings-migrate]')
         check(True, 'Settings › Import and export links the migration')
         await pg.goto(URL + '#/migrate'); await pg.wait_for_selector('[data-testid=migrate]')

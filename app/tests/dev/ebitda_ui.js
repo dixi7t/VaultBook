@@ -132,8 +132,8 @@ function unzipEntry(buf, name) {
   }
   await go('#/report/ebitdaclass?' + Q);
   ok(/Class tracking/i.test(await pg.locator('main').innerText()), 'by class asks to turn on class tracking when it is off');
-  await go('#/reports');
-  ok(/EBITDA \(non-GAAP\)/.test(await pg.locator('main').innerText()), 'Reports center lists the EBITDA group');
+  await go('#/reports?cat=profit');
+  ok(/EBITDA Bridge/.test(await pg.locator('main').innerText()) && /Non-GAAP/.test(await pg.locator('main').innerText()), 'Reports Center lists the EBITDA reports under Profitability, marked non-GAAP');
 
   // 7. dashboard
   await go('#/ebitda?range=lastFY');

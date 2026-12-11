@@ -265,6 +265,19 @@
   };
 
   /* ---------- tax lines ---------- */
+  /** 1.69: balance sheet accounts → Schedule L line (stored in taxLines as "L:<line>"; blank = picked from type and name). */
+  function schedL(b, form, map) {
+    if (!R.scheduleLLine || !R.SCHEDULE_L) return '';
+    const accs = b.sortedAccounts((a) => OB.schema.isBS(a.type) && (a.active || map[a.id]));
+    const partnership = form === '1065' || form === '1040C';
+    const lines = R.SCHEDULE_L.filter((l) => partnership ? ['stock', 'apic', 're', 'adjEq', 'treasury'].indexOf(l[0]) < 0 : l[0] !== 'capital');
+    const label = (k) => (R.SCHEDULE_L.find((l) => l[0] === k) || ['', k])[1];
+    return `<div class="card-head" id="tl-schl"><h2>Schedule L: balance sheet accounts</h2><a class="btn small" href="#/report/schl">Schedule L report</a></div>
+      <table class="data compact" data-testid="taxlines-schl"><thead><tr><th>Account</th><th>Type</th><th>Schedule L line</th></tr></thead><tbody>
+      ${accs.map((a) => { const auto = R.scheduleLLine(b, Object.assign({}, a), form), cur = map[a.id] && /^L:/.test(map[a.id]) ? map[a.id] : '';
+        const autoKey = (b.company.taxLines || {})[a.id] && cur ? R.scheduleLLine({ company: { taxLines: {} }, sys: b.sys.bind(b) }, a, form).key : auto.key;
+        return `<tr><td>${esc(b.accountLabel(a.id))}</td><td>${esc(OB.schema.TYPE[a.type].label)}</td><td><select data-tl="${esc(a.id)}" aria-label="Schedule L line for ${esc(a.name)}"><option value="">Automatic: ${esc(label(autoKey))}</option>${lines.map((l) => `<option value="L:${l[0]}"${cur === 'L:' + l[0] ? ' selected' : ''}>${esc(l[1])}</option>`).join('')}</select></td></tr>`; }).join('')}</tbody></table>`;
+  }
   routes.taxlines = (el) => {
     const b = UI.book, Book = OB.Book, co = b.company, form = co.taxForm || '', def = Book.TAX_FORMS[form], map = co.taxLines || {};
     const accs = b.sortedAccounts((a) => ['income', 'oi', 'cogs', 'expense', 'oe'].indexOf(a.type) >= 0 && (a.active || map[a.id]));
@@ -275,6 +288,7 @@
         ${def ? `<div class="card-head"><h2>Map each income and expense account to a line</h2><button type="button" class="btn small" id="tl-suggest" data-testid="tl-suggest">Suggest from account names</button></div>
         <table class="data compact"><thead><tr><th>Account</th><th>Type</th><th>Tax line</th></tr></thead><tbody>
           ${accs.map((a) => `<tr><td>${esc(b.accountLabel(a.id))}</td><td>${esc(OB.schema.TYPE[a.type].label)}</td><td><select data-tl="${esc(a.id)}" aria-label="Tax line for ${esc(a.name)}"><option value="">— Not mapped —</option>${def.lines.map((l) => `<option value="${l[0]}"${map[a.id] === l[0] ? ' selected' : ''}>${esc(l[1])}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
+        ${schedL(b, form, map)}
         <p class="muted small">Line numbers follow the 2025 forms — check them against the year's form. The Income Tax Summary totals each line for your accountant or tax software; the CSV lists each account under its line.</p>` : '<p class="muted">Choose the return your business files to map accounts to its lines.</p>'}
         <div class="form-actions"><button type="submit" class="btn primary" data-key="s">Save tax lines</button></div></form>`, 'Map accounts to income tax return lines.');
     const f = el.querySelector('#tl');

@@ -2025,6 +2025,29 @@ table.sb-table td.num.nil { border-top-color: transparent !important; border-bot
 @media (max-width: 900px) { .eb-dash-grid { grid-template-columns: 1fr; } }
 @media print { .eb-waterfall .eb-wf-up, .eb-waterfall .eb-wf-down, .eb-waterfall .eb-wf-total { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 
+/* ---------- Reports Center (1.69): business areas on the left, the area's reports on the right ---------- */
+.rc-layout { display: grid; grid-template-columns: minmax(190px, 230px) minmax(0, 1fr); gap: 1rem; align-items: start; margin-top: .75rem; }
+.rc-cats { display: flex; flex-direction: column; gap: 2px; position: sticky; top: .5rem; }
+.rc-cat { display: flex; justify-content: space-between; align-items: center; gap: .5rem; text-align: left; padding: .5rem .7rem; border: 0; border-radius: 7px; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+.rc-cat:hover { background: var(--surface-hover); }
+.rc-cat[aria-current="true"] { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+.rc-cat:nth-child(2) { margin-bottom: .5rem; }
+.rc-n { font-size: .8rem; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.rc-panel h2 { margin: .2rem 0 .3rem; }
+.rc-panel h2 + p { margin-top: 0; }
+.rc-list li, .rc-recent li { display: flex; align-items: center; gap: .25rem; }
+.rc-list li > a { flex: 1; min-width: 0; }
+.rc-star { flex: none; width: 2rem; height: 2rem; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); font-size: 1.1rem; cursor: pointer; line-height: 1; }
+.rc-star:hover { background: var(--surface-hover); }
+.rc-star.on { color: #c98a00; }
+.btn.rc-star { width: auto; height: auto; font-size: 1rem; }
+.rc-tag { flex: none !important; font-size: .75rem !important; padding: 1px 6px; border-radius: 999px; background: var(--surface-2); color: var(--text-3); }
+.rc-planned { margin-top: 1rem; }
+.rc-planned summary { cursor: pointer; color: var(--text-3); }
+.rc-plan-list li { padding: .35rem 0; border-top: 1px solid var(--line-subtle); }
+@media (max-width: 760px) { .rc-layout { grid-template-columns: 1fr; } .rc-cats { position: static; flex-direction: row; flex-wrap: wrap; } }
+@media print { .rc-cats, .rc-star { display: none; } }
+
 /* == css/nav.css == */
 /* OfflineBooks US — QuickBooks-style hover-triggered flyout navigation.
    Primary items stay in the rail; hovering a group opens a floating submenu

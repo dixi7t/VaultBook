@@ -23,13 +23,15 @@
     const b = UI.book;
     const saved = r.id ? b.reports.find((x) => x.id === r.id && !x.deleted && x.report === 'builder') : null;
     if (r.id && !saved) { el.innerHTML = UI.page('Report not found', '', UI.empty('This saved report no longer exists.', '<a class="btn" href="#/reports">Reports</a>')); return; }
-    const cfg = Object.assign({}, U.clone(DEFAULT), saved ? U.clone(saved.params.cfg || {}) : {});
+    // 1.69: #/builder?preset=<key> opens a Reports Center view (OB.reportCatalog.BUILDER) ready to run, change and save
+    const preset = !saved && r.params && r.params.preset && OB.reportCatalog && OB.reportCatalog.BUILDER[r.params.preset];
+    const cfg = Object.assign({}, U.clone(DEFAULT), saved ? U.clone(saved.params.cfg || {}) : preset ? U.clone(preset) : {});
     if (!cfg.basis) cfg.basis = b.company.basis;
     const colLabel = {}; R.BUILDER_COLUMNS.forEach(([k, l]) => { colLabel[k] = l; });
     const typeChecks = S.ACCOUNT_TYPES.map((t) => `<label class="check"><input type="checkbox" name="atype" value="${t.id}" ${cfg.accountTypes.indexOf(t.id) >= 0 ? 'checked' : ''}> ${esc(t.label)}</label>`).join('');
     const txnChecks = Object.keys(S.TXN_TYPES).map((k) => `<label class="check"><input type="checkbox" name="ttype" value="${k}" ${cfg.txnTypes.indexOf(k) >= 0 ? 'checked' : ''}> ${esc(S.TXN_TYPES[k].label)}</label>`).join('');
     el.innerHTML = `<div class="page fill rb-page">
-      <div class="page-head"><div><a href="#/reports" class="back">Reports</a><h1>${esc(saved ? saved.name : 'Custom report builder')}</h1><p class="sub">${saved ? 'Saved custom report' : 'Choose columns, filters and grouping — the preview updates as you go.'}</p></div>
+      <div class="page-head"><div><a href="#/reports" class="back">Reports</a><h1>${esc(saved ? saved.name : preset ? preset.title : 'Custom report builder')}</h1><p class="sub">${saved ? 'Saved custom report' : preset ? 'A view in the custom report builder: change the columns, filters or grouping, then save it to My reports.' : 'Choose columns, filters and grouping — the preview updates as you go.'}</p></div>
         <div class="actions">${saved ? '' : `<div class="menu-wrap"><button type="button" class="btn" id="rb-presets" aria-haspopup="menu" aria-expanded="false">Start from… ▾</button><div class="menu" role="menu" hidden>${PRESETS.map(([l], i) => `<button type="button" role="menuitem" data-preset="${i}">${esc(l)}</button>`).join('')}</div></div>`}
           <button type="button" class="btn" data-x="csv">CSV</button><button type="button" class="btn" data-x="xlsx" data-key="e">Excel</button><button type="button" class="btn" data-x="pdf">PDF</button><button type="button" class="btn" id="rb-print" data-key="p">Print</button>
           ${saved ? '<button type="button" class="btn" id="rb-saveas">Save as new…</button>' : ''}<button type="button" class="btn primary" id="rb-save" data-key="s">${saved ? 'Save' : 'Save report…'}</button></div></div>

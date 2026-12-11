@@ -71,35 +71,90 @@
   const reportHref = (k) => { const d = REPORTS[k]; return d.href ? d.href : d.alias ? '#/report/' + d.alias[0] + '?' + UI.qs(d.alias[1]) : '#/report/' + k; };
   UI.reportHref = reportHref;
   UI.savedReportHref = (x) => x.report === 'builder' ? '#/builder/' + encodeURIComponent(x.id) : x.report === 'designer' ? '#/designer/' + encodeURIComponent(x.id) : '#/report/' + x.report + '?' + UI.qs(Object.assign({}, x.params, { saved: x.id }));
-  routes.reports = (el) => {
-    const b = UI.book, groups = {};
-    Object.keys(REPORTS).forEach((k) => { if (!REPORTS[k].hidden && (!REPORTS[k].feature || b.feature(REPORTS[k].feature))) (groups[REPORTS[k].group] = groups[REPORTS[k].group] || []).push(k); });
+  /* ---------- Reports Center (1.69): reports by business area, search, favorites, recent, saved views ---------- */
+  const Cat = OB.reportCatalog;
+  const favKey = () => 'reportFavs:' + UI.book.company.id, recKey = () => 'reportRecent:' + UI.book.company.id;
+  UI.reportFavs = () => OB.prefs.get(favKey()) || [];
+  UI.toggleReportFav = (id) => { const f = UI.reportFavs(), i = f.indexOf(id); if (i >= 0) f.splice(i, 1); else f.push(id); OB.prefs.set(favKey(), f); return i < 0; };
+  /** Catalog entries the company can open (features on; merged duplicates shown once). */
+  UI.reportEntries = () => Cat.ENTRIES.filter((e) => e.status !== 'same' && (!e.feature || UI.book.feature(e.feature)) && (e.status === 'planned' || !e.target.r || REPORTS[e.target.r]));
+  UI.reportEntryHref = (e) => Cat.href(e, reportHref);
+  const entryDesc = (e) => {
+    const t = e.target, base = t.r && REPORTS[t.r] ? REPORTS[t.r].desc : '';
+    if (t.defer) return t.defer;
+    if (t.b) return e.note || ('Transaction lines: ' + (Cat.BUILDER[t.b].title || e.title) + '. Change columns, filters and grouping, then save it.');
+    return [e.note, t.p ? '' : base].filter(Boolean).join(' ') || base;
+  };
+  /** Remember a report the user opened (most recent first, 8 kept). */
+  UI.noteRecentReport = (hash, title) => { const r = (OB.prefs.get(recKey()) || []).filter((x) => x.hash !== hash && (x.hash.split('?')[0] !== hash.split('?')[0] || x.title !== title)); r.unshift({ hash, title }); OB.prefs.set(recKey(), r.slice(0, 8)); };
+  routes.reports = (el, r) => {
+    const b = UI.book, params = (r && r.params) || {}, entries = UI.reportEntries(), favs = UI.reportFavs();
+    const cats = [{ id: 'fav', title: 'Favorites' }, { id: 'mine', title: 'My reports' }].concat(Cat.SECTIONS.map((s) => ({ id: s.id, title: s.title, desc: s.desc })));
+    const live = (id) => entries.filter((e) => e.section === id && e.status !== 'planned');
+    let cat = params.cat && cats.some((c) => c.id === params.cat) ? params.cat : (favs.length ? 'fav' : 'fs');
     const mine = b.savedReports();
-    const myHtml = `<section class="card my-reports"><div class="card-head"><h2>My reports</h2><a class="btn small" href="#/builder">+ New custom report</a></div>
-      ${mine.length ? `<table class="data compact"><thead><tr><th>Name</th><th>Based on</th><th>Last saved</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${mine.map((x) => `<tr>
+    const row = (e) => {
+      const href = UI.reportEntryHref(e), fav = favs.indexOf(e.id) >= 0, based = Cat.basedOn(e, REPORTS);
+      return `<li class="rc-item" data-id="${esc(e.id)}"><button type="button" class="rc-star${fav ? ' on' : ''}" data-fav="${esc(e.id)}" aria-pressed="${fav}" aria-label="${fav ? 'Remove from' : 'Add to'} favorites: ${esc(e.title)}" title="${fav ? 'Remove from favorites' : 'Add to favorites'}">${fav ? '★' : '☆'}</button>
+        <a href="${esc(href)}" data-recent="${esc(e.title)}"><strong>${esc(e.title)}</strong>${e.aka.length ? ` <span class="muted small">(also: ${esc(e.aka.join(', '))})</span>` : ''}<span>${esc(entryDesc(e))}</span>${based ? `<span class="rc-tag">${esc(based)}</span>` : ''}</a></li>`;
+    };
+    const planned = (list) => list.length ? `<details class="rc-planned"><summary>Planned, not available yet (${list.length})</summary><ul class="rc-plan-list">${list.map((e) => `<li><strong>${esc(e.title)}</strong> <span class="muted small">${esc(e.target.defer)}</span></li>`).join('')}</ul></details>` : '';
+    const panel = () => {
+      if (cat === 'fav') {
+        const list = favs.map((id) => entries.find((e) => e.id === id)).filter(Boolean);
+        const recent = (OB.prefs.get(recKey()) || []);
+        return `<h2>Favorites</h2>${list.length ? `<ul class="report-links rc-list">${list.map(row).join('')}</ul>` : '<p class="muted">Press ☆ next to any report to keep it here.</p>'}
+          ${recent.length ? `<h2>Recently opened</h2><ul class="report-links rc-recent">${recent.map((x) => `<li><a href="${esc(x.hash)}"><strong>${esc(x.title)}</strong></a></li>`).join('')}</ul>` : ''}`;
+      }
+      if (cat === 'mine') return `<div class="my-reports"><div class="card-head"><h2>My reports</h2><a class="btn small" href="#/builder">+ New custom report</a></div>
+        ${mine.length ? `<table class="data compact"><thead><tr><th>Name</th><th>Based on</th><th>Last saved</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${mine.map((x) => `<tr>
         <td><a href="${esc(UI.savedReportHref(x))}">${esc(x.name)}</a></td><td>${esc(x.report === 'builder' ? 'Custom report builder' : x.report === 'designer' ? 'Statement designer' : (REPORTS[x.report] || { title: x.report }).title)}</td><td>${esc(new Date(x.updatedAt || x.createdAt).toLocaleDateString())}</td>
         <td class="actions-cell"><button type="button" class="btn ghost small" data-rn="${esc(x.id)}">Rename</button><button type="button" class="btn ghost small" data-rm="${esc(x.id)}">Delete</button></td></tr>`).join('')}</tbody></table>`
-      : '<p class="muted">Customize any report and choose <strong>Save as</strong> — or build one from scratch — and it appears here.</p>'}</section>`;
-    el.innerHTML = UI.page('Reports', '<button type="button" class="btn primary" id="rp-workbook" data-testid="export-workbook" data-key="w">Export financial workbook</button><a class="btn" href="#/designer">Statement designer</a><a class="btn" href="#/builder">Custom report builder</a>', `<div class="toolbar rp-find"><input type="search" id="rp-filter" placeholder="Find a report by name or what it shows" aria-label="Find a report" data-testid="rp-filter"><span class="muted small" id="rp-count" aria-live="polite"></span></div>` + myHtml + `<div class="report-groups">${Object.keys(groups).map((g) => `<section class="card" data-rgroup><h2>${esc(g)}</h2><ul class="report-links">
-      ${groups[g].map((k) => `<li><a href="${esc(reportHref(k))}" title="${esc(REPORTS[k].desc)}"><strong>${esc(REPORTS[k].title)}</strong><span>${esc(REPORTS[k].desc)}</span></a></li>`).join('')}</ul></section>`).join('')}</div>`,
-    'Every figure is calculated from your posted transactions. Click amounts to see the transactions behind them.');
-    el.querySelector('#rp-workbook').addEventListener('click', () => UI.exportWorkbook());
-    // about 30 reports: typing narrows the list, and groups with no match drop out
-    const flt = el.querySelector('#rp-filter'), cnt = el.querySelector('#rp-count');
-    flt.addEventListener('input', () => {
-      const q = flt.value.trim().toLowerCase(); let n = 0;
-      el.querySelectorAll('.report-links li').forEach((li) => { const hit = !q || li.textContent.toLowerCase().indexOf(q) >= 0; li.hidden = !hit; if (hit) n++; });
-      el.querySelectorAll('[data-rgroup]').forEach((sec) => { sec.hidden = !!q && !sec.querySelector('li:not([hidden])'); });
-      cnt.textContent = q ? (n ? n + ' report' + (n === 1 ? '' : 's') : 'No report matches. Try another word.') : '';
+        : '<p class="muted">Open any report and choose <strong>Save view</strong> (or Save customization on a statement), or build one from scratch, and it appears here.</p>'}</div>`;
+      const s = Cat.section(cat), list = live(cat);
+      return `<h2>${esc(s.title)}</h2><p class="muted small">${esc(s.desc)}</p><ul class="report-links rc-list">${list.map(row).join('')}</ul>${planned(entries.filter((e) => e.section === cat && e.status === 'planned'))}`;
+    };
+    el.innerHTML = UI.page('Reports', '<button type="button" class="btn primary" id="rp-workbook" data-testid="export-workbook" data-key="w">Export financial workbook</button><a class="btn" href="#/designer">Statement designer</a><a class="btn" href="#/builder">Custom report builder</a>',
+      `<div class="toolbar rp-find"><input type="search" id="rp-filter" placeholder="Find a report by name or what it shows" aria-label="Find a report" data-testid="rp-filter" value="${esc(params.q || '')}"><span class="muted small" id="rp-count" aria-live="polite"></span></div>
+      <div class="rc-layout"><nav class="rc-cats" aria-label="Report categories">${cats.map((c) => `<button type="button" class="rc-cat" data-cat="${c.id}" aria-current="${c.id === cat}">${esc(c.title)}<span class="rc-n">${c.id === 'fav' ? favs.length : c.id === 'mine' ? mine.length : live(c.id).length}</span></button>`).join('')}</nav>
+      <section class="card rc-panel" id="rc-panel" data-testid="rc-panel" aria-live="polite"></section></div>`,
+      'Reports are grouped by business area. Every figure comes from your posted transactions; click amounts to see the transactions behind them.');
+    const pane = el.querySelector('#rc-panel'), flt = el.querySelector('#rp-filter'), cnt = el.querySelector('#rp-count');
+    const draw = () => {
+      const q = flt.value.trim();
+      if (q) {
+        const hits = Cat.search(q, entries);
+        const byS = Cat.SECTIONS.map((s) => [s, hits.filter((e) => e.section === s.id && e.status !== 'planned')]).filter((x) => x[1].length);
+        const plan = hits.filter((e) => e.status === 'planned');
+        const n = hits.length - plan.length;
+        cnt.textContent = n ? n + ' report' + (n === 1 ? '' : 's') : 'No report matches. Try another word.';
+        pane.innerHTML = byS.map(([s, l]) => `<h2>${esc(s.title)}</h2><ul class="report-links rc-list">${l.map(row).join('')}</ul>`).join('') + planned(plan);
+      } else { cnt.textContent = ''; pane.innerHTML = panel(); }
+      el.querySelectorAll('.rc-cat').forEach((x) => x.setAttribute('aria-current', String(!q && x.dataset.cat === cat)));
+      bindPane();
+    };
+    const bindPane = () => {
+      pane.querySelectorAll('[data-fav]').forEach((x) => x.addEventListener('click', () => { const on = UI.toggleReportFav(x.dataset.fav); UI.toast(on ? 'Added to favorites.' : 'Removed from favorites.'); const f = UI.reportFavs(); favs.length = 0; f.forEach((y) => favs.push(y)); el.querySelector('[data-cat="fav"] .rc-n').textContent = favs.length; draw(); const again = pane.querySelector(`[data-fav="${x.dataset.fav}"]`); if (again) again.focus(); }));
+      pane.querySelectorAll('[data-rm]').forEach((x) => x.addEventListener('click', () => {
+        const rp = b.reports.find((y) => y.id === x.dataset.rm);
+        UI.confirm('Delete saved report', `<p>Delete “${esc(rp.name)}”? Your transactions are not affected.</p>`, { danger: true, ok: 'Delete' }).then((ok) => ok && b.deleteReport(rp.id).then(() => { UI.toast('Saved report deleted.'); UI.render(); }));
+      }));
+      pane.querySelectorAll('[data-rn]').forEach((x) => x.addEventListener('click', () => {
+        const rp = b.reports.find((y) => y.id === x.dataset.rn);
+        UI.prompt('Rename saved report', 'Name', rp.name, { ok: 'Rename' }).then((n) => n && b.saveReport(Object.assign({}, rp, { name: n })).then(() => UI.render(), UI.error));
+      }));
+      pane.querySelectorAll('a[data-recent]').forEach((x) => x.addEventListener('click', () => UI.noteRecentReport(x.getAttribute('href'), x.dataset.recent)));
+    };
+    el.querySelectorAll('.rc-cat').forEach((x) => x.addEventListener('click', () => { cat = x.dataset.cat; flt.value = ''; history.replaceState(null, '', '#/reports?cat=' + cat); draw(); }));
+    // arrow keys move between categories
+    el.querySelector('.rc-cats').addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const bs = [...el.querySelectorAll('.rc-cat')], i = bs.indexOf(document.activeElement); if (i < 0) return;
+      e.preventDefault(); const nx = bs[(i + (e.key === 'ArrowDown' ? 1 : bs.length - 1)) % bs.length]; nx.focus(); nx.click();
     });
-    el.querySelectorAll('[data-rm]').forEach((x) => x.addEventListener('click', () => {
-      const rp = b.reports.find((y) => y.id === x.dataset.rm);
-      UI.confirm('Delete saved report', `<p>Delete “${esc(rp.name)}”? Your transactions are not affected.</p>`, { danger: true, ok: 'Delete' }).then((ok) => ok && b.deleteReport(rp.id).then(() => { UI.toast('Saved report deleted.'); UI.render(); }));
-    }));
-    el.querySelectorAll('[data-rn]').forEach((x) => x.addEventListener('click', () => {
-      const rp = b.reports.find((y) => y.id === x.dataset.rn);
-      UI.prompt('Rename saved report', 'Name', rp.name, { ok: 'Rename' }).then((n) => n && b.saveReport(Object.assign({}, rp, { name: n })).then(() => UI.render(), UI.error));
-    }));
+    flt.addEventListener('input', draw);
+    el.querySelector('#rp-workbook').addEventListener('click', () => UI.exportWorkbook());
+    draw();
   };
 
   /* ---------- Export financial workbook (one .xlsx for this company) ---------- */
@@ -162,7 +217,7 @@
     if (def.statement) return UI.renderStatementPage(el, key, r.params);
     const p = Object.assign({}, r.params);
     const ranges = UI.ranges();
-    p.range = p.range || (def.kind === 'range' ? UI.defaultRange('fyToDate') : '');
+    p.range = p.range || (def.kind === 'range' ? (def.range || UI.defaultRange('fyToDate')) : '');
     if (def.kind === 'range' && p.range !== 'custom' && ranges[p.range]) { p.from = ranges[p.range][1]; p.to = ranges[p.range][2]; }
     if (def.kind === 'range' && (!p.from || !p.to)) { p.from = ranges.fyToDate[1]; p.to = ranges.fyToDate[2]; }
     if (def.kind === 'asof') p.asOf = p.asOf || (UI.period() ? UI.period().to : UI.workDate());
@@ -174,10 +229,13 @@
     const ms = Math.round(performance.now() - t0);
     const period = def.kind === 'range' ? (p.range === 'all' ? 'All dates' : U.fmtDate(p.from) + ' – ' + U.fmtDate(p.to)) : def.kind === 'year' ? 'January – December ' + p.year : 'As of ' + U.fmtDate(p.asOf);
     const years = (() => { const ys = {}; b.transactions.forEach((t) => { ys[t.date.slice(0, 4)] = 1; }); ys[U.today().slice(0, 4)] = 1; ys[p.year || U.today().slice(0, 4)] = 1; return Object.keys(ys).sort().reverse(); })();
+    const savedView = p.saved ? b.reports.find((x) => x.id === p.saved && !x.deleted && x.report === key) : null;
+    const favEntry = Cat.ENTRIES.find((e) => e.target.r === key && !e.target.p && e.status === 'report');
+    const isFav = !!favEntry && UI.reportFavs().indexOf(favEntry.id) >= 0;
     const tkey = 'report:' + key + (def.cols ? ':' + (p.columns || 'total') : '') + (def.compare ? ':' + (p.compare || 'none') : '');
     el.innerHTML = `<div class="page report-page fill">
-      <div class="page-head no-print"><div><a href="#/reports" class="back">Reports</a><h1>${esc(def.title)}</h1></div>
-        <div class="actions">${def.kind === 'year' ? '<a class="btn" href="#/1099">1099 setup</a>' : ''}${def.fields ? '<button type="button" class="btn" id="rp-fields" data-testid="rp-fields">Fields</button>' : UI.columnsButton(tkey)}<button class="btn" id="rp-iif" data-testid="rp-iif" aria-pressed="false" title="Pick entries and download them for QuickBooks Desktop">.iif</button><button class="btn" data-x="csv">CSV</button><button class="btn" data-x="xlsx" data-key="e">Excel</button><button class="btn" data-x="pdf">PDF</button><button class="btn primary" data-print data-key="p">Print</button></div></div>
+      <div class="page-head no-print"><div><a href="#/reports" class="back">Reports</a><h1>${esc(savedView ? savedView.name : def.title)}</h1></div>
+        <div class="actions">${favEntry ? `<button type="button" class="btn rc-star${isFav ? ' on' : ''}" id="rp-fav" data-testid="rp-fav" aria-pressed="${isFav}" title="${isFav ? 'Remove from favorites' : 'Add to favorites'}">${isFav ? '★' : '☆'}<span class="sr-only"> Favorite</span></button>` : ''}<button type="button" class="btn" id="rp-saveview" data-testid="rp-saveview" title="Save these settings under a name in My reports">${savedView ? 'Save' : 'Save view'}</button>${def.kind === 'year' ? '<a class="btn" href="#/1099">1099 setup</a>' : ''}${def.fields ? '<button type="button" class="btn" id="rp-fields" data-testid="rp-fields">Fields</button>' : UI.columnsButton(tkey)}<button class="btn" id="rp-iif" data-testid="rp-iif" aria-pressed="false" title="Pick entries and download them for QuickBooks Desktop">.iif</button><button class="btn" data-x="csv">CSV</button><button class="btn" data-x="xlsx" data-key="e">Excel</button><button class="btn" data-x="pdf">PDF</button><button class="btn primary" data-print data-key="p">Print</button></div></div>
       <form class="toolbar wrap no-print" id="rp-form">
         ${def.kind === 'range' ? `<label>Period ${UI.rangeSelect('rp-range', p.range)}</label>
           <label>From <input type="date" id="rp-from" value="${esc(p.from)}"></label><label>To <input type="date" id="rp-to" value="${esc(p.to)}"></label>` : def.kind === 'year' ? `<label>Tax year <select id="rp-year">${years.map((y) => `<option${y === p.year ? ' selected' : ''}>${y}</option>`).join('')}</select></label>
@@ -207,7 +265,8 @@
       e.preventDefault();
       const v = (id) => { const x = el.querySelector(id); return x ? (x.type === 'checkbox' ? (x.checked ? '1' : '') : x.value) : undefined; };
       const q = { range: v('#rp-range'), from: v('#rp-range') === 'custom' ? v('#rp-from') : undefined, to: v('#rp-range') === 'custom' ? v('#rp-to') : undefined, asOf: v('#rp-asof'), basis: v('#rp-basis'), columns: v('#rp-cols'), compare: v('#rp-cmp'), account: v('#rp-acc'), detail: v('#rp-detail'), year: v('#rp-year'), thr: v('#rp-thr'), class: v('#rp-class'), contact: p.contact };
-      (def.keep || []).forEach((k) => { if (p[k]) q[k] = p[k]; });   // the report's own context (e.g. which statement line) survives a re-run
+      (def.keep || []).forEach((k) => { if (p[k]) q[k] = p[k]; });
+      if (savedView) q.saved = savedView.id;   // the report's own context (e.g. which statement line) survives a re-run
       el.querySelectorAll('[data-rp]').forEach((x) => { q[x.dataset.rp] = x.value; });   // the report's own toolbar fields
       if (q.range === 'custom' && (!U.isDate(q.from) || !U.isDate(q.to) || q.from > q.to)) return UI.toast('Enter a valid date range.', 'error');
       UI.go('#/report/' + key + '?' + UI.qs(q));
@@ -224,6 +283,15 @@
       basis: def.basis ? { value: p.basis, options: [['accrual', 'Accrual'], ['cash', 'Cash']], apply: (v) => rerun({ basis: v }) } : null,
       detail: def.detail ? { on: p.detail === '1', apply: () => rerun({ detail: p.detail === '1' ? '' : '1' }) } : (el.querySelector('article.report details') ? { on: !![...el.querySelectorAll('article.report details')].every((d) => d.open), apply: () => { const ds = [...el.querySelectorAll('article.report details')], open = !ds.every((d) => d.open); ds.forEach((d) => { d.open = open; }); UI.keys.renderPanel(); } } : null),
       account: def.account ? { value: p.account || '', options: [['', 'All accounts']].concat(b.sortedAccounts((a) => a.active !== false).map((a) => [a.id, b.accountLabel(a.id)])), apply: (v) => rerun({ account: v }) } : null };
+    UI.noteRecentReport(location.hash, savedView ? savedView.name : def.title);
+    const fb = el.querySelector('#rp-fav'); if (fb) fb.addEventListener('click', () => { const on = UI.toggleReportFav(favEntry.id); UI.toast(on ? 'Added to favorites.' : 'Removed from favorites.'); UI.render(); });
+    // Save view: the report's settings (not its figures) under a name in My reports; dates that follow a named range stay relative
+    el.querySelector('#rp-saveview').addEventListener('click', () => {
+      const params = {}; Object.keys(r.params || {}).forEach((k) => { if (k !== 'saved' && r.params[k] !== '' && r.params[k] !== undefined) params[k] = r.params[k]; });
+      el.querySelectorAll('[data-rp]').forEach((x) => { if (x.value !== '') params[x.dataset.rp] = x.value; });
+      if (savedView) return b.saveReport(Object.assign({}, savedView, { params })).then(() => UI.toast('Saved “' + savedView.name + '”.'), UI.error);
+      UI.prompt('Save view', 'Name', def.title + ' (' + period + ')', { ok: 'Save' }).then((n) => n && b.saveReport({ name: n, report: key, params }).then((x) => { UI.toast('Saved to My reports.'); UI.go('#/report/' + key + '?' + UI.qs(Object.assign({}, params, { saved: x.id }))); }, UI.error));
+    });
     const pb = el.querySelector('[data-print]'); if (pb) pb.addEventListener('click', () => window.print());
     el.querySelectorAll('[data-x]').forEach((btn) => btn.addEventListener('click', () => {
       const header = [[{ v: b.company.name, bold: true }], [{ v: out.title || def.title, bold: true }], [period + (def.basis ? ' · ' + p.basis + ' basis' : '')], []];

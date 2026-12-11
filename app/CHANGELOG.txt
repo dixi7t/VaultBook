@@ -1,6 +1,37 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.69.0  (2026-12-11)  Reports Center: reports by business area, 25 new reports
+-------------------------------------------------------------------------------
+  * New: Display > Reports is now a Reports Center. Reports are grouped by
+    business area (Financial Statements, Accounts & Ledger, Sales &
+    Customers, Purchases & Vendors, Expenses, Banking & Cash,
+    Profitability, Fixed Assets, Inventory, Sales Tax, Payroll & 1099,
+    Income Tax, Budgets & Planning, Lists). One search box finds any
+    report by name, other name or number. Star a report to add it to
+    Favorites; recently opened reports are listed. My reports keeps your
+    saved views, and "Save view" on any report saves its options.
+  * The Gateway's Display More Reports menu lists the same business areas.
+  * New reports: Statement of Cash Flows (direct method), Changes in
+    Equity, Retained Earnings, Comparative / Adjusted / Post-Closing Trial
+    Balance, Book-to-Tax Reconciliation, Schedule L, Schedule M-1,
+    Schedule M-2, 1099 Reconciliation, Tax Mapping Exceptions, Unreconciled
+    Accounts, Outstanding Checks and Deposits, Cash Position, Daily Cash,
+    Suspense / Uncategorized, Unusual Transactions, Possible Duplicates,
+    Negative Balances, Missing Documents, Audit Trail, Depreciation
+    Schedule, Fixed Asset Roll-forward, Working Capital and Financial
+    Ratios. Each shows checks that prove it ties to the balance sheet,
+    trial balance or cash flow statement.
+  * Many catalog reports open an existing report with ready-made options
+    (for example Comparative P&L) or a Custom report builder preset, so
+    every number still comes from the one ledger calculation.
+  * Reports that need data VaultBook does not keep yet (consolidation,
+    foreign currency, notes, OCI, restricted cash, tax adjustment register,
+    break-even, three-statement forecast, profit by product) are listed as
+    Planned with the reason. Nothing is shown as built that is not.
+  * Settings > Tax lines: new Schedule L mapping for balance-sheet
+    accounts. No data format change.
+
 1.68.0  (2026-12-10)  Open a QuickBooks Desktop company file (.qbw)
 -------------------------------------------------------------------------------
   * New: drop the QuickBooks Desktop company file itself (.qbw) and VaultBook

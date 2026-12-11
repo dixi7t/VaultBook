@@ -46,9 +46,9 @@ async def main():
         check('cmp=inc' in await ev('location.hash'), 'Alt+C adds % of income', await ev('location.hash'))
         await key('Control+b'); await ev("(() => { const x = [...document.querySelectorAll('.ch-opt input')].find(i => i.value === 'cash'); x.focus(); x.checked = true; })()"); await key('Enter', 800)
         check('basis=cash' in await ev('location.hash'), 'Ctrl+B changes the basis')
-        await go('#/gateway?m=reports')
+        await go('#/gateway?m=rc_fs')   # 1.69: Display More Reports › Financial Statements
         items = await ev("[...document.querySelectorAll('.gw-item')].map(x => x.textContent.trim())")
-        check(not any(x.startswith('Profit and Loss ') for x in items) and 'Balance Sheet Comparison' not in items and 'Profit and Loss' in items, 'One Profit and Loss and one Balance Sheet in Display More Reports')
+        check(not any(x.startswith('Profit and Loss ') for x in items) and 'Balance Sheet Comparison' not in items and 'Profit & Loss Statement' in items and 'Balance Sheet' in items, 'Financial Statements area: one Profit & Loss and one Balance Sheet (old alias names hidden)', items)
         await go('#/report/pnlmonth', 900); check('by=month' in await ev('location.hash'), 'Old links to P&L by Month still work')
 
         await go('#/vreg/sales?range=all')

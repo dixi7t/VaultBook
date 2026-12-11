@@ -1002,6 +1002,25 @@ show a green check when they tie out, or a red warning if not.
 On screen, very long ledgers show the first 5,000-6,000 lines; CSV and Excel
 exports always contain every line.
 
+REPORTS CENTER (Display > Reports, or the Gateway's Display More Reports)
+Reports are grouped by business area on the left: Financial Statements,
+Accounts & Ledger, Sales & Customers, Purchases & Vendors, Expenses, Banking
+& Cash, Profitability, Fixed Assets, Inventory, Sales Tax, Payroll & 1099,
+Income Tax, Budgets & Planning and Lists. Use Up/Down on the list of areas.
+- Search: type in the box to search every area by name, other name or number.
+- Favorites: press the star beside a report (or on an open report). Your
+  favorites and recently opened reports are kept for each company.
+- My reports: on any report, set the options and press "Save view".
+- "View of ..." means the report opens an existing report with options set;
+  "Custom report builder view" opens the builder with columns and filters set.
+- Planned: reports that need data VaultBook does not keep yet. Open the
+  Planned list in an area to see why.
+- Income Tax area: Book-to-Tax Reconciliation, Schedule L, M-1 and M-2 use the
+  tax form and tax lines in Settings > Tax lines. Map balance-sheet accounts
+  to Schedule L lines in the new "Schedule L" table there; unmapped accounts
+  follow their account type and are listed in Tax Mapping Exceptions.
+- Every new report shows checks (green when it ties out, red when not).
+
 COMPARE COLUMNS (Profit and Loss "Compare to")
 Previous year, previous period, month-to-date (MTD), quarter-to-date (QTD,
 fiscal quarters), year-to-date (YTD) and previous year-to-date, plus $ change,

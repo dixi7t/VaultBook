@@ -36,8 +36,8 @@ async def main():
         }""")
         base = '#/report/paydays?range=custom&from=2026-01-01&to=2026-03-31&upto=2026-03-31'
 
-        await go('#/reports'); await pg.wait_for_selector('.report-links')
-        check(await pg.locator('.report-links a[href="#/report/paydays"]').count() == 1, 'Invoice Payment Days is in the Reports list (Management (MIS))')
+        await go('#/reports?cat=sales'); await pg.wait_for_selector('.report-links')
+        check(await pg.locator('.report-links a[href="#/report/paydays"]').count() == 1, 'Invoice Payment Days is in the Reports Center under Sales & Customers')
 
         # 1.29.1 drill-down is the standard view: customers, each opening to its invoices (one level, payments on the invoice row)
         await go(base); await pg.wait_for_selector('[data-testid=pd-table].pd-tree')
@@ -62,7 +62,7 @@ async def main():
         row = await ev("[...document.querySelectorAll('[data-testid=pd-table] tbody tr')].find(r => r.textContent.includes('ACME')).innerText")
         check('37.5' in row and '38.7' in row and '50%' in row, 'ACME: avg 37.5, weighted 38.7, 50% on time', row)
 
-        await pg.click('[data-testid=pd-table] a:has-text("ACME Imaging")'); await pg.wait_for_function("location.hash.includes('view=invoice')"); await pg.wait_for_selector('[data-testid=pd-table]')
+        await pg.click('[data-testid=pd-table] a:has-text("ACME Imaging")'); await pg.wait_for_function("location.hash.includes('view=invoice')"); await pg.wait_for_function("(document.querySelector('[data-testid=pd-table] thead') || {}).textContent && /Invoice no/i.test(document.querySelector('[data-testid=pd-table] thead').textContent)")
         txt = await pg.inner_text('[data-testid=pd-table]')
         check('A2' in txt and 'B1' not in txt and 'Partly' not in txt and '60' in txt and 'Open' in txt, "Clicking a customer opens its invoices with days to pay and status", txt[:300])
 
@@ -73,7 +73,7 @@ async def main():
         await go(base + '&view=invoice&status=open'); await pg.wait_for_selector('[data-testid=pd-table]')
         check(await pg.locator('[data-testid=pd-table] tbody tr:not(.grand)').count() == 1, 'Status filter: not paid')
         await pg.select_option('#pd-status', ''); await pg.click('#rp-form button[type=submit]'); await pg.wait_for_function("!location.hash.includes('status=open')")
-        await pg.wait_for_selector('[data-testid=pd-table]')
+        await pg.wait_for_function("document.querySelectorAll('[data-testid=pd-table] tbody tr:not(.grand)').length === 4", timeout=5000)
         check(await pg.locator('[data-testid=pd-table] tbody tr:not(.grand)').count() == 4, 'Toolbar Run report applies the change')
 
         # Fields: remove Due date, move Days to pay to the front
