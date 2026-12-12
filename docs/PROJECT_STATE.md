@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.78.1: Reclassify in the right-click menu, on main 1.78.0 with PRs 15 and 16 merged; data format 8 unchanged)
+- Last update: 2026-12-11 (app 1.79.0 on branch claude/project-thread-g9972a: Explorer-style row selection; main is 1.78.1; data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -653,3 +653,11 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: reclass_pick_ui 17/17 three runs in a row; ctxmenu_ui 26/26; bulkdelete_ui 21/21; Node 354/354; e2e 192/192; build --check OK.
 - Status: PASS in automation; NEEDS VERIFICATION by the user.
 - Next action: user tries right-click > Reclassify on a real company.
+
+## 1.79.0 checkpoint (2026-12-11) — Explorer-style row selection
+- Branch `claude/project-thread-g9972a` on main 1.78.1 (04a3588).
+- Change: click, Ctrl+click, Shift+click, Ctrl+A, Shift+arrows, Esc on every transaction row; highlight; bottom bar (Reclassify, Delete, Clear); right-click acts on the selection; double-click/Enter opens; Reclassify mode and the Transactions list boxes follow the selection. DEC-061.
+- Files: new `app/js/ui-rowsel.js`, `app/tests/dev/rowsel_ui.py`; changed `app/js/ui-ctxmenu.js`, `app/js/ui-reclass-pick.js` (`many`, seeding), `app/js/ui-bulk.js` (`_paint`), `app/css/studio.css`, `app/index.src.html` (+ rebuilt bundles), `app/js/schema.js` (1.79.0), `app/tests/dev/txdetail_ui.py` (click selects, double-click opens), CHANGELOG, USER_GUIDE, DECISIONS, RESUME.
+- Tests: Node 354/354; rowsel_ui 20/20; ctxmenu_ui 26/26; bulkdelete_ui 21/21; reclass_pick_ui 17/17; customize_ui 23/23; txdetail_ui 25/25; e2e 191/192 (manifest CORS console message under this container's Chromium, same on main); build-site --check up to date.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user tries the selection on a real company.
