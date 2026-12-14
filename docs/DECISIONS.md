@@ -566,6 +566,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: all Reports Center reports with transaction rows, account registers. DATA_VERSION stays 8 (history records gain optional contactId and source).
 - Verification needed: user review on a real company. Right-click menu hook waits for PR 15.
 
+### DEC-062 — Saved and favorite reports as toolbar buttons, stored as tokens
+- Date: 2026-12-14
+- Status: Accepted (user asked that a report saved in a custom format can also move to the top bar)
+- Context: the toolbar (1.71) held fixed screen links (`toolbarItems` pref, a list of hrefs). Memorized reports (`book.reports`) carry their customization in `params`; favorites are Reports Center catalog ids (`reportFavs:<company>`).
+- Decision: the toolbar list also accepts `rep:<saved report id>` and `fav:<catalog id>`, resolved when drawn to the report's current name and link (`UI.savedReportHref`, `UI.reportEntryHref`). Add to toolbar on reports, My reports, Favorites and saved statements; the Customize dialog lists them in groups. A token the open company cannot resolve is kept but not drawn, so switching companies does not lose it. Deleting a saved report removes its token.
+- Alternatives considered: store the report's link (rejected: a re-save or rename would leave the button stale); a per-company toolbar (rejected: larger change to a shared pref).
+- Risks: the toolbar pref is browser-wide; a token from a deleted company stays hidden in the list (harmless). Presentation only; no ledger reads or writes.
+- Impact on requirements/tasks: toolbar, Reports Center, report pages. No schema change (DATA_VERSION 8).
+- Verification needed: user review.
+
 ### DEC-061 — Explorer-style row selection; one click on a transaction row selects, double-click opens
 - Date: 2026-12-11
 - Status: Accepted (user asked for Ctrl+click multi-select "like Windows Explorer" on reports and ledgers)

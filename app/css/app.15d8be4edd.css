@@ -2974,6 +2974,12 @@ table.dc-inbox td.dc-name { width: 13rem; } table.dc-inbox td.dc-name a { displa
 .tb-grip { color: var(--text-3); letter-spacing: -2px; font-size: .8rem; user-select: none; }
 .tb-name { flex: 1; min-width: 0; }
 .tb-div .tb-name { color: var(--text-3); font-style: italic; }
+.tb-kind { margin-left: .4rem; font-size: .72rem; color: var(--text-3); }
+.tbar a.tb-rep span { max-width: 9.5rem; overflow: hidden; text-overflow: ellipsis; }
+.tbar a.tb-rep svg { color: var(--accent); }
+.rc-list .rc-item .rc-tb, .actions-cell .rc-tb { white-space: nowrap; }
+.rc-item .rc-tb { align-self: center; margin-left: auto; }
+.rc-tb.on, #rp-toolbar.on { color: var(--accent-strong); }
 .tb-divline { display: inline-block; width: 18px; height: 0; border-top: 1px dashed var(--line-strong); }
 .tb-add { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .tb-add select { flex: 1; min-width: 180px; }   /* View › Hide the toolbar */   /* phones keep the slide-in side menu */

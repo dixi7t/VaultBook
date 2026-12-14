@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.79.0 on branch claude/project-thread-g9972a: Explorer-style row selection; main is 1.78.1; data format 8 unchanged)
+- Last update: 2026-12-14 (app 1.80.0 on branch claude/project-thread-cv97jk: saved and favorite reports on the toolbar; main is 1.79.0; data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -661,3 +661,11 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: Node 354/354; rowsel_ui 20/20; ctxmenu_ui 26/26; bulkdelete_ui 21/21; reclass_pick_ui 17/17; customize_ui 23/23; txdetail_ui 25/25; e2e 191/192 (manifest CORS console message under this container's Chromium, same on main); build-site --check up to date.
 - Status: PASS in automation; NEEDS VERIFICATION by the user.
 - Next action: user tries the selection on a real company.
+
+## 1.80.0 checkpoint (2026-12-14) — saved and favorite reports on the toolbar
+- Branch `claude/project-thread-cv97jk` on main 1.79.0 (43e268c).
+- Change: toolbar list accepts `rep:<saved report id>` / `fav:<catalog id>`; Add to toolbar on report pages, My reports, Favorites and saved statements (More menu / Classic bar); Customize the toolbar groups Screens / My reports / Favorite reports; rename follows, delete removes; other companies hide the button. DEC-062.
+- Files: `app/js/ui-menubar.js`, `app/js/ui-reports.js`, `app/js/ui-statements.js`, `app/css/studio.css`, `app/js/schema.js` (1.80.0), new `app/tests/dev/toolbar_reports_ui.py`, rebuilt bundles, CHANGELOG, USER_GUIDE, DECISIONS, RESUME.
+- Tests: Node 354/354; toolbar_reports_ui 24/24; toolbar_ui 17/17; menubar_ui 17/17; customize_ui 23/23; txdetail_ui 25/25; reportcenter_ui 42/42; e2e 192/192; build-site --check up to date.
+- Status: PASS in automation; NEEDS VERIFICATION by the user.
+- Next action: user adds a memorized report to the toolbar on a real company.

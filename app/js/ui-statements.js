@@ -81,6 +81,9 @@
     } catch (e) { console.error(e); el.innerHTML = UI.page(TITLES[key], '', `<div class="banner danger">${esc(e.message)}</div>`); return; }
     const ms = Math.round(performance.now() - t0);
     const title = p.title || (saved ? saved.name : TITLES[key]);
+    // 1.80: a saved statement can be a button on the top toolbar (opens with its customization)
+    const tbItem = (role) => { if (!saved || !UI.toggleToolbarItem) return ''; const on = UI.onToolbar(UI.toolbarToken('rep', saved.id));
+      return `<button type="button" ${role ? 'role="menuitem"' : 'class="qb-btn"'} data-more="toolbar" data-testid="st-toolbar" aria-pressed="${on}">${on ? 'Remove from the toolbar' : 'Add to the toolbar'}</button>`; };
     const ranges = UI.ranges();
     const v = view();
     const vbudget = kind === 'bva' ? st.budget : null;
@@ -119,7 +122,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
           </div>
 ` : `          <button type="button" class="qb-btn" id="st-customize" data-key="u">Customize Report</button>
           <button type="button" class="qb-btn" data-more="note">${p.note ? 'Edit Comment' : 'Comment on Report'}</button>
-          <button type="button" class="qb-btn" id="st-save" data-key="s">${saved ? 'Save' : 'Memorize'}</button>
+          <button type="button" class="qb-btn" id="st-save" data-key="s">${saved ? 'Save' : 'Memorize'}</button>${saved ? tbItem('') : ''}
           <span class="qb-sep"></span>
           <button type="button" class="qb-btn" id="st-print" data-key="p">Print</button>
           <div class="sb-tools">
@@ -140,7 +143,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
                 <button type="button" role="menuitem" data-coll="expand">Expand all rows</button><button type="button" role="menuitem" data-coll="lv2">Show two levels</button><button type="button" role="menuitem" data-coll="collapse">Collapse all rows</button>
               </div></div>
             <div class="menu-wrap"><button type="button" class="icon-btn" id="st-more" aria-haspopup="menu" aria-expanded="false" title="More" aria-label="More">${icon('<circle cx="10" cy="4.5" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="10" cy="15.5" r="1.5"/>')}</button>
-              <div class="menu" role="menu" hidden><button type="button" role="menuitem" data-more="saveas">Save as new report…</button>${saved ? '<button type="button" role="menuitem" data-more="rename">Rename saved report…</button>' : ''}<button type="button" role="menuitem" data-more="reset">Reset customizations</button>${modern ? `<hr><button type="button" role="menuitem" data-more="note">${p.note ? 'Edit comment' : 'Comment on report'}</button><button type="button" role="menuitem" id="st-hdr" aria-pressed="${v.hdr === 'none'}">${v.hdr === 'none' ? 'Show header' : 'Hide header'}</button><button type="button" role="menuitem" id="st-rows">Collapse rows</button><button type="button" role="menuitem" id="st-refresh">Refresh</button>` : ''}<hr><button type="button" role="menuitem" data-more="layout" data-testid="st-layout">${modern ? 'Classic layout (QuickBooks Desktop toolbar)' : 'Modern layout (slim bar and Customize panel)'}</button></div></div>
+              <div class="menu" role="menu" hidden><button type="button" role="menuitem" data-more="saveas">Save as new report…</button>${saved ? '<button type="button" role="menuitem" data-more="rename">Rename saved report…</button>' + tbItem('menuitem') : ''}<button type="button" role="menuitem" data-more="reset">Reset customizations</button>${modern ? `<hr><button type="button" role="menuitem" data-more="note">${p.note ? 'Edit comment' : 'Comment on report'}</button><button type="button" role="menuitem" id="st-hdr" aria-pressed="${v.hdr === 'none'}">${v.hdr === 'none' ? 'Show header' : 'Hide header'}</button><button type="button" role="menuitem" id="st-rows">Collapse rows</button><button type="button" role="menuitem" id="st-refresh">Refresh</button>` : ''}<hr><button type="button" role="menuitem" data-more="layout" data-testid="st-layout">${modern ? 'Classic layout (QuickBooks Desktop toolbar)' : 'Modern layout (slim bar and Customize panel)'}</button></div></div>
           </div>
           <button type="button" class="icon-btn" id="st-focus" aria-pressed="${!!UI._stmtFocus}" title="${UI._stmtFocus ? 'Exit full screen (Esc)' : 'Full screen: hide menus and give the report the whole window'}" aria-label="Full screen report">${icon(UI._stmtFocus ? '<path d="M8 3v5H3M12 3v5h5M8 17v-5H3M12 17v-5h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' : '<path d="M3 8V3h5M17 8V3h-5M3 12v5h5M17 12v5h-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>')}</button>
           <button type="button" class="icon-btn sb-collapse" id="st-collapse" aria-expanded="${!v.headCollapsed}" aria-controls="st-form" title="${v.headCollapsed ? 'Show report options' : 'Hide report options'}" aria-label="${v.headCollapsed ? 'Show report options' : 'Hide report options'}">${icon('<path d="M5 12.5l5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>')}</button>
@@ -321,6 +324,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       if (a === 'note') UI.modal({ title: p.note ? 'Edit note' : 'Add note', html: `<label class="field"><span>Note (shown under the report and printed)</span><textarea id="st-note" rows="4" maxlength="1000">${esc(p.note || '')}</textarea></label>`,
         actions: [{ label: 'Cancel', value: null }, { label: 'Apply', primary: true, collect: (m) => m.querySelector('#st-note').value }] }).then((n) => { if (n !== null) nav({ note: n.trim() }); });
       if (a === 'layout') { OB.prefs.set('reportLayout', modern ? 'classic' : 'modern'); UI.render(); return; }
+      if (a === 'toolbar') { const on = UI.toggleToolbarItem(UI.toolbarToken('rep', saved.id)); UI.toast(on ? 'Added to the toolbar.' : 'Removed from the toolbar.'); UI.render(); return; }
       if (a === 'reset') UI.go('#/report/' + key + (saved ? '?saved=' + encodeURIComponent(saved.id) : ''));
     }));
     el.querySelector('#st-save').addEventListener('click', () => saveAs(key, p, saved));
