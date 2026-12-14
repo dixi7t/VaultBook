@@ -351,6 +351,12 @@ MENU BAR AND TOOLBAR (1.51)
 - Keyboard: Tab to the bar, Down opens a menu, Left and Right move between
   menus, Esc closes.
 - The icon toolbar under it opens the most used screens.
+- Reports on the toolbar (1.80): on a report, press Add to toolbar. A
+  report you have not saved is memorized under a name first, so the
+  button opens it with every customization (dates, Total by, Sort by,
+  filters, header, fonts). Reports > My reports and Favorites have the
+  same button on each row, and Customize the toolbar lists your saved and
+  favorite reports under Add a button. Right-click a button to remove it.
 - View > Show the side menu brings back the old side menu (Ctrl+\).
 - File > Import, Export and Print are the old O, X and P menus.
 - A company opens on Home. View > Gateway opens the keyboard menu.

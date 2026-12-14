@@ -112,15 +112,34 @@
   const DEFAULT_TOOLS = ['#/dashboard', '#/calendar', DIV, '#/customers', '#/vendors', '#/payroll', DIV, '#/bankfeed', '#/reports', '#/reconcile', '#/close', DIV,
     '#/paste', '#/docs', '#/snapshot', DIV, '#/qbsend?tab=date', '#/settings?tab=backup'];
   const byHref = (h) => CATALOG.find((c) => c[1] === h);
+  /* 1.80: reports the person saved can be buttons too. 'rep:<id>' is a memorized report (My reports: its customization
+   * rides in its link), 'fav:<id>' a favorite from the Reports Center. Saved reports belong to one company, so a token
+   * another company cannot open stays in the list but shows no button there. */
+  const REP_ICON = '<path d="M5.5 2.8h6l3.5 3.5v10.9h-9.5z"/><path d="M8 13.5v-2.5M10.3 13.5V9M12.6 13.5v-3.5"/>';
+  const FAV_ICON = '<path d="M10 3.2l2 4.3 4.6.5-3.4 3.1 1 4.6L10 13.4l-4.2 2.3 1-4.6-3.4-3.1 4.6-.5z"/>';
+  const DYN = /^(rep|fav):./;
+  /** [label, href, icon, sub-label] for a toolbar entry, or null when this company has no such shortcut. */
+  const resolve = (h) => {
+    if (!DYN.test(h)) return byHref(h) || null;
+    const b = UI.book; if (!b || !b.reports) return null;
+    const id = h.slice(4);
+    if (h[0] === 'r') {
+      const x = b.reports.find((y) => y.id === id && !y.deleted);
+      return x && UI.savedReportHref ? [x.name, UI.savedReportHref(x), REP_ICON, 'Saved report'] : null;
+    }
+    const e = UI.reportEntries && UI.reportEntries().find((y) => y.id === id && y.status !== 'planned');
+    return e ? [e.title, UI.reportEntryHref(e), FAV_ICON, 'Favorite report'] : null;
+  };
   /* the saved choice, cleaned: unknown shortcuts and repeats dropped, no divider at either end or two in a row */
   const tidy = (list) => {
     const out = [];
-    (Array.isArray(list) ? list : []).forEach((h) => { if (h === DIV ? out.length && out[out.length - 1] !== DIV : byHref(h) && out.indexOf(h) < 0) out.push(h); });
+    (Array.isArray(list) ? list : []).forEach((h) => { if (typeof h !== 'string') return; if (h === DIV ? out.length && out[out.length - 1] !== DIV : (byHref(h) || DYN.test(h)) && out.indexOf(h) < 0) out.push(h); });
     while (out[out.length - 1] === DIV) out.pop();
     return out;
   };
   const toolList = () => { const v = OB.prefs.get('toolbarItems'); return Array.isArray(v) ? tidy(v) : DEFAULT_TOOLS.slice(); };
   const iconFor = (c) => {
+    if (c[3]) return `<svg viewBox="0 0 20 20" aria-hidden="true">${c[2]}</svg>`;
     const h = c[1], q = (sel) => document.querySelector('#sidebar a[href' + sel + '] svg');
     const s = q('="' + h + '"') || q('="' + h.split('?')[0] + '"') || q('^="' + h.split('?')[0] + '?"');   // the side link may open another tab of the same screen
     return s ? s.outerHTML : `<svg viewBox="0 0 20 20" aria-hidden="true">${c[2] || '<rect x="3.5" y="3.5" width="13" height="13" rx="2"/>'}</svg>`;
@@ -135,22 +154,46 @@
   tbEdit.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h7"/><path d="M15 12.5v5M12.5 15h5"/></svg>';
   tb.after(tbEdit);
   const name = (h) => h.slice(2).split(/[/?]/)[0];
-  const mark = () => { const cur = location.hash || '#/dashboard', n = name(cur); tb.querySelectorAll('a').forEach((a) => { const h = a.getAttribute('href'); if (/^#\/txn\//.test(h) ? cur === h : name(h) === n) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
+  const savedOf = (h) => { const m = /[?&]saved=([^&]*)/.exec(h); return m ? decodeURIComponent(m[1]) : ''; };
+  /* a report button lights up on its own report only (a saved one on its saved view), other buttons on their screen */
+  const isCur = (h, cur) => {
+    if (/^#\/txn\//.test(h)) return cur === h;
+    if (/^#\/(report|builder|designer)\//.test(h)) { const s = savedOf(h); return cur.split('?')[0] === h.split('?')[0] && savedOf(cur) === s && (s || !savedOf(cur)); }
+    return name(h) === name(cur);
+  };
+  const mark = () => { const cur = location.hash || '#/dashboard'; tb.querySelectorAll('a').forEach((a) => { if (isCur(a.getAttribute('href'), cur)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
   const drawTools = () => {
-    tb.innerHTML = toolList().map((h) => { if (h === DIV) return '<i aria-hidden="true"></i>'; const c = byHref(h); return `<a href="${esc(h)}" draggable="true">${iconFor(c)}<span>${esc(c[0])}</span></a>`; }).join('');
+    const items = toolList().map((h) => [h, h === DIV ? null : resolve(h)]).filter((x) => x[0] === DIV || x[1]);
+    const shown = items.filter((x, i) => x[0] !== DIV || (i > 0 && i < items.length - 1 && items[i - 1][0] !== DIV));   // a divider whose neighbour is not here (another company's report) goes too
+    tb.innerHTML = shown.map(([h, c]) => { if (h === DIV) return '<i aria-hidden="true"></i>';
+      return `<a href="${esc(c[1])}" data-h="${esc(h)}" draggable="true"${c[3] ? ` class="tb-rep" title="${esc(c[3] + ': ' + c[0])}"` : ''}>${iconFor(c)}<span>${esc(c[0])}</span></a>`; }).join('');
     mark();
   };
   const saveTools = (list) => { const t = tidy(list); OB.prefs.set('toolbarItems', JSON.stringify(t) === JSON.stringify(DEFAULT_TOOLS) ? null : t); drawTools(); };
   drawTools();
   window.addEventListener('hashchange', mark);
+  /* report buttons depend on the open company: draw again after each screen draws (a company opened or closed, a saved report renamed) */
+  let lastSig = '';
+  const origRender = UI.render;
+  const wrapped = function () {
+    const out = origRender.apply(this, arguments);
+    try { toolsAfterRender(); } catch (e) { console.error(e); }
+    return out;
+  };
+  Object.keys(origRender).forEach((k) => { wrapped[k] = origRender[k]; });
+  UI.render = wrapped;
+  function toolsAfterRender() {
+    const b = UI.book, sig = (b && b.company ? b.company.id : '') + ':' + (b && b.reports ? b.reports.map((x) => x.id + (x.deleted ? '-' : '') + x.name).join('|') : '') + ':' + JSON.stringify(OB.prefs.get('toolbarItems') || '');
+    if (sig !== lastSig) { lastSig = sig; drawTools(); } else mark();
+  }
 
   /* drag a button along the toolbar to move it; the editor does the same with the keyboard */
   let dragHref = null;
-  tb.addEventListener('dragstart', (e) => { const a = e.target.closest && e.target.closest('a'); if (!a) return; dragHref = a.getAttribute('href'); a.classList.add('tb-dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragHref); });
-  tb.addEventListener('dragover', (e) => { if (!dragHref) return; e.preventDefault(); const a = e.target.closest('a'); tb.querySelectorAll('.tb-drop').forEach((x) => { if (x !== a) x.classList.remove('tb-drop'); }); if (a && a.getAttribute('href') !== dragHref) a.classList.add('tb-drop'); });
+  tb.addEventListener('dragstart', (e) => { const a = e.target.closest && e.target.closest('a'); if (!a) return; dragHref = a.dataset.h; a.classList.add('tb-dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragHref); });
+  tb.addEventListener('dragover', (e) => { if (!dragHref) return; e.preventDefault(); const a = e.target.closest('a'); tb.querySelectorAll('.tb-drop').forEach((x) => { if (x !== a) x.classList.remove('tb-drop'); }); if (a && a.dataset.h !== dragHref) a.classList.add('tb-drop'); });
   tb.addEventListener('drop', (e) => {
     if (!dragHref) return; e.preventDefault();
-    const a = e.target.closest('a'), to = a && a.getAttribute('href'), list = toolList();
+    const a = e.target.closest('a'), to = a && a.dataset.h, list = toolList();
     if (to && to !== dragHref) {
       const from = list.indexOf(dragHref); list.splice(from, 1);
       const r = a.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
@@ -162,7 +205,7 @@
   /* right-click a button: remove it, or open the editor */
   const tbMenu = (x, y, href) => {
     document.querySelectorAll('.tb-ctx').forEach((n) => n.remove());
-    const c = href && byHref(href), m = document.createElement('div');
+    const c = href && resolve(href), m = document.createElement('div');
     m.className = 'tb-ctx mb-menu'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Toolbar');
     m.innerHTML = (c ? `<button type="button" role="menuitem" data-k="remove"><span>Remove “${esc(c[0])}” from the toolbar</span></button>` : '')
       + '<button type="button" role="menuitem" data-k="edit"><span>Customize the toolbar…</span></button><button type="button" role="menuitem" data-k="reset"><span>Reset the toolbar to default</span></button>'
@@ -183,13 +226,14 @@
     });
     const f = m.querySelector('[role=menuitem]'); if (f) f.focus();
   };
-  tb.addEventListener('contextmenu', (e) => { e.preventDefault(); const a = e.target.closest('a'); tbMenu(e.clientX, e.clientY, a && a.getAttribute('href')); });
+  tb.addEventListener('contextmenu', (e) => { e.preventDefault(); const a = e.target.closest('a'); tbMenu(e.clientX, e.clientY, a && a.dataset.h); });
   tbEdit.addEventListener('click', () => customizeTools());
 
   /* the editor: the buttons in order (drag, or ↑ ↓ to move, × to remove), a list to add from, a divider, and Reset */
   function customizeTools() {
-    const row = (h) => { const c = h === DIV ? null : byHref(h), label = c ? c[0] : 'Divider';
-      return `<li class="tb-row${c ? '' : ' tb-div'}" data-h="${esc(h)}" draggable="true"><span class="tb-grip" aria-hidden="true">⋮⋮</span>${c ? iconFor(c) : '<span class="tb-divline" aria-hidden="true"></span>'}<span class="tb-name">${esc(label)}</span>
+    const row = (h) => { const c = h === DIV ? null : resolve(h), label = c ? c[0] : 'Divider';
+      if (h !== DIV && !c) return `<li data-h="${esc(h)}" hidden></li>`;   // another company's saved report: kept, not shown
+      return `<li class="tb-row${c ? '' : ' tb-div'}${c && c[3] ? ' tb-rep' : ''}" data-h="${esc(h)}" draggable="true"><span class="tb-grip" aria-hidden="true">⋮⋮</span>${c ? iconFor(c) : '<span class="tb-divline" aria-hidden="true"></span>'}<span class="tb-name">${esc(label)}${c && c[3] ? ` <span class="tb-kind">${esc(c[3])}</span>` : ''}</span>
         <button type="button" class="btn small ghost" data-mv="-1" aria-label="Move ${esc(label)} up (left on the toolbar)">↑</button><button type="button" class="btn small ghost" data-mv="1" aria-label="Move ${esc(label)} down (right on the toolbar)">↓</button>
         <button type="button" class="btn small ghost" data-rm aria-label="Remove ${esc(label)}">×</button></li>`; };
     const html = `<p class="muted small">Pick the buttons for the toolbar. Drag a row (or use ↑ ↓) to change the order; the top of the list is the left of the toolbar. You can also drag buttons on the toolbar itself, or right-click one to remove it.</p>
@@ -201,8 +245,13 @@
       const list = m.querySelector('#tb-list'), pick = m.querySelector('#tb-pick');
       const cur = () => [...list.children].map((li) => li.dataset.h);
       const sync = () => {
-        const have = cur(), left = CATALOG.filter((c) => have.indexOf(c[1]) < 0);
-        pick.innerHTML = left.length ? left.map((c) => `<option value="${esc(c[1])}">${esc(c[0])}</option>`).join('') : '<option value="">Every button is on the toolbar</option>';
+        const have = cur(), opt = (h, l) => `<option value="${esc(h)}">${esc(l)}</option>`;
+        const left = CATALOG.filter((c) => have.indexOf(c[1]) < 0).map((c) => [c[1], c[0]]);
+        const mine = reportChoices().filter((x) => have.indexOf(x[0]) < 0);
+        const grp = (label, l) => l.length ? `<optgroup label="${esc(label)}">${l.map((x) => opt(x[0], x[1])).join('')}</optgroup>` : '';
+        pick.innerHTML = left.length + mine.length ? grp('Screens', left) + grp('My reports (saved with their customization)', mine.filter((x) => x[2] === 'rep')) + grp('Favorite reports', mine.filter((x) => x[2] === 'fav'))
+          : '<option value="">Every button is on the toolbar</option>';
+        left.push(...mine);
         pick.disabled = m.querySelector('#tb-addbtn').disabled = !left.length;
         m.querySelector('.tb-empty').hidden = have.some((h) => h !== DIV);
       };
@@ -229,6 +278,25 @@
     }, actions: [{ label: 'Reset to default', value: 'reset' }, { label: 'Cancel', value: null }, { label: 'Save', primary: true, collect: (m) => [...m.querySelectorAll('#tb-list li')].map((li) => li.dataset.h) }] })
       .then((v) => { if (!v) return; saveTools(v === 'reset' ? DEFAULT_TOOLS : v); if (tbOff()) { OB.prefs.set('toolbar', true); applyTb(); } });
   }
+  /* the company's saved reports and favorites, as [token, label, kind] for the Add list */
+  function reportChoices() {
+    const b = UI.book; if (!b || !b.savedReports) return [];
+    const reps = b.savedReports().map((x) => ['rep:' + x.id, x.name, 'rep']);
+    const favs = UI.reportFavs ? UI.reportFavs().map((id) => resolve('fav:' + id) && ['fav:' + id, resolve('fav:' + id)[0], 'fav']).filter(Boolean) : [];
+    return reps.concat(favs);
+  }
   UI.customizeToolbar = customizeTools;
   UI.toolbarItems = toolList;
+  UI.redrawToolbar = drawTools;
+  /** 1.80: a saved report ('rep', id) or favorite ('fav', catalog id) as a toolbar button. */
+  UI.toolbarToken = (kind, id) => (kind === 'fav' ? 'fav:' : 'rep:') + id;
+  UI.onToolbar = (tok) => toolList().indexOf(tok) >= 0;
+  /** Add or remove the button; returns true when it is now on the toolbar. Adding shows the toolbar if it was hidden. */
+  UI.toggleToolbarItem = (tok) => {
+    const list = toolList(), i = list.indexOf(tok);
+    if (i >= 0) list.splice(i, 1); else { if (list.length && list[list.length - 1] !== DIV && !list.some((h) => DYN.test(h))) list.push(DIV); list.push(tok); }
+    saveTools(list);
+    if (i < 0 && tbOff()) { OB.prefs.set('toolbar', true); applyTb(); }
+    return i < 0;
+  };
 })();

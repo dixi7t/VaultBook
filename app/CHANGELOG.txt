@@ -1,6 +1,23 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.80.0  (2026-12-14)  Saved and favorite reports on the toolbar
+---------------------------------------------------------------------------
+  * A report you memorized, with its customization (dates, Total by,
+    Sort by, filters, header, fonts), can now be a button on the top
+    toolbar. One click opens it with those settings.
+  * Add to toolbar on a report: a saved report goes on at once; a report
+    that is not saved yet is memorized under a name first. Press the
+    button again (it reads "On toolbar") to take it off.
+  * Reports Center: My reports and Favorites have an Add to toolbar
+    button on each row. A saved statement (P&L, Balance sheet) has Add to
+    the toolbar in its More menu (and on the Classic layout bar).
+  * Customize the toolbar: the Add list now has three groups: Screens,
+    My reports (saved with their customization) and Favorite reports.
+  * Renaming a saved report renames its button; deleting it removes the
+    button. Report buttons belong to their company: another company
+    shows no button for them.
+
 1.79.0  (2026-12-11)  Select rows like Windows Explorer
 ---------------------------------------------------------------------------
   * Transaction rows on every report, register and list can now be

@@ -548,6 +548,12 @@ Next: the user imports the Citi PDF into the card account and checks the Bank fe
 - **Verification:** see PROJECT_STATE "1.79.0 checkpoint".
 - **Status:** NEEDS VERIFICATION (user check).
 
+### 2026-12-14 — TB-REP — Saved and favorite reports on the toolbar (1.80.0)
+- **Change:** memorized reports (with their customization) and favorites can be toolbar buttons (DEC-062).
+- **Files:** `app/js/ui-menubar.js`, `ui-reports.js`, `ui-statements.js`, `css/studio.css`, test `dev/toolbar_reports_ui.py`.
+- **Verification:** see PROJECT_STATE "1.80.0 checkpoint".
+- **Status:** NEEDS VERIFICATION (user check).
+
 ## Resume after 1.71.0
 Next: the user loads the demo company from the start screen (Alt+L) and reviews it; tweak demo content on request (see PROJECT_STATE "1.71.0 checkpoint").
 
