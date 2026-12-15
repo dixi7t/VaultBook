@@ -1,6 +1,17 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.82.0  (2026-12-15)  Company name in the browser tab
+---------------------------------------------------------------------------
+  * The browser tab now shows the open company's name instead of
+    "VaultBook", so tabs with different companies are easy to tell
+    apart. Renaming the company in Settings › Company updates the tab
+    at once.
+  * With no company open (the company list) the tab says "VaultBook".
+  * A locked, password-protected company's unlock screen also says
+    "VaultBook" on the tab, so its name is not visible in the tab bar,
+    window list or browser history.
+
 1.81.0  (2026-12-15)  Export the whole company to QuickBooks Desktop
 ---------------------------------------------------------------------------
   * QuickBooks Desktop › Export the whole company (also File › Export to

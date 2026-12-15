@@ -9,6 +9,7 @@
   UI.showUnlock = (companyId, security, message) => {
     const main = document.getElementById('main');
     document.body.classList.add('no-company');
+    document.title = 'VaultBook';   // the tab never names a locked company
     return OB.db.listCompanies().then((list) => {
       const entry = list.find((c) => c.id === companyId) || { name: 'Company' };
       let mode = 'password';

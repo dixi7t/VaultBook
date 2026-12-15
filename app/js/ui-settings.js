@@ -67,7 +67,7 @@
     const submit = () => UI.runSave(form.querySelector('button[type=submit]'), () => b.saveCompany(Object.fromEntries(new FormData(form).entries())), 'Settings saved')
       .then((ok) => {
         if (ok) {
-          tracker.reset(); document.getElementById('company-name').textContent = b.company.name;
+          tracker.reset(); document.getElementById('company-name').textContent = b.company.name; UI.tabTitle();
           if (UI.panelDefault(b) !== panelsBefore) { panelsBefore = UI.panelDefault(b); UI.applyPanelDefaults(b, b.adapter && b.adapter.companyId, true); }   // show the new choice now
         }
         return ok;

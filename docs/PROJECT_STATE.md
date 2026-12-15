@@ -679,3 +679,11 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Status: PASS in automation; NEEDS VERIFICATION in QuickBooks Desktop.
 - Next action: user imports the demo company's file into a new QuickBooks Desktop company and compares the Trial Balance.
 
+
+## 1.82.0 checkpoint (2026-12-15) — Company name in the browser tab
+- Branch `claude/project-thread-myynsg` on main 1.81.0.
+- Change: `UI.tabTitle()` (ui-core.js) sets `document.title` to the open company's name, or "VaultBook" with no company open. Called from `UI.render` (open, switch, close, every page), after a Settings › Company save (rename), and the unlock screen sets "VaultBook" so a locked company's name never shows in the tab bar, window list or history. The passcode screen (gate.js) runs before any company opens, so it keeps the HTML `<title>VaultBook</title>`. No storage or schema change.
+- Files: `app/js/ui-core.js`, `app/js/ui-settings.js`, `app/js/ui-security.js`, `app/js/schema.js` (1.82.0), CHANGELOG, USER_GUIDE, new `app/tests/dev/tabtitle_ui.py`, rebuilt index.html + bundle.
+- Tests: tabtitle_ui 7/7; Node 356/356; e2e 192/192; build --check OK. (Python Playwright 1.63.0 run with `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers`.)
+- Status: PASS in automation.
+- Next action: none for this feature; user checks two tabs with two companies.

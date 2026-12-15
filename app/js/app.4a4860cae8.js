@@ -356,7 +356,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.81.0';
+  S.APP_VERSION = '1.82.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -17393,8 +17393,15 @@
   }, true);
   UI.qs = (o) => Object.keys(o).filter((k) => o[k] !== undefined && o[k] !== '').map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(o[k])).join('&');
 
+  /* 1.82: the browser tab shows the open company's name, so several tabs with different companies are told apart.
+     With no company open (start screen, unlock screen) it says VaultBook: a locked company's name stays off the tab. */
+  UI.tabTitle = () => {
+    const name = UI.book && UI.book.company && String(UI.book.company.name || '').trim();
+    document.title = name || 'VaultBook';
+  };
   UI.render = () => {
     const main = document.getElementById('main');
+    UI.tabTitle();
     if (!UI.book) { document.body.classList.add('no-company'); document.getElementById('topbar-title').textContent = ''; return UI.routes.companies(main, {}); }
     document.body.classList.remove('no-company');
     const r = UI.parseHash();
@@ -26407,7 +26414,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     const submit = () => UI.runSave(form.querySelector('button[type=submit]'), () => b.saveCompany(Object.fromEntries(new FormData(form).entries())), 'Settings saved')
       .then((ok) => {
         if (ok) {
-          tracker.reset(); document.getElementById('company-name').textContent = b.company.name;
+          tracker.reset(); document.getElementById('company-name').textContent = b.company.name; UI.tabTitle();
           if (UI.panelDefault(b) !== panelsBefore) { panelsBefore = UI.panelDefault(b); UI.applyPanelDefaults(b, b.adapter && b.adapter.companyId, true); }   // show the new choice now
         }
         return ok;
@@ -26979,6 +26986,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   UI.showUnlock = (companyId, security, message) => {
     const main = document.getElementById('main');
     document.body.classList.add('no-company');
+    document.title = 'VaultBook';   // the tab never names a locked company
     return OB.db.listCompanies().then((list) => {
       const entry = list.find((c) => c.id === companyId) || { name: 'Company' };
       let mode = 'password';
