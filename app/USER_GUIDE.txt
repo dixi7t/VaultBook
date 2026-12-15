@@ -306,6 +306,16 @@ account, customer and item lists" if the QuickBooks file doesn't have them
 yet. One invoice: open it -> QuickBooks .iif. Back up the QuickBooks company
 file before importing.
 
+Whole company to QuickBooks Desktop: File -> Export to QuickBooks Desktop
+(or QuickBooks Desktop -> Export the whole company) saves one .iif with
+every list and every posted transaction. In QuickBooks Desktop make a new,
+empty company (File -> New Company), then File -> Utilities -> Import ->
+IIF Files. QuickBooks saves it all in that company's .qbw, and every
+account balance matches VaultBook's Trial Balance. Payments arrive
+unapplied: apply them in Receive Payments and Pay Bills (each memo says
+which invoice or bill it pays). VaultBook cannot write a .qbw itself; only
+QuickBooks can.
+
 If you save something that looks identical to an existing transaction (same
 type, date, amount, name and account) you are warned before it is saved.
 

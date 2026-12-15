@@ -122,4 +122,64 @@
       eq(v.summary.transactions, x.b.transactions.length, 'every transaction is in the backup');
     });
   });
+  /** Debit-positive total per QuickBooks account name: from VaultBook's posted splits, and from an .iif parsed back. */
+  function sums(rows) { var o = {}; rows.forEach(function (x) { if (x.amount) o[x.k] = (o[x.k] || 0) + x.amount; }); return o; }
+  function sameSums(a, b) { return Object.keys(Object.assign({}, a, b)).filter(function (k) { return (a[k] || 0) !== (b[k] || 0); }); }
+
+  test('DM-06 whole company to QuickBooks Desktop (.iif): every list and transaction, every account ties', function () {
+    return demo(TODAY).then(function (x) {
+      var b = x.b, r = OB.qbexport.companyIIF(b);
+      var posted = b.transactions.filter(function (t) { return t.status === 'posted' && (t.splits || []).some(function (s) { return s.amount; }); });
+      eq(r.txnCount - (r.counts['Journal entries (invoice cost of goods sold and other)'] || 0), posted.length, 'every posted transaction is in the file once');
+      eq(r.problems.length, 0, r.problems.join('; '));
+      eq(r.lists.accounts, b.accounts.length); eq(r.lists.customers + r.lists.vendors, b.contacts.length);
+      ok(r.counts.Invoices > 0 && r.counts.Bills > 0 && r.counts['Customer payments (unapplied)'] > 0 && r.counts['Bill payments (unapplied)'] > 0, 'native forms used');
+      ok(/\r\n/.test(r.text) && r.text.split('\r\n').every(function (l) { return l.indexOf('\n') < 0; }), 'CRLF lines');
+      ok(r.text.indexOf('!ACCNT') === 0 && r.text.indexOf('!CUST') < r.text.indexOf('!TRNS') && r.text.indexOf('!VEND') < r.text.indexOf('!TRNS') && r.text.indexOf('!INVITEM') < r.text.indexOf('!TRNS'), 'lists come before the transactions');
+      ok(r.text.indexOf('ACCNT\tAccounts Receivable\tAR\t') >= 0 && r.text.indexOf('ACCNT\tAccounts Payable\tAP\t') >= 0, 'A/R and A/P take QuickBooks\' own names');
+      ok(!/\tINVENTORY\t/.test(r.text), 'no QuickBooks inventory items: VaultBook\'s cost of goods sold comes across as entries');
+      // parse it back: no errors, every entry balances, and every account's total equals VaultBook's
+      var model = OB.qbimport.read([{ name: 'company.iif', text: r.text }]);
+      eq(model.errors.length, 0, model.errors.slice(0, 3).join(' '));
+      eq(model.txns.length, r.txnCount);
+      eq(model.txns.filter(function (t) { return U.sum(t.rows, function (y) { return y.amount; }) !== 0; }).length, 0, 'every entry balances');
+      var want = sums([].concat.apply([], posted.map(function (t) { return t.splits.map(function (s) { return { k: r.accountNames[s.accountId], amount: s.amount }; }); })));
+      var got = sums([].concat.apply([], model.txns.map(function (t) { return t.rows.map(function (y) { return { k: y.account, amount: y.amount }; }); })));
+      var off = sameSums(want, got);
+      eq(off.length, 0, 'accounts that do not tie: ' + off.slice(0, 5).map(function (k) { return k + ' ' + want[k] + ' vs ' + got[k]; }).join('; '));
+      // Windows-1252 bytes, as QuickBooks reads an .iif
+      ok(OB.qbexport.toAnsi(r.text).length === r.text.length, 'one byte per character');
+    });
+  });
+
+  test('DM-07 whole company export: QuickBooks name rules and journal entries with several A/R lines', function () {
+    var b;
+    return OB.Book.create(new OB.MemoryAdapter(), { name: 'Names Co' }).then(function (x) { b = x; return b.saveContact({ kind: 'customer', name: 'Acme: West' }); })
+      .then(function () { return b.saveContact({ kind: 'vendor', name: 'Acme: West' }); })
+      .then(function () { return b.saveContact({ kind: 'customer', name: 'Birch' }); })
+      .then(function () { return b.saveAccount({ name: 'An expense account with a very long name indeed', type: 'expense' }); })
+      .then(function () {
+        var c1 = b.contacts.find(function (c) { return c.kind === 'customer' && c.name === 'Acme: West'; }), c2 = b.contacts.find(function (c) { return c.name === 'Birch'; });
+        var ar = b.sys('AR').id;
+        return b.saveTransaction({ type: 'journal', date: '2026-03-01', number: 'JE-9', jlines: [{ accountId: ar, debit: '100', contactId: c1.id }, { accountId: ar, debit: '50', contactId: c2.id }, { accountId: acc(b, 'An expense account with a very long name indeed'), debit: '10' }, { accountId: acc(b, 'Sales'), credit: '160' }] });
+      })
+      .then(function () {
+        var r = OB.qbexport.companyIIF(b), lines = r.text.split('\r\n');
+        ok(lines.some(function (l) { return l.indexOf('CUST\tAcme- West\t') === 0; }), 'customer keeps its name, without the colon');
+        ok(lines.some(function (l) { return l.indexOf('VEND\tAcme- West (V)\t') === 0; }), 'vendor with a customer\'s name gets (V)');
+        var long = r.accountNames[acc(b, 'An expense account with a very long name indeed')];
+        ok(long.length <= 31 && long === 'An expense account with a very', 'account names cut to 31 characters: ' + long);
+        eq(r.clearing, 'VaultBook Export Clearing', 'clearing account used');
+        eq(r.counts['Journal entries (Journal Entry)'], 1); eq(r.entries, 2, 'one journal becomes two entries');
+        var model = OB.qbimport.read([{ name: 'c.iif', text: r.text }]);
+        eq(model.errors.length, 0, model.errors.join(' '));
+        model.txns.forEach(function (t) {
+          eq(t.rows.filter(function (y) { return y.account === 'Accounts Receivable'; }).length, 1, 'one A/R line per entry');
+          eq(U.sum(t.rows, function (y) { return y.amount; }), 0, 'entry balances');
+        });
+        var clr = U.sum([].concat.apply([], model.txns.map(function (t) { return t.rows; })).filter(function (y) { return y.account === r.clearing; }), function (y) { return y.amount; });
+        eq(clr, 0, 'clearing account nets to zero');
+        eq(U.sum([].concat.apply([], model.txns.map(function (t) { return t.rows; })).filter(function (y) { return y.account === 'Accounts Receivable'; }), function (y) { return y.amount; }), 15000, 'A/R total kept');
+      });
+  });
 })(typeof window !== 'undefined' ? window : globalThis);

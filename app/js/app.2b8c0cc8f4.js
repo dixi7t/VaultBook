@@ -356,7 +356,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.80.0';
+  S.APP_VERSION = '1.81.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -10414,11 +10414,11 @@
     });
     invs.sort(OB.Book.cmpTxn);
     var arAcc = book.sys('AR');
-    var accName = function (id) { var a = book.accById[id]; return a ? clean(book.accountFullName(a)) : ''; };
+    var accName = function (id) { var a = book.accById[id], n = opts.names && opts.names[id]; return n ? n : a ? clean(book.accountFullName(a)) : ''; };   // 1.81: names chosen by companyIIF
     var custName = {}, usedAcc = {}, usedItem = {}, usedCust = {}; var usedTax = {};
     invs.forEach(function (t) {
       var c = book.contactById[t.contactId];
-      if (c) { usedCust[c.id] = c; custName[c.id] = qbName(c.name); }
+      if (c) { usedCust[c.id] = c; custName[c.id] = (opts.contactNames && opts.contactNames[c.id]) || qbName(c.name); }
       var ar = (t.splits.find(function (s) { return s.amount > 0 && book.accById[s.accountId] && book.accById[s.accountId].type === 'ar'; }) || {}).accountId || arAcc.id;
       usedAcc[ar] = 1;
       (t.lines || []).forEach(function (l) { usedAcc[l.accountId] = 1; if (l.itemId && book.itemById && book.itemById[l.itemId]) usedItem[l.itemId] = book.itemById[l.itemId]; });
@@ -10471,7 +10471,7 @@
         var it = l.itemId && book.itemById ? book.itemById[l.itemId] : null;
         var hasQty = l.qty !== null && l.qty !== undefined && l.qty !== '' && l.rate !== null && l.rate !== undefined && Math.round(+l.qty * l.rate) === l.amount;
         out.push(row(['SPL', '', 'INVOICE', date, accName(l.accountId), '', clsName(l.classId || t.classId), money(-l.amount), clean(t.number), clean(l.description).slice(0, 4000), 'N',
-          hasQty ? String(-(+l.qty)) : '-1', hasQty ? money(l.rate) : money(l.amount), it ? qbName(it.name) : '', l.taxable ? 'Y' : 'N', '']));
+          hasQty ? String(-(+l.qty)) : '-1', hasQty ? money(l.rate) : money(l.amount), it ? (opts.itemNames && opts.itemNames[it.id]) || qbName(it.name) : '', l.taxable ? 'Y' : 'N', '']));
       });
       if (t.tax) {
         var tx = book.salesTaxById(t.taxId), taxAcc = tx ? tx.accountId : (book.sys('STAX') || {}).id;
@@ -10531,7 +10531,7 @@
     var accName = function (id) { var a = book.accById[id]; return names[id] && String(names[id]).trim() ? clean(names[id]) : a ? clean(book.accountFullName(a)) : ''; };
     var clsName = function (id) { return id && book.classFullName ? clean(book.classFullName(id)) : ''; };
     var usedAcc = {}, usedName = {}, body = [];
-    var nameOf = function (cid) { var c = cid && book.contactById[cid]; if (!c) return ''; usedName[c.id] = c; return qbName(c.name); };
+    var nameOf = function (cid) { var c = cid && book.contactById[cid]; if (!c) return ''; usedName[c.id] = c; return (opts.contactNames && opts.contactNames[c.id]) || qbName(c.name); };
     p.items.forEach(function (it) {
       var t = it.txn, splits = t.splits.filter(function (s) { return s.amount; });
       var head = t.type === 'transfer' ? splits.find(function (s) { return s.amount < 0; }) : splits.find(function (s) { return s.accountId === it.bankAccountId; });
@@ -10675,6 +10675,170 @@
     var mdy = function (d) { return d.slice(5, 7) + '/' + d.slice(8, 10) + '/' + d.slice(0, 4); };
     var text = 'Date,Description,Amount\r\n' + lines.map(function (l) { return [mdy(l.date), q(l.description), money(l.amount)].join(','); }).join('\r\n') + (lines.length ? '\r\n' : '');
     return { text: text, txnCount: lines.length, lineIds: lines.map(function (l) { return l.id; }), skipped: p.skipped, byAccount: p.byAccount, format: 'csv' };
+  };
+  /* ---------- 1.81: the whole company → one .iif for a new QuickBooks Desktop company ---------- */
+  /**
+   * Every list and every posted transaction in one file, for File › Utilities › Import › IIF Files in a NEW, empty
+   * QuickBooks Desktop company; QuickBooks then keeps it all in its own .qbw. (Only QuickBooks can write a .qbw: it is an
+   * encrypted SQL Anywhere database. The open-source qbw reader VaultBook uses can read one, not create one.)
+   * Invoices go as INVOICE, bills as BILL, checks / deposits / card charges / transfers as their own types, customer
+   * payments and bill payments as PAYMENT / BILLPMT (they arrive unapplied: apply them in QuickBooks), the rest as
+   * GENERAL JOURNAL. What a form cannot carry (an invoice's cost of goods sold, say) follows as a journal entry, so every
+   * account balance in QuickBooks equals VaultBook's. QuickBooks takes one A/R or A/P line per journal entry, so an entry
+   * with more goes through a clearing account that nets to zero on the same day.
+   * Names follow QuickBooks' rules: 31 characters per account, class and item name, 41 per customer or vendor, no ':',
+   * and no customer and vendor with the same name (the vendor gets " (V)").
+   * opts: { from, to } (transaction dates; default all)
+   * → { text, counts: { label: n }, skipped: { label: n }, problems: [text], lists: { accounts, customers, vendors, items, classes },
+   *     txnCount, clearing (account name or ''), accountNames: { accountId: name in QuickBooks }, contactNames, itemNames }
+   */
+  X.companyIIF = function (book, opts) {
+    opts = opts || {};
+    var S = OB.schema, from = opts.from || '0000-01-01', to = opts.to || '9999-12-31';
+    var seg = function (v, max) { return clean(v).replace(/:/g, '-').slice(0, max).trim(); };
+    var uniq = function (base, max, pool) { var n = base, i = 2; while (pool[n.toLowerCase()]) { var suf = ' ' + i++; n = base.slice(0, max - suf.length).trim() + suf; } pool[n.toLowerCase()] = 1; return n; };
+    var byName = function (x, y) { return String(x.name).localeCompare(String(y.name)); };
+
+    // ---- accounts: "Parent:Child", each part unique under its parent; A/R and A/P take QuickBooks' own names ----
+    var DEFAULT = { AR: 'Accounts Receivable', AP: 'Accounts Payable' }, accNames = {}, pools = {};
+    var accFull = function (a, g) {
+      if (accNames[a.id]) return accNames[a.id];
+      var p = a.parentId && book.accById[a.parentId] && (g || 0) < 10 ? book.accById[a.parentId] : null;
+      var pre = p ? accFull(p, (g || 0) + 1) + ':' : '', pool = pools[pre] || (pools[pre] = {});
+      return (accNames[a.id] = pre + uniq((!p && DEFAULT[a.system]) || seg(a.name, 31) || 'Account', 31, pool));
+    };
+    book.accounts.slice().sort(function (x, y) { return (y.system ? 1 : 0) - (x.system ? 1 : 0) || byName(x, y); }).forEach(function (a) { accFull(a); });
+    var accName = function (id) { return accNames[id] || ''; };
+    var isArAp = function (id) { var a = book.accById[id]; return !!a && (a.type === 'ar' || a.type === 'ap'); };
+
+    // ---- names: one pool for customers and vendors, as in QuickBooks ----
+    var contactNames = {}, namePool = {};
+    var custs = book.contacts.filter(function (c) { return c.kind === 'customer'; }).sort(byName), vends = book.contacts.filter(function (c) { return c.kind === 'vendor'; }).sort(byName);
+    custs.forEach(function (c) { contactNames[c.id] = uniq(qbName(c.name) || 'Customer', 41, namePool); });
+    vends.forEach(function (c) { var n = qbName(c.name) || 'Vendor'; if (namePool[n.toLowerCase()]) n = n.slice(0, 37).trim() + ' (V)'; contactNames[c.id] = uniq(n, 41, namePool); });
+    var nameOf = function (cid) { return (cid && contactNames[cid]) || ''; };
+
+    // ---- items: one pool with the sales tax items ----
+    var itemNames = {}, itemPool = {}, taxes = ((book.company && book.company.salesTaxes) || []).slice().sort(byName);
+    taxes.forEach(function (x) { itemPool[qbName(x.name).toLowerCase()] = 1; });
+    var items = (book.items || []).slice().sort(byName);
+    items.forEach(function (it) { itemNames[it.id] = uniq(seg(it.name, 31) || 'Item', 31, itemPool); });
+
+    var clsName = function (id) { return id && book.classFullName ? clean(book.classFullName(id)) : ''; };
+    var counts = {}, skipped = {}, problems = [], bump = function (o, k) { o[k] = (o[k] || 0) + 1; };
+    var CLEARING = uniq('VaultBook Export Clearing', 31, pools[''] || (pools[''] = {})), usedClearing = false;
+
+    // ---- journal entries, split so each has at most one A/R or A/P line ----
+    var gjOut = [], gjCount = 0;
+    var gj = function (t, lines, memo, label) {
+      lines = lines.filter(function (l) { return l.amount; }); if (!lines.length) return;
+      var d = qbDate(t.date), num = clean(t.number), entries = [], main = [], arap = lines.filter(function (l) { return isArAp(l.accountId); });
+      lines.forEach(function (l) {
+        if (isArAp(l.accountId) && arap.indexOf(l) > 0) {   // second and later A/R or A/P lines: their own entry, through the clearing account
+          usedClearing = true;
+          main.push({ accountId: '', clearing: true, amount: l.amount, memo: l.memo });
+          entries.push([l, { accountId: '', clearing: true, amount: -l.amount, memo: l.memo }]);
+        } else main.push(l);
+      });
+      entries.unshift(main);
+      entries.forEach(function (ls) {
+        ls.forEach(function (l, i) {
+          var who = nameOf(l.contactId || (isArAp(l.accountId) ? t.contactId : ''));
+          if (isArAp(l.accountId) && !who) problems.push(OB.util.fmtDate(t.date) + ' ' + label + (t.number ? ' ' + t.number : '') + ': an A/R or A/P line has no customer or vendor; QuickBooks will refuse that entry');
+          gjOut.push(row([i ? 'SPL' : 'TRNS', '', 'GENERAL JOURNAL', d, l.clearing ? CLEARING : accName(l.accountId), who, clsName(l.classId || t.classId), money(l.amount), num, clean(l.memo || memo).slice(0, 4000), 'N']));
+        });
+        gjOut.push('ENDTRNS'); gjCount++;
+      });
+    };
+    var splitsOf = function (t) { return (t.splits || []).filter(function (x) { return x.amount; }); };
+
+    // ---- route every transaction ----
+    var invIds = [], bills = [], bankItems = [];
+    book.transactions.slice().sort(OB.Book.cmpTxn).forEach(function (t) {
+      if (t.date < from || t.date > to) return;
+      var def = S.TXN_TYPES[t.type] || {}, label = def.label || t.type;
+      if (def.nonPosting) return bump(skipped, label + ' (does not post)');
+      if (t.status !== 'posted') return bump(skipped, 'Voided ' + label);
+      var sp = splitsOf(t); if (!sp.length) return bump(skipped, label + ' with no amount');
+      var arap = sp.filter(function (x) { return isArAp(x.accountId); });
+      if (t.type === 'invoice') { invIds.push(t.id); return bump(counts, 'Invoices'); }
+      if (t.type === 'bill' && arap.length === 1 && book.accById[arap[0].accountId].type === 'ap' && arap[0].amount < 0 && (arap[0].contactId || t.contactId)) { bills.push(t); return bump(counts, 'Bills'); }
+      if ((t.type === 'payment' || t.type === 'billPayment') && sp.length === 2 && arap.length === 1 && (arap[0].contactId || t.contactId)) {
+        var m = sp.find(function (x) { return x !== arap[0]; }), ma = book.accById[m.accountId];
+        if (ma && (ma.type === 'bank' || ma.type === 'oca' || ma.type === 'cc')) { bankItems.push({ txn: t, bankAccountId: m.accountId, lineIds: [] }); return bump(counts, t.type === 'payment' ? 'Customer payments (unapplied)' : 'Bill payments (unapplied)'); }
+      }
+      if (t.type !== 'journal' && !arap.length && OB.qbsend.bankShape(book, t)) { bankItems.push({ txn: t, bankAccountId: OB.qbsend.bankShape(book, t).headId, lineIds: [] }); return bump(counts, 'Checks, deposits, card entries and transfers'); }
+      gj(t, sp, t.memo, label); bump(counts, 'Journal entries (' + label + ')');
+    });
+
+    // ---- invoices: the form, then what it cannot carry (cost of goods sold, deposits applied) as a journal entry ----
+    var blocks = [];
+    if (invIds.length) {
+      var inv = X.invoicesIIF(book, invIds, { lists: false, names: accNames, contactNames: contactNames, itemNames: itemNames });
+      blocks.push(inv.text);
+      invIds.forEach(function (id) {
+        var t = book.txById[id], left = {}, key = function (accId, cid) { return accId + '|' + (cid || ''); };
+        var add = function (accId, cid, amt) { var k = key(accId, cid); left[k] = (left[k] || 0) + amt; };
+        splitsOf(t).forEach(function (x) { add(x.accountId, isArAp(x.accountId) ? x.contactId || t.contactId : '', x.amount); });
+        var ar = (t.splits.find(function (s) { return s.amount > 0 && book.accById[s.accountId] && book.accById[s.accountId].type === 'ar'; }) || {}).accountId || book.sys('AR').id;
+        add(ar, t.contactId, -t.total);
+        (t.lines || []).forEach(function (l) { add(l.accountId, '', l.amount); });
+        if (t.tax) { var tx = book.salesTaxById(t.taxId); add(tx ? tx.accountId : (book.sys('STAX') || {}).id, '', t.tax); }
+        var rest = Object.keys(left).filter(function (k) { return left[k]; }).map(function (k) { var p = k.split('|'); return { accountId: p[0], contactId: p[1], amount: left[k], memo: 'Invoice ' + (t.number || '') + ': cost of goods sold and other postings' }; });
+        if (rest.length) { gj(t, rest, '', 'Invoice'); bump(counts, 'Journal entries (invoice cost of goods sold and other)'); }
+      });
+    }
+
+    // ---- bills ----
+    if (bills.length) {
+      var bl = [row(['!TRNS', 'TRNSID', 'TRNSTYPE', 'DATE', 'ACCNT', 'NAME', 'CLASS', 'AMOUNT', 'DOCNUM', 'MEMO', 'CLEAR', 'DUEDATE', 'TERMS']), row(['!SPL', 'SPLID', 'TRNSTYPE', 'DATE', 'ACCNT', 'NAME', 'CLASS', 'AMOUNT', 'DOCNUM', 'MEMO', 'CLEAR']), '!ENDTRNS'];
+      bills.forEach(function (t) {
+        var sp = splitsOf(t), head = sp.find(function (x) { return isArAp(x.accountId); }), d = qbDate(t.date), num = clean(t.number);
+        var terms = t.terms !== '' && t.terms !== undefined && t.terms !== null && isFinite(+t.terms) ? (+t.terms ? 'Net ' + (+t.terms) : 'Due on receipt') : '';
+        bl.push(row(['TRNS', '', 'BILL', d, accName(head.accountId), nameOf(head.contactId || t.contactId), clsName(t.classId), money(head.amount), num, clean(t.memo).slice(0, 4000), 'N', t.dueDate ? qbDate(t.dueDate) : '', terms]));
+        sp.forEach(function (x) {
+          if (x === head) return;
+          var c = x.contactId && book.contactById[x.contactId];   // a bill line names the customer it is billed to; a vendor there fails the entry
+          bl.push(row(['SPL', '', 'BILL', d, accName(x.accountId), c && c.kind === 'customer' ? nameOf(c.id) : '', clsName(x.classId || t.classId), money(x.amount), num, clean(x.memo).slice(0, 4000), 'N']));
+        });
+        bl.push('ENDTRNS');
+      });
+      blocks.push(bl.join('\r\n') + '\r\n');
+    }
+
+    // ---- bank and card entries, payments ----
+    if (bankItems.length) blocks.push(X.bankIIF(book, { picked: { items: bankItems, skipped: [], byAccount: {}, lineIds: [] }, names: accNames, contactNames: contactNames, payments: 'payment', lists: false }).text);
+    if (gjOut.length) blocks.push([row(['!TRNS', 'TRNSID', 'TRNSTYPE', 'DATE', 'ACCNT', 'NAME', 'CLASS', 'AMOUNT', 'DOCNUM', 'MEMO', 'CLEAR']), row(['!SPL', 'SPLID', 'TRNSTYPE', 'DATE', 'ACCNT', 'NAME', 'CLASS', 'AMOUNT', 'DOCNUM', 'MEMO', 'CLEAR']), '!ENDTRNS'].concat(gjOut).join('\r\n') + '\r\n');
+
+    // ---- lists, before the transactions ----
+    var L = [], depth = function (a) { return accNames[a.id].split(':').length; };
+    var accs = book.accounts.slice().sort(function (x, y) { return depth(x) - depth(y) || accNames[x.id].localeCompare(accNames[y.id]); });
+    L.push(row(['!ACCNT', 'NAME', 'ACCNTTYPE', 'DESC', 'ACCNUM']));
+    accs.forEach(function (a) { L.push(row(['ACCNT', accNames[a.id], ACC[a.type] || 'OCASSET', clean(a.description), clean(a.number)])); });
+    if (usedClearing) L.push(row(['ACCNT', CLEARING, 'OCASSET', 'Nets to zero: carries journal entries with more than one A/R or A/P line', '']));
+    var addr5 = function (c) { var a = [c.name].concat(String(c.address || '').split(/\r?\n/).filter(Boolean)).slice(0, 5).map(clean); while (a.length < 5) a.push(''); return a; };
+    if (custs.length) {
+      L.push(row(['!CUST', 'NAME', 'BADDR1', 'BADDR2', 'BADDR3', 'BADDR4', 'BADDR5', 'EMAIL', 'PHONE1', 'CONT1']));
+      custs.forEach(function (c) { L.push(row(['CUST', contactNames[c.id]].concat(addr5(c), [clean(c.email), clean(c.phone), clean(c.contactName)]))); });
+    }
+    if (vends.length) {
+      L.push(row(['!VEND', 'NAME', 'ADDR1', 'ADDR2', 'ADDR3', 'ADDR4', 'ADDR5', 'EMAIL', 'PHONE1', 'CONT1', 'TAXID', '1099']));
+      vends.forEach(function (c) { L.push(row(['VEND', contactNames[c.id]].concat(addr5(c), [clean(c.email), clean(c.phone), clean(c.contactName), clean(c.taxId), c.is1099 ? 'Y' : 'N']))); });
+    }
+    var classes = book.sortedClasses ? book.sortedClasses() : [];
+    if (classes.length) { L.push(row(['!CLASS', 'NAME'])); classes.forEach(function (c) { L.push(row(['CLASS', clsName(c.id)])); }); }
+    // tracked-inventory items go as non-inventory parts: VaultBook's own cost of goods sold postings come across as entries,
+    // and QuickBooks must not post its own a second time
+    var ITEM_ALL = { service: 'SERV', noninventory: 'PART', inventory: 'PART', othercharge: 'OTHC', discount: 'DISC' };
+    var firstIncome = (book.accounts.find(function (a) { return a.type === 'income'; }) || {}).id;
+    if (items.length || taxes.length) L.push(row(['!INVITEM', 'NAME', 'INVITEMTYPE', 'DESC', 'ACCNT', 'PRICE', 'TAXABLE']));
+    items.forEach(function (it) { L.push(row(['INVITEM', itemNames[it.id], ITEM_ALL[it.type] || 'OTHC', clean(it.description).slice(0, 4000), accName(it.incomeAccountId || it.expenseAccountId || firstIncome), it.price === null || it.price === undefined ? '0' : money(it.price), it.taxable ? 'Y' : 'N'])); });
+    taxes.forEach(function (x) { L.push(row(['INVITEM', qbName(x.name), 'STAX', clean(x.agency || x.name), accName(x.accountId), OB.Book.fmtRate(x.rate), 'N'])); });
+
+    var txnCount = Object.keys(counts).reduce(function (n, k) { return n + counts[k]; }, 0);
+    return { text: L.join('\r\n') + '\r\n' + blocks.join(''), counts: counts, skipped: skipped, problems: problems, txnCount: txnCount, entries: gjCount,
+      lists: { accounts: accs.length + (usedClearing ? 1 : 0), customers: custs.length, vendors: vends.length, items: items.length + taxes.length, classes: classes.length },
+      clearing: usedClearing ? CLEARING : '', accountNames: accNames, contactNames: contactNames, itemNames: itemNames };
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -27104,7 +27268,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       ['1099 contractor summary', '#/report/t1099', 'contractor nec misc irs report'],
       ['Create transaction…', () => UI.newMenu(), 'new menu all types', 'Alt N'],
       ['Import bank statement (PDF)', '#/pdfimport', 'upload statement pdf ocr qbo ofx excel extract'],
-      ['Bank feed', '#/bankfeed', 'bank feed review match categorize transactions'], ['Calendar', '#/calendar', 'calendar due dates deadlines bills invoices payroll tax 941 1099 sales tax reminders to-do todo cash forecast schedule ics outlook google'], ['Doc Center', '#/docs', 'documents receipts bills attachments inbox scan missing receipts clean up package zip cpa audit'], ['Delete transactions in bulk', '#/transactions?bulk=1', 'bulk delete void many multiple entries remove batch select all by filter date range vendor customer account'], ['Paste entries', '#/paste', 'paste copy excel bulk entries batch multiple journal checks deposits ledger grid repeat monthly'], ['Close the books', '#/close', 'close month year end checklist prepare review sign off autopilot flux reconcile client questions'], ['Import bank file', '#/bankfeed?import=1', 'upload csv ofx qbo statement transactions'], ['Send to QuickBooks Desktop', '#/qbsend', 'quickbooks export invoices payments connector batch sync'], ['Payroll from paystubs', '#/payroll', 'payroll paystub pay stub paycheck journal entry gross up wages withholding'], ['Payroll settings', '#/payroll?tab=settings', 'payroll accounts employer taxes futa suta'], ['QuickBooks Desktop', '#/qbd', 'quickbooks desktop connector import everything export read snapshot months send tie out'], ['QuickBooks tie-out report', '#/qbd/tieout', 'quickbooks tie out balances compare import'],
+      ['Bank feed', '#/bankfeed', 'bank feed review match categorize transactions'], ['Calendar', '#/calendar', 'calendar due dates deadlines bills invoices payroll tax 941 1099 sales tax reminders to-do todo cash forecast schedule ics outlook google'], ['Doc Center', '#/docs', 'documents receipts bills attachments inbox scan missing receipts clean up package zip cpa audit'], ['Delete transactions in bulk', '#/transactions?bulk=1', 'bulk delete void many multiple entries remove batch select all by filter date range vendor customer account'], ['Paste entries', '#/paste', 'paste copy excel bulk entries batch multiple journal checks deposits ledger grid repeat monthly'], ['Close the books', '#/close', 'close month year end checklist prepare review sign off autopilot flux reconcile client questions'], ['Import bank file', '#/bankfeed?import=1', 'upload csv ofx qbo statement transactions'], ['Send to QuickBooks Desktop', '#/qbsend', 'quickbooks export invoices payments connector batch sync'], ['Payroll from paystubs', '#/payroll', 'payroll paystub pay stub paycheck journal entry gross up wages withholding'], ['Payroll settings', '#/payroll?tab=settings', 'payroll accounts employer taxes futa suta'], ['QuickBooks Desktop', '#/qbd', 'quickbooks desktop connector import everything export read snapshot months send tie out'], ['Export whole company to QuickBooks Desktop', '#/qbd/export', 'quickbooks desktop export whole company all data iif qbw new company file convert move migrate'], ['QuickBooks tie-out report', '#/qbd/tieout', 'quickbooks tie out balances compare import'],
       ['Post due recurring transactions', '#/recurring', 'schedule repeat'],
       ['Reconcile an account', '#/reconcile', 'bank statement'],
       ['Download backup', () => UI.downloadBackup(), 'save export json'],
@@ -30155,7 +30319,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   const SEP = null;
   /* [label, href or function, shortcut shown] */
   const MENUS = {
-    File: () => [['Open or switch company', click('btn-switch')], SEP, ['Backup and restore', '#/settings?tab=backup'], ['Import from QuickBooks', '#/migrate'], ['Import statement', '#/pdfimport'],
+    File: () => [['Open or switch company', click('btn-switch')], SEP, ['Backup and restore', '#/settings?tab=backup'], ['Import from QuickBooks', '#/migrate'], ['Export to QuickBooks Desktop', '#/qbd/export'], ['Import statement', '#/pdfimport'],
       ['Import', cmd('O'), 'Alt+O'], ['Export', cmd('X'), 'Alt+X'], SEP, ['Print', cmd('P'), 'Alt+P'], SEP, ['Lock company', $('btn-lock').hidden ? '' : click('btn-lock')], ['Settings', '#/settings']],
     Edit: () => [['Search or go to', () => UI.openPalette(), 'Ctrl+K'], ['Find transactions', '#/find'], SEP, ['Change the period', click('st-period'), 'Alt+F2'], ['New', click('st-new'), 'F10']],
     View: () => [['Home', '#/dashboard'], ['Gateway', '#/gateway'], ['Calendar', '#/calendar'], ['Company Snapshot', '#/snapshot'], SEP,
@@ -30170,7 +30334,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     Banking: () => [['Bank feed', '#/bankfeed'], ['Import statement', '#/pdfimport'], SEP, ['Make deposit', '#/txn/new?type=deposit'], ['Transfer', '#/txn/new?type=transfer'], ['Write check', '#/txn/new?type=check'], SEP,
       ['Reconcile', '#/reconcile'], ['Bank rules', '#/rules'], ['Registers', '#/vreg/sales'], ['Transactions', '#/transactions']],
     Accountant: () => [['Close the books', '#/close'], ['Reclassify', '#/reclassify'], ['Journal entry', '#/txn/new?type=journal'], ['Paste entries', '#/paste'], SEP,
-      ['QuickBooks Desktop', '#/qbd'], ['Send by date', '#/qbsend?tab=date'], ['Months & send', '#/qbsend?tab=months'], ['Update QuickBooks', '#/qbd/update'], ['Tie-out report', '#/qbd/tieout']],
+      ['QuickBooks Desktop', '#/qbd'], ['Send by date', '#/qbsend?tab=date'], ['Months & send', '#/qbsend?tab=months'], ['Update QuickBooks', '#/qbd/update'], ['Export whole company (.iif)', '#/qbd/export'], ['Tie-out report', '#/qbd/tieout']],
     Reports: () => [['Report center', '#/reports'], SEP, ['Profit and loss', '#/report/pnl'], ['Balance sheet', '#/report/bs'], SEP, ['A/R aging', '#/report/araging'], ['A/P aging', '#/report/apaging'],
       ['General ledger', '#/report/gl'], ['Trial balance', '#/report/tb'], ['Journal', '#/report/journal']],
     Window: () => (OB.windows ? OB.windows.list : []).map((w) => [(w.id === OB.windows.activeId ? '✓ ' : '') + (w.title || w.hash), () => OB.windows.focus(w.id), '', w.id])
@@ -33817,6 +33981,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     const b = UI.book;
     if (r && r.id === 'tieout') return tieOut(el, b);
     if (r && r.id === 'update') return UI.qbUpdate(el, b);
+    if (r && r.id === 'export') return exportAll(el, b);
     const full = OB.prefs.get('qbFull:' + b.company.id), snap = UI.qbSnapshot ? UI.qbSnapshot(b) : null;
     let cmp = null; if (snap) { try { cmp = OB.qbsync.compare(b, snap); } catch (e) { cmp = null; } }
     const sent = b.company.qbSent || {}, nSent = Object.keys(sent).filter((k) => sent[k].qbTxnId).length, nProb = Object.keys(sent).filter((k) => sent[k].problem && !sent[k].qbTxnId).length;
@@ -33869,6 +34034,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
           <p class="muted small">Before sending, choose <strong>Window › Close All</strong> in QuickBooks: open reports and registers recalculate after every entry and can make QuickBooks stop.</p>
           <p class="muted small">First time: open the company file as Admin in single-user mode; when QuickBooks asks, allow "VaultBook Connector" (Yes, always). Windows administrator rights are not needed. The connector never searches for files; it always asks.</p></section>
         <section class="card"><h2>Other ways</h2><ul class="report-links">
+          <li><a href="#/qbd/export" data-testid="qbd-export-link"><strong>Export the whole company to QuickBooks Desktop</strong><span>One .iif with every list and transaction, for a new QuickBooks company file. Every account balance matches VaultBook.</span></a></li>
           <li><a href="#/migrate"><strong>Import from QuickBooks files</strong><span>IIF lists, General Ledger CSV, QuickBooks Online Excel reports — when the connector cannot run.</span></a></li>
           <li><a href="#/bankfeed"><strong>Bank feed › Export (.iif)</strong><span>Send bank-feed transactions as an IIF file (payments arrive unapplied; use with the payments-to-apply list).</span></a></li></ul>
           ${imports.length ? `<h3 class="qbd-h3">Import history</h3><table class="data compact" data-testid="qbd-history"><tbody>${imports.map((x) => `<tr><td>${esc(when(x.at))}</td><td>${esc(x.from || '')}</td><td class="memo">${esc(x.summary || '')}</td></tr>`).join('')}</tbody></table>` : ''}</section>
@@ -33879,6 +34045,37 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       x.addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) UI.qbLoadFile(b, f).then(() => { if (location.hash.indexOf('#/qbd') === 0) UI.render(); }); });
     });
   };
+
+  /** 1.81: #/qbd/export — the whole company as one .iif for a new QuickBooks Desktop company (OB.qbexport.companyIIF). */
+  function exportAll(el, b) {
+    const X = OB.qbexport, r = X.companyIIF(b), file = U.safeFileName(b.company.name + '_for_QuickBooks_Desktop_' + U.today()) + '.iif';
+    const rows = (o) => Object.keys(o).map((k) => `<tr><td>${esc(k)}</td><td class="num">${o[k].toLocaleString('en-US')}</td></tr>`).join('');
+    const L = r.lists, unapplied = (r.counts['Customer payments (unapplied)'] || 0) + (r.counts['Bill payments (unapplied)'] || 0);
+    el.innerHTML = UI.page('Export to QuickBooks Desktop', `<a class="btn" href="#/qbd">QuickBooks Desktop</a><button class="btn primary" id="qbx-dl" data-testid="qbx-download">Download .iif</button>`, `
+      <section class="card" data-testid="qbx-summary"><h2>What goes in the file</h2>
+        <p>Every list and every posted transaction of <strong>${esc(b.company.name)}</strong>, all dates: ${r.txnCount.toLocaleString('en-US')} entries.</p>
+        <div class="qbd-grid" style="align-items:start">
+          <table class="data compact"><thead><tr><th>Lists</th><th class="num">Count</th></tr></thead><tbody>${rows({ Accounts: L.accounts, Customers: L.customers, Vendors: L.vendors, 'Items and sales tax items': L.items, Classes: L.classes })}</tbody></table>
+          <table class="data compact" data-testid="qbx-counts"><thead><tr><th>Transactions</th><th class="num">Count</th></tr></thead><tbody>${rows(r.counts)}</tbody></table>
+        </div>
+        ${Object.keys(r.skipped).length ? `<h3 class="qbd-h3">Left out</h3><table class="data compact"><tbody>${rows(r.skipped)}</tbody></table><p class="muted small">Estimates, sales orders and purchase orders do not post, and voided entries have no amounts, so neither changes a balance.</p>` : ''}
+        ${r.problems.length ? `<h3 class="qbd-h3">Fix before importing</h3><ul data-testid="qbx-problems">${r.problems.slice(0, 20).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      </section>
+      <section class="card"><h2>Open it in QuickBooks Desktop</h2>
+        <ol class="qbd-how">
+          <li>In QuickBooks Desktop choose <strong>File › New Company</strong> and save a new, empty company file (.qbw). Importing into a company that already has entries would add them twice.</li>
+          <li>Choose <strong>File › Utilities › Import › IIF Files</strong> and pick <code>${esc(file)}</code>. QuickBooks creates the accounts, customers, vendors, items and classes, then records every entry.</li>
+          <li>${unapplied ? `Apply the ${unapplied.toLocaleString('en-US')} payments: an .iif cannot link a payment to its invoice or bill, so they arrive as unapplied credits. Each one's memo says what it pays ("Pays invoice INV-1001 $500.00"); apply them in <strong>Customers › Receive Payments</strong> and <strong>Vendors › Pay Bills</strong>. A/R and A/P totals are right before you do.` : 'There are no payments to apply.'}</li>
+          <li>Compare <strong>Reports › Accountant &amp; Taxes › Trial Balance</strong> in QuickBooks with VaultBook's <a href="#/report/tb">Trial Balance</a>: every account matches.</li>
+        </ol>
+        <p class="muted small">How entries arrive: invoices, bills, checks, deposits, card charges, transfers and payments as those forms; sales receipts, credit memos, vendor credits, refunds, inventory adjustments and journal entries as journal entries. An invoice's cost of goods sold follows it as a journal entry, so items arrive as non-inventory parts and QuickBooks does not cost them a second time.${r.clearing ? ` A journal entry with more than one A/R or A/P line is split through <strong>${esc(r.clearing)}</strong>, which ends at zero.` : ''} Names follow QuickBooks' limits (31 characters for accounts and items, 41 for customers and vendors, no colons); a vendor with a customer's name gets "(V)".</p>
+        <p class="muted small">Why an .iif and not a .qbw: only QuickBooks can write its own company file (an encrypted database). QuickBooks makes the .qbw when it imports this file, and you work in that file as usual.</p>
+      </section>`, 'One file with all of this company\'s books, for a new QuickBooks Desktop company file.');
+    el.querySelector('#qbx-dl').addEventListener('click', () => {
+      U.download(file, new Blob([X.toAnsi(r.text)], { type: 'text/plain' }));
+      UI.toast('Saved ' + file + ': ' + r.txnCount.toLocaleString('en-US') + ' entries.');
+    });
+  }
 
   function tieOut(el, b) {
     const full = OB.prefs.get('qbFull:' + b.company.id);

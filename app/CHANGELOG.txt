@@ -1,6 +1,30 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.81.0  (2026-12-15)  Export the whole company to QuickBooks Desktop
+---------------------------------------------------------------------------
+  * QuickBooks Desktop › Export the whole company (also File › Export to
+    QuickBooks Desktop) saves one .iif with every account, customer,
+    vendor, item, sales tax item and class, and every posted transaction.
+    Import it into a new, empty QuickBooks Desktop company (File ›
+    Utilities › Import › IIF Files) and QuickBooks keeps it all in its
+    own .qbw.
+  * Invoices, bills, checks, deposits, card charges, transfers, customer
+    payments and bill payments arrive as those forms; sales receipts,
+    credit memos, vendor credits, refunds, inventory adjustments and
+    journal entries as journal entries. An invoice's cost of goods sold
+    follows it as a journal entry, so every account balance in
+    QuickBooks equals VaultBook's.
+  * Payments arrive unapplied (an .iif cannot link them); each memo says
+    which invoice or bill it pays.
+  * Names follow QuickBooks' limits: 31 characters for accounts and
+    items, 41 for customers and vendors, no colons, and a vendor with a
+    customer's name gets "(V)". A journal entry with more than one A/R or
+    A/P line goes through a clearing account that ends at zero.
+  * Why not a .qbw directly: only QuickBooks can write its own company
+    file, an encrypted database. The .qbw reader VaultBook uses (and the
+    "QBW Converter" tool) reads .qbw files; it cannot create one.
+
 1.80.0  (2026-12-15)  Capital One Spark and other card statement PDFs
 ---------------------------------------------------------------------------
   * Import bank statement reads Capital One Spark (and other Capital One)

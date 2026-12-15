@@ -12,6 +12,7 @@
     const b = UI.book;
     if (r && r.id === 'tieout') return tieOut(el, b);
     if (r && r.id === 'update') return UI.qbUpdate(el, b);
+    if (r && r.id === 'export') return exportAll(el, b);
     const full = OB.prefs.get('qbFull:' + b.company.id), snap = UI.qbSnapshot ? UI.qbSnapshot(b) : null;
     let cmp = null; if (snap) { try { cmp = OB.qbsync.compare(b, snap); } catch (e) { cmp = null; } }
     const sent = b.company.qbSent || {}, nSent = Object.keys(sent).filter((k) => sent[k].qbTxnId).length, nProb = Object.keys(sent).filter((k) => sent[k].problem && !sent[k].qbTxnId).length;
@@ -64,6 +65,7 @@
           <p class="muted small">Before sending, choose <strong>Window › Close All</strong> in QuickBooks: open reports and registers recalculate after every entry and can make QuickBooks stop.</p>
           <p class="muted small">First time: open the company file as Admin in single-user mode; when QuickBooks asks, allow "VaultBook Connector" (Yes, always). Windows administrator rights are not needed. The connector never searches for files; it always asks.</p></section>
         <section class="card"><h2>Other ways</h2><ul class="report-links">
+          <li><a href="#/qbd/export" data-testid="qbd-export-link"><strong>Export the whole company to QuickBooks Desktop</strong><span>One .iif with every list and transaction, for a new QuickBooks company file. Every account balance matches VaultBook.</span></a></li>
           <li><a href="#/migrate"><strong>Import from QuickBooks files</strong><span>IIF lists, General Ledger CSV, QuickBooks Online Excel reports — when the connector cannot run.</span></a></li>
           <li><a href="#/bankfeed"><strong>Bank feed › Export (.iif)</strong><span>Send bank-feed transactions as an IIF file (payments arrive unapplied; use with the payments-to-apply list).</span></a></li></ul>
           ${imports.length ? `<h3 class="qbd-h3">Import history</h3><table class="data compact" data-testid="qbd-history"><tbody>${imports.map((x) => `<tr><td>${esc(when(x.at))}</td><td>${esc(x.from || '')}</td><td class="memo">${esc(x.summary || '')}</td></tr>`).join('')}</tbody></table>` : ''}</section>
@@ -74,6 +76,37 @@
       x.addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) UI.qbLoadFile(b, f).then(() => { if (location.hash.indexOf('#/qbd') === 0) UI.render(); }); });
     });
   };
+
+  /** 1.81: #/qbd/export — the whole company as one .iif for a new QuickBooks Desktop company (OB.qbexport.companyIIF). */
+  function exportAll(el, b) {
+    const X = OB.qbexport, r = X.companyIIF(b), file = U.safeFileName(b.company.name + '_for_QuickBooks_Desktop_' + U.today()) + '.iif';
+    const rows = (o) => Object.keys(o).map((k) => `<tr><td>${esc(k)}</td><td class="num">${o[k].toLocaleString('en-US')}</td></tr>`).join('');
+    const L = r.lists, unapplied = (r.counts['Customer payments (unapplied)'] || 0) + (r.counts['Bill payments (unapplied)'] || 0);
+    el.innerHTML = UI.page('Export to QuickBooks Desktop', `<a class="btn" href="#/qbd">QuickBooks Desktop</a><button class="btn primary" id="qbx-dl" data-testid="qbx-download">Download .iif</button>`, `
+      <section class="card" data-testid="qbx-summary"><h2>What goes in the file</h2>
+        <p>Every list and every posted transaction of <strong>${esc(b.company.name)}</strong>, all dates: ${r.txnCount.toLocaleString('en-US')} entries.</p>
+        <div class="qbd-grid" style="align-items:start">
+          <table class="data compact"><thead><tr><th>Lists</th><th class="num">Count</th></tr></thead><tbody>${rows({ Accounts: L.accounts, Customers: L.customers, Vendors: L.vendors, 'Items and sales tax items': L.items, Classes: L.classes })}</tbody></table>
+          <table class="data compact" data-testid="qbx-counts"><thead><tr><th>Transactions</th><th class="num">Count</th></tr></thead><tbody>${rows(r.counts)}</tbody></table>
+        </div>
+        ${Object.keys(r.skipped).length ? `<h3 class="qbd-h3">Left out</h3><table class="data compact"><tbody>${rows(r.skipped)}</tbody></table><p class="muted small">Estimates, sales orders and purchase orders do not post, and voided entries have no amounts, so neither changes a balance.</p>` : ''}
+        ${r.problems.length ? `<h3 class="qbd-h3">Fix before importing</h3><ul data-testid="qbx-problems">${r.problems.slice(0, 20).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      </section>
+      <section class="card"><h2>Open it in QuickBooks Desktop</h2>
+        <ol class="qbd-how">
+          <li>In QuickBooks Desktop choose <strong>File › New Company</strong> and save a new, empty company file (.qbw). Importing into a company that already has entries would add them twice.</li>
+          <li>Choose <strong>File › Utilities › Import › IIF Files</strong> and pick <code>${esc(file)}</code>. QuickBooks creates the accounts, customers, vendors, items and classes, then records every entry.</li>
+          <li>${unapplied ? `Apply the ${unapplied.toLocaleString('en-US')} payments: an .iif cannot link a payment to its invoice or bill, so they arrive as unapplied credits. Each one's memo says what it pays ("Pays invoice INV-1001 $500.00"); apply them in <strong>Customers › Receive Payments</strong> and <strong>Vendors › Pay Bills</strong>. A/R and A/P totals are right before you do.` : 'There are no payments to apply.'}</li>
+          <li>Compare <strong>Reports › Accountant &amp; Taxes › Trial Balance</strong> in QuickBooks with VaultBook's <a href="#/report/tb">Trial Balance</a>: every account matches.</li>
+        </ol>
+        <p class="muted small">How entries arrive: invoices, bills, checks, deposits, card charges, transfers and payments as those forms; sales receipts, credit memos, vendor credits, refunds, inventory adjustments and journal entries as journal entries. An invoice's cost of goods sold follows it as a journal entry, so items arrive as non-inventory parts and QuickBooks does not cost them a second time.${r.clearing ? ` A journal entry with more than one A/R or A/P line is split through <strong>${esc(r.clearing)}</strong>, which ends at zero.` : ''} Names follow QuickBooks' limits (31 characters for accounts and items, 41 for customers and vendors, no colons); a vendor with a customer's name gets "(V)".</p>
+        <p class="muted small">Why an .iif and not a .qbw: only QuickBooks can write its own company file (an encrypted database). QuickBooks makes the .qbw when it imports this file, and you work in that file as usual.</p>
+      </section>`, 'One file with all of this company\'s books, for a new QuickBooks Desktop company file.');
+    el.querySelector('#qbx-dl').addEventListener('click', () => {
+      U.download(file, new Blob([X.toAnsi(r.text)], { type: 'text/plain' }));
+      UI.toast('Saved ' + file + ': ' + r.txnCount.toLocaleString('en-US') + ' entries.');
+    });
+  }
 
   function tieOut(el, b) {
     const full = OB.prefs.get('qbFull:' + b.company.id);

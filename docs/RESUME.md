@@ -560,3 +560,7 @@ Next: the user loads the demo company from the start screen (Alt+L) and reviews 
 
 ### 2026-12-15 — CCS — Capital One Spark and other card statement PDFs (1.80.0)
 - Import bank statement reads "Trans Date | Post Date | Description | Amount" card statements and reconciles them to the account summary. Regression check: `app/tests/dev/cardstatement_ui.py`. Details in `docs/PROJECT_STATE.md` "1.80.0 checkpoint".
+
+### 2026-12-15 — QBX — Export the whole company to QuickBooks Desktop (1.81.0)
+- One .iif with every list and posted transaction for a new QuickBooks Desktop company (`#/qbd/export`); a .qbw cannot be written outside QuickBooks (DEC-062). Regression check: `app/tests/dev/qbexport_all_ui.py`, Node DM-06/DM-07. Details in `docs/PROJECT_STATE.md` "1.81.0 checkpoint".
+
