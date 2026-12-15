@@ -690,6 +690,17 @@ QUICKBOOKS DESKTOP SECTION (1.32)
 - Tie-out report: every balance-sheet account, QuickBooks against
   VaultBook. Differences appear when either side changed after the export.
 
+CAPITAL ONE SPARK AND OTHER CARD STATEMENTS (1.80)
+- Banking > Import bank statement, choose the credit card account, drop
+  the statement PDF (several months at once is fine) and press Extract.
+- Check totals should show both totals matching the Account summary. If
+  one does not match, compare the listed lines with the PDF before sending.
+- Payments and credits show as money in, charges, fees and interest as
+  money out. Lines are dated on the post date.
+- Each cardholder's lines are listed under their name and card number.
+- Send the lines to the Bank feed and match or add them as usual. Lines
+  already imported are skipped.
+
 CITI CARD STATEMENTS (1.65)
 - Banking > Import bank statement, choose the card account, drop the Citi
   PDF and press Extract.

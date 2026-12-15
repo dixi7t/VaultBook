@@ -557,3 +557,6 @@ Next: the user loads the demo company from the start screen (Alt+L) and reviews 
 
 ### 2026-12-11 — RCL — Reclassify in the right-click menu (1.78.1)
 - Right-click a row > Reclassify… opens the Reclassify review for that line. See PROJECT_STATE "1.78.1 checkpoint".
+
+### 2026-12-15 — CCS — Capital One Spark and other card statement PDFs (1.80.0)
+- Import bank statement reads "Trans Date | Post Date | Description | Amount" card statements and reconciles them to the account summary. Regression check: `app/tests/dev/cardstatement_ui.py`. Details in `docs/PROJECT_STATE.md` "1.80.0 checkpoint".
