@@ -564,3 +564,6 @@ Next: the user loads the demo company from the start screen (Alt+L) and reviews 
 ### 2026-12-15 — QBX — Export the whole company to QuickBooks Desktop (1.81.0)
 - One .iif with every list and posted transaction for a new QuickBooks Desktop company (`#/qbd/export`); a .qbw cannot be written outside QuickBooks (DEC-062). Regression check: `app/tests/dev/qbexport_all_ui.py`, Node DM-06/DM-07. Details in `docs/PROJECT_STATE.md` "1.81.0 checkpoint".
 
+
+### 2026-12-15 — TAB — Company name in the browser tab (1.82.0)
+- The tab title is the open company's name; "VaultBook" on the company list and on a locked company's unlock screen. Regression check: `app/tests/dev/tabtitle_ui.py`. Details in `docs/PROJECT_STATE.md` "1.82.0 checkpoint".

@@ -29,6 +29,10 @@ payroll, sales tax, bank feed lines to review, reconciliations, fixed assets,
 budgets, classes, 1099 vendors, a closed year and EBITDA. Your own companies
 are not touched; delete the demo from the companies list when you are done.
 
+Several companies at once: open each in its own browser tab. The tab shows
+the open company's name (or "VaultBook" on the companies list and on a
+locked company's unlock screen), so the tabs are easy to tell apart.
+
 a) Create the company. Choose:
    - Accounting basis. Accrual (income when invoiced, expenses when billed) or
      Cash (income when money arrives, expenses when paid). You can switch any

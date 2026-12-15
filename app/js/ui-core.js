@@ -428,8 +428,15 @@
   }, true);
   UI.qs = (o) => Object.keys(o).filter((k) => o[k] !== undefined && o[k] !== '').map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(o[k])).join('&');
 
+  /* 1.82: the browser tab shows the open company's name, so several tabs with different companies are told apart.
+     With no company open (start screen, unlock screen) it says VaultBook: a locked company's name stays off the tab. */
+  UI.tabTitle = () => {
+    const name = UI.book && UI.book.company && String(UI.book.company.name || '').trim();
+    document.title = name || 'VaultBook';
+  };
   UI.render = () => {
     const main = document.getElementById('main');
+    UI.tabTitle();
     if (!UI.book) { document.body.classList.add('no-company'); document.getElementById('topbar-title').textContent = ''; return UI.routes.companies(main, {}); }
     document.body.classList.remove('no-company');
     const r = UI.parseHash();
