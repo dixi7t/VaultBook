@@ -669,3 +669,13 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: cardstatement_ui 14/14; citicard_ui 9/9; feedengine_ui 11/11; studio_ui 40/40; bankfeed_ui 43/43; Node 354/354; e2e 192/192; build --check OK. The user's three real Spark statements (Jan, Feb, Nov 2026) were checked locally: every line found, credits and debits match the account summary to the cent. They are not committed (private data).
 - Status: PASS in automation; NEEDS VERIFICATION by the user importing into the real company.
 - Next action: user imports the Spark PDFs into the GPI card account and reviews the Bank feed.
+
+## 1.81.0 checkpoint (2026-12-15) — Export the whole company to QuickBooks Desktop
+- Branch `claude/project-thread-hbjcyj` on main 1.80.0.
+- Change: `OB.qbexport.companyIIF(book)` (DEC-062): every account, customer, vendor, item, sales tax item and class, and every posted transaction, in one .iif for a new QuickBooks Desktop company. `invoicesIIF` and `bankIIF` accept `contactNames` (and `names` / `itemNames` for invoices) so all parts use the same QuickBooks names. Screen `#/qbd/export` (link on the QuickBooks Desktop page, File › Export to QuickBooks Desktop, Accountant menu, search). No storage or schema change.
+- Files: `app/js/qbexport.js`, `app/js/ui-qbd.js`, `app/js/ui-menubar.js`, `app/js/ui-palette.js`, `app/js/schema.js` (1.81.0), CHANGELOG, USER_GUIDE, `app/tests/demo.tests.js` (DM-06, DM-07), new `app/tests/dev/qbexport_all_ui.py`, rebuilt index.html + bundle.
+- Tests: Node 356/356 (DM-06: demo company file parses with no errors, 2,115 entries all balance, all 60 accounts tie to VaultBook; DM-07: names, (V), 31-character cut, clearing nets to zero); qbexport_all_ui 7/7; qbd_ui 13/13; menubar_ui 17/17; e2e 192/192; build --check OK.
+- Known gap: importing the same file into a fresh VaultBook company (qbimport.plan) stops on VaultBook's own customer-deposit rule for one demo invoice; that is VaultBook's importer, not QuickBooks. Not imported into a real QuickBooks Desktop (none available here).
+- Status: PASS in automation; NEEDS VERIFICATION in QuickBooks Desktop.
+- Next action: user imports the demo company's file into a new QuickBooks Desktop company and compares the Trial Balance.
+

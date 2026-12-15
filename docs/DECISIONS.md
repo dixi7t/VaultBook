@@ -576,6 +576,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: reports, registers, lists. No schema change (DATA_VERSION 8).
 - Verification needed: user review.
 
+### DEC-062 — "Export as .qbw" is a whole-company .iif for a new QuickBooks Desktop company, not a .qbw writer
+- Date: 2026-12-15
+- Status: Accepted (user asked to export all VaultBook data as a .qbw that works directly in QuickBooks Desktop, pointing at "QBW Converter (3).html")
+- Context: the attached converter bundles the open-source `qbw` reader (2xf.org, the same crate as `app/tools/qbw-wasm`) compiled to WebAssembly. Its exports are `qbw_convert` (read to JSON), `qbw_patch` and `qbw_edit`; the last two only rewrite existing memo text in a .qbw the user already has, same length or shorter, plain ASCII. Neither it nor the crate can create a company file or add an account or transaction. A .qbw is an encrypted SQL Anywhere 17 database with Intuit's schema; only QuickBooks writes one that QuickBooks will trust.
+- Decision: `OB.qbexport.companyIIF` writes every list and every posted transaction to one .iif for File › Utilities › Import › IIF Files in a new, empty company; QuickBooks then holds it in its own .qbw. Native forms where the existing exporters are proven (INVOICE, CHECK/DEPOSIT/CREDIT CARD/TRANSFER, PAYMENT, BILLPMT) plus BILL; everything else GENERAL JOURNAL; what a form cannot carry follows as a journal entry so each account total equals VaultBook's; >1 A/R or A/P line per journal goes through a clearing account that nets to zero. Screen `#/qbd/export`.
+- Alternatives considered: writing a .qbw (rejected: no writer exists, and a hand-made database would risk corrupting the user's QuickBooks data); extending the connector (qbXML through QuickBooks itself) to every type (possible later, needs a Windows PC with QuickBooks to test).
+- Risks: payments arrive unapplied; items arrive as non-inventory parts; jobs arrive as top-level customers; sales receipts and credit memos arrive as journal entries. Not yet imported into a real QuickBooks Desktop.
+- Impact on requirements/tasks: QuickBooks Desktop section; no storage change (DATA_VERSION 8).
+- Verification needed: import the demo company's file into a new QuickBooks Desktop company and compare the Trial Balance.
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded
