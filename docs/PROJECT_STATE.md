@@ -687,3 +687,11 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: tabtitle_ui 7/7; Node 356/356; e2e 192/192; build --check OK. (Python Playwright 1.63.0 run with `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers`.)
 - Status: PASS in automation.
 - Next action: none for this feature; user checks two tabs with two companies.
+
+## 1.83.0 checkpoint (2026-12-15) — Math in amount fields; type entries into the bank register
+- Branch `claude/project-thread-ujfqva` on main 1.82.0. Chosen by the user from the productivity audit (DEC-063).
+- Change: `U.calc` / `U.calcText` (util.js) work out + - * / %, brackets; new `app/js/ui-calc.js` puts the result in amount, quantity and rate fields (Enter, Tab, =, leaving the field, Ctrl+S, submit) with a live "= result" tip; `U.toCents` unchanged. Bank and card registers get a blank first row (ui-pages.js `quickRow`/`bindQuickRow`) that posts a check, expense, deposit, credit card credit or transfer built by `OB.registers.quickType/quickDraft` (registers.js) through `Book.saveTransaction`. ui-forms.js `gather` no longer throws while a sum is being typed. CSS in app.css.
+- Files: `app/js/util.js`, `app/js/ui-calc.js` (new), `app/js/registers.js`, `app/js/ui-pages.js`, `app/js/ui-forms.js`, `app/js/schema.js` (1.83.0), `app/css/app.css`, `app/index.src.html`, CHANGELOG, USER_GUIDE, DECISIONS (DEC-063), new `app/tests/regentry.tests.js` (RE-01..05) and `app/tests/dev/regentry_ui.py`, rebuilt index.html + bundles.
+- Tests: Node 361/361; regentry_ui 24/24; e2e 192/192; ctxmenu_ui 26/26; customize_ui 23/23; rowsel_ui 20/20; selection_ui 33/33; txdetail_ui 25/25; feedengine_ui 11/11; paste_ui 19/19; reclass_pick_ui 17/17 (one earlier run timed out waiting for the long demo register to draw, then passed twice); build --check OK.
+- Status: PASS in automation.
+- Next action: user tries a few sums and a week of bank entries in the register.

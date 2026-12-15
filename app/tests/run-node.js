@@ -31,6 +31,7 @@ require('./reports.tests.js');
 require('./bulkdelete.tests.js');
 require('./gdrive.tests.js');
 require('./shape.tests.js');
+require('./regentry.tests.js');
 var pass = 0, fail = 0;
 OB.runTests(function (r) {
   if (r.ok) { pass++; console.log('  ok   ' + r.name + ' (' + r.ms + 'ms)' + (r.info ? ' — ' + r.info : '')); }

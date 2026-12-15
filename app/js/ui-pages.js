@@ -363,6 +363,81 @@
   }
 
   /* =============== Account register =============== */
+  /* 1.83: the blank row at the top of a bank or credit card register. Enter (or Ctrl+Enter) records it as an ordinary
+   * transaction through Book.saveTransaction (OB.registers.quickDraft picks the type); the row then clears for the
+   * next entry and keeps the date. Esc clears the row. Full forms are still one click away (Split… opens one). */
+  const quickMem = {};   // account id → last date typed, for the next entry
+  const quickRow = (a, cols) => {
+    const d = quickMem[a.id] || UI.workDate();
+    return `<tr class="reg-new" data-testid="reg-new"><td><input class="smart-date" data-q="date" value="${esc(U.fmtDate(d))}" autocomplete="off" spellcheck="false" aria-label="Date" title="Type it any way: 6/20, june20, t for today, +1"></td>
+      <td class="reg-new-type muted small" data-q="type" aria-live="polite"></td>
+      <td><input data-q="number" aria-label="Number" maxlength="20" autocomplete="off"></td>
+      <td>${UI.comboHtml('contact', 'any', '', 'data-q="contactId"', { placeholder: 'Payee', label: 'Payee or name' })}</td>
+      <td>${UI.comboHtml('account', 'line', '', 'data-q="otherId"', { placeholder: 'Account', label: 'Account (other side)' })}</td>
+      <td><input data-q="memo" aria-label="Memo" maxlength="500" autocomplete="off"></td>
+      <td class="num"><input class="money" data-q="moneyIn" inputmode="decimal" aria-label="${esc(cols[0])}" autocomplete="off"></td>
+      <td class="num"><input class="money" data-q="moneyOut" inputmode="decimal" aria-label="${esc(cols[1])}" autocomplete="off"></td>
+      <td colspan="2" class="reg-new-act"><button type="button" class="btn small primary" data-q="record" data-testid="reg-record" title="Record (Enter)">Record</button><button type="button" class="btn small ghost" data-q="split" title="Open the full form for splits, classes or attachments">Split…</button></td></tr>`;
+  };
+  const bindQuickRow = (el, a) => {
+    const b = UI.book, row = el.querySelector('tr.reg-new'); if (!row) return;
+    const f = (k) => row.querySelector(`[data-q="${k}"]`);
+    const readDate = () => { const v = f('date').value.trim(); return v ? U.smartDate(v, UI.workDate()) : null; };
+    f('date').addEventListener('blur', () => { const d = readDate(); if (d) f('date').value = U.fmtDate(d); });
+    const read = () => ({ date: readDate(), number: f('number').value, contactId: f('contactId').value, otherId: f('otherId').value, memo: f('memo').value, moneyIn: f('moneyIn').value, moneyOut: f('moneyOut').value });
+    const TYPE_TEXT = { check: 'Check', expense: 'Expense', deposit: 'Deposit', ccCredit: 'Card credit', transfer: 'Transfer' };
+    const showType = () => {
+      const e = read(); let dir = '';
+      try { dir = e.moneyIn && U.toCents(e.moneyIn) ? 'in' : e.moneyOut && U.toCents(e.moneyOut) ? 'out' : ''; } catch (x) { dir = ''; }
+      const ty = dir || e.otherId ? OB.registers.quickType(b, a.id, e.otherId, dir || 'out', e.number) : '';
+      f('type').textContent = TYPE_TEXT[ty] || '';
+    };
+    row.addEventListener('input', showType); row.addEventListener('change', showType);
+    // one amount column at a time, as in a paper register
+    f('moneyIn').addEventListener('input', () => { if (f('moneyIn').value.trim()) f('moneyOut').value = ''; });
+    f('moneyOut').addEventListener('input', () => { if (f('moneyOut').value.trim()) f('moneyIn').value = ''; });
+    const clear = () => { ['number', 'memo', 'moneyIn', 'moneyOut'].forEach((k) => { f(k).value = ''; });
+      row.querySelectorAll('.combo').forEach((c) => { c.querySelector('input[type=hidden]').value = ''; c.querySelector('.combo-input').value = ''; c.classList.remove('invalid'); });
+      row.querySelectorAll('.invalid').forEach((x) => x.classList.remove('invalid')); showType(); };
+    let busy = false;
+    const record = () => {
+      if (busy) return;
+      row.querySelectorAll('input.money').forEach((x) => { if (UI.calcSettle) UI.calcSettle(x); });
+      row.querySelectorAll('.invalid').forEach((x) => x.classList.remove('invalid'));
+      const e = read();
+      if (!e.date) { f('date').classList.add('invalid'); f('date').focus(); UI.toast('Enter a valid date.', 'error'); return; }
+      let draft;
+      try { draft = OB.registers.quickDraft(b, a.id, e); } catch (x) {
+        const t = f(x.field) || f('moneyOut'), box = t.closest('.combo'); (box || t).classList.add('invalid');
+        (box ? box.querySelector('.combo-input') : t).focus(); UI.toast(x.message, 'error'); return;
+      }
+      draft.clientToken = U.uid('regq');
+      busy = true;
+      b.saveTransaction(draft).then((t) => {
+        quickMem[a.id] = e.date; UI._regQuickFocus = a.id;
+        UI.toast(UI.typeLabel(t.type) + ' of ' + U.fmt(t.total || b.txnTotal(t), { symbol: true }) + ' recorded.');
+        UI.render();
+      }).catch((x) => { busy = false; UI.toast(x && x.message ? x.message : String(x), 'error'); const t = x && x.field && f(x.field === 'accountId' ? 'otherId' : x.field); if (t) { const box = t.closest('.combo'); (box || t).classList.add('invalid'); } });
+    };
+    f('record').addEventListener('click', record);
+    f('split').addEventListener('click', () => {
+      const e = read(); let dir = 'out';
+      try { if (e.moneyIn && U.toCents(e.moneyIn)) dir = 'in'; } catch (x) { /* keep out */ }
+      const ty = OB.registers.quickType(b, a.id, e.otherId, dir, e.number) || (a.type === 'bank' ? (dir === 'in' ? 'deposit' : 'expense') : (dir === 'in' ? 'ccCredit' : 'expense'));
+      UI.go('#/txn/new?' + UI.qs({ type: ty === 'transfer' ? 'transfer' : ty, account: a.id, contact: e.contactId || '', date: e.date || '' }));
+    });
+    row.addEventListener('keydown', (ev) => {
+      const t = ev.target;
+      if (ev.key === 'Escape' && !(t.closest('.combo') && document.querySelector('#combo-list:not([hidden])'))) { ev.preventDefault(); ev.stopPropagation(); clear(); f('date').focus(); return; }
+      if (ev.key !== 'Enter' || ev.isComposing) return;
+      if (t.matches('button')) return;   // a focused button does its own job
+      if (t.closest('.combo') && !(ev.ctrlKey || ev.metaKey)) return;   // the combo picks and moves on
+      ev.preventDefault(); ev.stopPropagation(); record();
+    });
+    showType();
+    if (UI._regQuickFocus === a.id) { UI._regQuickFocus = ''; const d = f('date'); d.focus(); d.select(); }
+  };
+
   routes.register = (el, r) => {
     const b = UI.book, a = b.accById[r.id];
     if (!a) { el.innerHTML = UI.page('Account not found', '', UI.empty('This account does not exist.')); return; }
@@ -377,6 +452,7 @@
     if (a.type === 'bank') cols = ['Deposit', 'Payment'];
     if (a.type === 'cc') cols = ['Payment', 'Charge'];
     const shown = rows.slice(page * size, page * size + size);
+    const canType = isBank && a.active !== false && !czOn && page === 0;   // 1.83: type an entry straight into the register
     el.innerHTML = UI.page(b.accountLabel(a.id), `
       ${isBank ? `<a class="btn" href="#/reconcile?account=${esc(a.id)}">Reconcile</a><a class="btn" href="#/bankfeed?account=${esc(a.id)}">Bank feed</a>` : ''}
       <a class="btn" href="#/paste?account=${esc(a.id)}" data-testid="reg-paste">Paste entries</a>${UI.reclassPick ? UI.reclassPick.button('reg-reclass') : ''}${UI.columnsButton('list:register')}<button class="btn" id="reg-export">Export</button>`, `
@@ -389,7 +465,8 @@
         <label>To <input type="date" id="reg-to" value="${esc(r.params.to || '')}"></label>
         <button class="btn small" id="reg-apply">Apply</button>
       </div>
-      ${shown.length ? `<table class="data"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Payee / name</th><th>Account (other side)</th><th>Memo</th><th class="num">${cols[0]}</th><th class="num">${cols[1]}</th><th data-col="Cleared" title="Cleared status"><span aria-hidden="true">✓</span><span class="sr-only">Cleared</span></th><th class="num">Balance</th></tr></thead><tbody>
+      ${shown.length || canType ? `<table class="data"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Payee / name</th><th>Account (other side)</th><th>Memo</th><th class="num">${cols[0]}</th><th class="num">${cols[1]}</th><th data-col="Cleared" title="Cleared status"><span aria-hidden="true">✓</span><span class="sr-only">Cleared</span></th><th class="num">Balance</th></tr></thead><tbody>
+      ${canType ? quickRow(a, cols) : ''}${!shown.length ? `<tr class="reg-empty"><td colspan="10" class="muted">No transactions in this account${q || r.params.from ? ' match the filters.' : ' yet.'} Type the first one in the row above.</td></tr>` : ''}
       ${shown.map((x) => `<tr class="click${x.t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(x.t.id)}"${UI.rk(x.t, a.id, x.i)}><td>${UI.date(x.t.date)}</td><td>${esc(UI.typeLabel(x.t.type))}</td><td>${esc(x.t.number)}</td>
         <td>${esc(UI.contactName(x.s.contactId || x.t.contactId))}</td><td class="memo">${esc(b.splitCounterpart(x.t, x.i))}</td><td class="memo">${esc(x.s.memo || x.t.memo)}</td>
         <td class="num">${x.amount > 0 ? UI.money(x.amount) : ''}</td><td class="num">${x.amount < 0 ? UI.money(-x.amount) : ''}</td>
@@ -401,6 +478,7 @@
     if (UI.reclassPick) { const tbl = el.querySelector('table.data'); if (tbl) UI.reclassPick.bind(el, { button: '#reg-reclass', scope: tbl, accountId: a.id, side: isBank ? 'other' : 'row', source: 'Register ' + b.accountLabel(a.id) }); else { const x = el.querySelector('#reg-reclass'); if (x) x.remove(); } }
     UI.fillLayout(el, 'table.data', 'list:register', 1);
     UI.bindRowLinks(el);
+    if (canType) bindQuickRow(el, a);
     const apply = () => UI.go('#/register/' + a.id + '?' + UI.qs({ q: el.querySelector('#reg-q').value, from: el.querySelector('#reg-from').value, to: el.querySelector('#reg-to').value, tb: r.params.tb, sb: r.params.sb, sd: r.params.sd }));
     el.querySelector('#reg-apply').addEventListener('click', apply);
     el.querySelector('#reg-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });

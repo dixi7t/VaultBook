@@ -115,5 +115,44 @@
   /** Tally-style balance text: "1,234.00 Dr" / "56.00 Cr". */
   R.drcr = function (cents) { return cents === 0 ? '' : U.fmt(Math.abs(cents)) + (cents > 0 ? ' Dr' : ' Cr'); };
 
+  /* ---------- 1.83: typing an entry straight into a bank or credit card register ----------
+   * The register's blank row (date, no., payee, account, memo, money in, money out) becomes an ordinary transaction,
+   * posted through Book.saveTransaction like the full forms (same validation, closing date, double entry):
+   *   bank  money out → Check when the No. is a number, else Expense;  money in  → Deposit
+   *   card  charge    → Expense (paid from the card);                   payment/credit → Credit Card Credit
+   *   the other account is another bank or card account → Transfer (from the account the money leaves). */
+  var MOVES = { bank: 1, cc: 1 };
+  /** The transaction type the row will make. dir: 'in' (debit to this account) | 'out' (credit). */
+  R.quickType = function (book, accountId, otherId, dir, number) {
+    var a = book.accById[accountId], o = otherId ? book.accById[otherId] : null;
+    if (!a || !MOVES[a.type]) return '';
+    if (o && MOVES[o.type] && o.id !== a.id) return 'transfer';
+    if (a.type === 'bank') return dir === 'in' ? 'deposit' : (/^\d+$/.test(String(number || '').trim()) ? 'check' : 'expense');
+    return dir === 'in' ? 'ccCredit' : 'expense';
+  };
+  /** Build the draft for Book.saveTransaction from a register row. Throws { message, field } when the row is not complete.
+   *  e: { date, number, contactId, otherId, memo, moneyIn, moneyOut } (amounts as typed or integer cents). */
+  R.quickDraft = function (book, accountId, e) {
+    var a = book.accById[accountId];
+    var bad = function (message, field) { var x = new Error(message); x.field = field; throw x; };
+    if (!a || !MOVES[a.type]) bad('Entries can be typed only into a bank or credit card register.', 'otherId');
+    var c = function (v, f) { if (typeof v === 'number') return v; try { return U.toCents(v); } catch (x) { return bad('Enter the amount as a number, for example 125.50.', f); } };
+    var inC = c(e.moneyIn, 'moneyIn'), outC = c(e.moneyOut, 'moneyOut');
+    if (!U.isDate(e.date)) bad('Enter a valid date.', 'date');
+    if (inC < 0 || outC < 0) bad('Enter the amount without a minus sign, in the column it belongs to.', inC < 0 ? 'moneyIn' : 'moneyOut');
+    if (inC && outC) bad('Enter the amount in one column only.', 'moneyOut');
+    if (!inC && !outC) bad('Enter an amount.', 'moneyOut');
+    if (!e.otherId) bad('Choose the account (the category or the other account).', 'otherId');
+    if (e.otherId === a.id) bad('Choose an account other than ' + a.name + '.', 'otherId');
+    var dir = inC ? 'in' : 'out', amount = inC || outC, type = R.quickType(book, a.id, e.otherId, dir, e.number);
+    var memo = String(e.memo || '').trim(), number = String(e.number || '').trim();
+    if (type === 'transfer') {
+      if (e.contactId) bad('A transfer between your own accounts has no payee. Clear the payee, or choose another account.', 'contactId');
+      return { type: 'transfer', date: e.date, number: number, accountId: dir === 'out' ? a.id : e.otherId, toAccountId: dir === 'out' ? e.otherId : a.id, amount: amount, memo: memo };
+    }
+    return { type: type, date: e.date, number: number, accountId: a.id, contactId: e.contactId || '', memo: memo,
+      lines: [{ accountId: e.otherId, amount: amount, description: memo }] };
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = R;
 })(typeof window !== 'undefined' ? window : globalThis);

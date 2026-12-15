@@ -144,6 +144,67 @@
    *  "6/20", "6/20/26", "062026", "06202026", "2026-06-20", "20" (day of ref's month), "t"/"today", "+3"/"-1" (days).
    *  Returns 'YYYY-MM-DD' or null. */
   var MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  /** 1.83: arithmetic typed in an amount field — "1250/12", "89.99*3+12.50", "(100+20)*2", "200+10%".
+   *  Returns the value as a Number, or null when the text is not a sum (a plain amount such as "1,250.00",
+   *  "-50" or the accounting negative "(125.00)" is not a sum and is left to U.toCents) or cannot be worked out
+   *  (a typo, division by zero). Never uses eval. Operators: + - * / (also x × ÷), brackets, and % :
+   *  "8%" = 0.08 of what it multiplies ("100*8%" = 8); after + or − it is a share of the running total, as on a
+   *  calculator ("200+10%" = 220, "200-10%" = 180). "$" and thousands commas are ignored. */
+  U.calc = function (s) {
+    s = String(s === undefined || s === null ? '' : s).trim();
+    if (!s || s.length > 200) return null;
+    try { U.toCents(s); return null; } catch (e) { /* not a plain amount: try it as a sum */ }
+    s = s.replace(/[$,\s]/g, '').replace(/[x×X]/g, '*').replace(/÷/g, '/').replace(/[−–]/g, '-');
+    if (!/^[0-9.+\-*\/%()]+$/.test(s) || !/[+\-*\/%]/.test(s)) return null;
+    var i = 0;
+    var fail = function () { throw new Error('calc'); };
+    var peek = function () { return s.charAt(i); };
+    function primary() {
+      if (peek() === '(') { i++; var v = expr(); if (peek() !== ')') fail(); i++; return v; }
+      var m = /^(\d+\.?\d*|\.\d+)/.exec(s.slice(i));
+      if (!m) fail();
+      i += m[0].length; return parseFloat(m[0]);
+    }
+    function factor() {   // { v, pct }: pct when the factor ended with %
+      var sign = 1;
+      while (peek() === '-' || peek() === '+') { if (peek() === '-') sign = -sign; i++; }
+      var v = sign * primary(), pct = false;
+      if (peek() === '%') { i++; pct = true; }
+      return { v: v, pct: pct };
+    }
+    function term() {     // { v, share }: share = the raw percent when the whole term is one "n%"
+      var f = factor(), v = f.pct ? f.v / 100 : f.v, single = true;
+      while (peek() === '*' || peek() === '/') {
+        var op = s.charAt(i++), g = factor(), gv = g.pct ? g.v / 100 : g.v;
+        single = false;
+        if (op === '*') v *= gv; else { if (gv === 0) fail(); v /= gv; }
+      }
+      return { v: v, share: single && f.pct ? f.v : null };
+    }
+    function expr() {
+      var v = term().v;
+      while (peek() === '+' || peek() === '-') {
+        var op = s.charAt(i++), t = term(), add = t.share !== null ? v * t.share / 100 : t.v;
+        v = op === '+' ? v + add : v - add;
+      }
+      return v;
+    }
+    try {
+      var out = expr();
+      if (i !== s.length || !isFinite(out)) return null;
+      return out;
+    } catch (e) { return null; }
+  };
+  /** U.calc rounded for an input: 2 decimals for money, up to 4 for quantities; '' when not a sum. */
+  U.calcText = function (s, decimals) {
+    var v = U.calc(s);
+    if (v === null) return '';
+    var d = decimals === undefined ? 2 : decimals, f = Math.pow(10, d);
+    var r = Math.round(Number((Math.abs(v) * f).toFixed(6))) / f * (v < 0 ? -1 : 1);
+    if (d === 2) return U.fmtPlain(Math.round(r * 100));
+    return String(Number(r.toFixed(d)));
+  };
+
   U.smartDate = function (s, ref) {
     ref = U.isDate(ref) ? ref : U.today();
     var ry = +ref.slice(0, 4), rm = +ref.slice(5, 7);
@@ -356,7 +417,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.82.0';
+  S.APP_VERSION = '1.83.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -12530,6 +12591,45 @@
   /** Tally-style balance text: "1,234.00 Dr" / "56.00 Cr". */
   R.drcr = function (cents) { return cents === 0 ? '' : U.fmt(Math.abs(cents)) + (cents > 0 ? ' Dr' : ' Cr'); };
 
+  /* ---------- 1.83: typing an entry straight into a bank or credit card register ----------
+   * The register's blank row (date, no., payee, account, memo, money in, money out) becomes an ordinary transaction,
+   * posted through Book.saveTransaction like the full forms (same validation, closing date, double entry):
+   *   bank  money out → Check when the No. is a number, else Expense;  money in  → Deposit
+   *   card  charge    → Expense (paid from the card);                   payment/credit → Credit Card Credit
+   *   the other account is another bank or card account → Transfer (from the account the money leaves). */
+  var MOVES = { bank: 1, cc: 1 };
+  /** The transaction type the row will make. dir: 'in' (debit to this account) | 'out' (credit). */
+  R.quickType = function (book, accountId, otherId, dir, number) {
+    var a = book.accById[accountId], o = otherId ? book.accById[otherId] : null;
+    if (!a || !MOVES[a.type]) return '';
+    if (o && MOVES[o.type] && o.id !== a.id) return 'transfer';
+    if (a.type === 'bank') return dir === 'in' ? 'deposit' : (/^\d+$/.test(String(number || '').trim()) ? 'check' : 'expense');
+    return dir === 'in' ? 'ccCredit' : 'expense';
+  };
+  /** Build the draft for Book.saveTransaction from a register row. Throws { message, field } when the row is not complete.
+   *  e: { date, number, contactId, otherId, memo, moneyIn, moneyOut } (amounts as typed or integer cents). */
+  R.quickDraft = function (book, accountId, e) {
+    var a = book.accById[accountId];
+    var bad = function (message, field) { var x = new Error(message); x.field = field; throw x; };
+    if (!a || !MOVES[a.type]) bad('Entries can be typed only into a bank or credit card register.', 'otherId');
+    var c = function (v, f) { if (typeof v === 'number') return v; try { return U.toCents(v); } catch (x) { return bad('Enter the amount as a number, for example 125.50.', f); } };
+    var inC = c(e.moneyIn, 'moneyIn'), outC = c(e.moneyOut, 'moneyOut');
+    if (!U.isDate(e.date)) bad('Enter a valid date.', 'date');
+    if (inC < 0 || outC < 0) bad('Enter the amount without a minus sign, in the column it belongs to.', inC < 0 ? 'moneyIn' : 'moneyOut');
+    if (inC && outC) bad('Enter the amount in one column only.', 'moneyOut');
+    if (!inC && !outC) bad('Enter an amount.', 'moneyOut');
+    if (!e.otherId) bad('Choose the account (the category or the other account).', 'otherId');
+    if (e.otherId === a.id) bad('Choose an account other than ' + a.name + '.', 'otherId');
+    var dir = inC ? 'in' : 'out', amount = inC || outC, type = R.quickType(book, a.id, e.otherId, dir, e.number);
+    var memo = String(e.memo || '').trim(), number = String(e.number || '').trim();
+    if (type === 'transfer') {
+      if (e.contactId) bad('A transfer between your own accounts has no payee. Clear the payee, or choose another account.', 'contactId');
+      return { type: 'transfer', date: e.date, number: number, accountId: dir === 'out' ? a.id : e.otherId, toAccountId: dir === 'out' ? e.otherId : a.id, amount: amount, memo: memo };
+    }
+    return { type: type, date: e.date, number: number, accountId: a.id, contactId: e.contactId || '', memo: memo,
+      lines: [{ accountId: e.otherId, amount: amount, description: memo }] };
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = R;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -18017,6 +18117,85 @@
 })();
 
 ;
+/* == js/ui-calc.js == */
+/* VaultBook 1.83 — arithmetic in amount fields.
+ *
+ * Type a sum in any amount, quantity or rate field — 1250/12, 89.99*3+12.50, (100+20)*2, 200+10%, 100*8% — and
+ * VaultBook puts the result in the field when you press Enter, Tab or =, leave the field, or save. While you type,
+ * a small tip under the field shows the result so far. A plain amount ("1,250.00", "-50", "(125.00)") is never
+ * changed here. The sum itself is worked out by U.calc (util.js; no eval). Nothing is saved differently: the form
+ * receives the number exactly as if it had been typed.
+ */
+(function () {
+  'use strict';
+  const U = OB.util, UI = OB.ui;
+
+  const SEL = 'input.money, input.qty, input[inputmode="decimal"], input[data-f="amount"], input[data-f="debit"], input[data-f="credit"], input[data-f="rate"], input[data-f="qty"]';
+  const isField = (t) => !!(t && t.matches && t.matches(SEL) && (t.type === 'text' || t.type === '' || t.type === 'search' || !t.getAttribute('type')) && !t.readOnly && !t.disabled);
+  // quantities keep up to 4 decimals; everything else is money (2 decimals)
+  const decimalsOf = (t) => (t.matches('input.qty, input[data-f="qty"]') ? 4 : 2);
+
+  let tip = null;
+  function ensureTip() {
+    if (tip && tip.isConnected) return tip;
+    tip = document.createElement('div');
+    tip.className = 'calc-tip'; tip.setAttribute('role', 'status'); tip.setAttribute('aria-live', 'polite'); tip.hidden = true;
+    tip.dataset.testid = 'calc-tip';
+    document.body.appendChild(tip);
+    return tip;
+  }
+  function hideTip() { if (tip) tip.hidden = true; }
+  function showTip(t) {
+    const out = U.calcText(t.value, decimalsOf(t));
+    if (!out) { hideTip(); return; }
+    const el = ensureTip(), r = t.getBoundingClientRect();
+    el.textContent = '= ' + (decimalsOf(t) === 2 ? U.fmt(U.toCents(out)) : out);
+    el.hidden = false;
+    el.style.left = Math.max(4, Math.round(r.left)) + 'px';
+    el.style.top = Math.round(r.bottom + 2) + 'px';
+    el.style.minWidth = Math.round(r.width) + 'px';
+  }
+
+  /** Put the result of a typed sum into the field. Returns true when the field changed. */
+  function settle(t, quiet) {
+    if (!isField(t)) return false;
+    const raw = t.value;
+    if (!/[+\-*\/%x×÷()]/i.test(raw.replace(/^\s*-|-\s*$/g, ''))) return false;   // nothing to work out
+    const out = U.calcText(raw, decimalsOf(t));
+    if (!out) {
+      try { U.toCents(raw); return false; } catch (e) { /* a sum that cannot be worked out */ }
+      if (!quiet) { t.classList.add('invalid'); t.title = 'Cannot work out ' + raw; }
+      return false;
+    }
+    t.value = out; t.classList.remove('invalid'); if (/^Cannot work out/.test(t.title)) t.title = '';
+    hideTip();
+    t.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  }
+  UI.calcSettle = settle;
+
+  // Capture on window: runs before the page's own keydown / change / submit handlers (Ctrl+S save, Enter next field).
+  window.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (!isField(t)) return;
+    if (e.key === '=' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (U.calc(t.value) !== null) { e.preventDefault(); settle(t); }
+      return;
+    }
+    if (e.key === 'Enter' || e.key === 'Tab' || e.key === 'F2' || /^F\d+$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey) settle(t, e.key !== 'Enter' && e.key !== 'Tab');
+    if (e.key === 'Escape') hideTip();
+  }, true);
+  window.addEventListener('change', (e) => { settle(e.target); }, true);
+  window.addEventListener('focusout', (e) => { if (isField(e.target)) { settle(e.target); hideTip(); } }, true);
+  window.addEventListener('input', (e) => { const t = e.target; if (isField(t)) { t.classList.remove('invalid'); showTip(t); } }, true);
+  window.addEventListener('submit', (e) => {
+    const f = e.target;
+    if (f && f.querySelectorAll) f.querySelectorAll(SEL).forEach((x) => settle(x));
+  }, true);
+  window.addEventListener('scroll', hideTip, true);
+})();
+
+;
 /* == js/ui-pages.js == */
 /* global OB */
 /* OfflineBooks US — main pages. */
@@ -18383,6 +18562,81 @@
   }
 
   /* =============== Account register =============== */
+  /* 1.83: the blank row at the top of a bank or credit card register. Enter (or Ctrl+Enter) records it as an ordinary
+   * transaction through Book.saveTransaction (OB.registers.quickDraft picks the type); the row then clears for the
+   * next entry and keeps the date. Esc clears the row. Full forms are still one click away (Split… opens one). */
+  const quickMem = {};   // account id → last date typed, for the next entry
+  const quickRow = (a, cols) => {
+    const d = quickMem[a.id] || UI.workDate();
+    return `<tr class="reg-new" data-testid="reg-new"><td><input class="smart-date" data-q="date" value="${esc(U.fmtDate(d))}" autocomplete="off" spellcheck="false" aria-label="Date" title="Type it any way: 6/20, june20, t for today, +1"></td>
+      <td class="reg-new-type muted small" data-q="type" aria-live="polite"></td>
+      <td><input data-q="number" aria-label="Number" maxlength="20" autocomplete="off"></td>
+      <td>${UI.comboHtml('contact', 'any', '', 'data-q="contactId"', { placeholder: 'Payee', label: 'Payee or name' })}</td>
+      <td>${UI.comboHtml('account', 'line', '', 'data-q="otherId"', { placeholder: 'Account', label: 'Account (other side)' })}</td>
+      <td><input data-q="memo" aria-label="Memo" maxlength="500" autocomplete="off"></td>
+      <td class="num"><input class="money" data-q="moneyIn" inputmode="decimal" aria-label="${esc(cols[0])}" autocomplete="off"></td>
+      <td class="num"><input class="money" data-q="moneyOut" inputmode="decimal" aria-label="${esc(cols[1])}" autocomplete="off"></td>
+      <td colspan="2" class="reg-new-act"><button type="button" class="btn small primary" data-q="record" data-testid="reg-record" title="Record (Enter)">Record</button><button type="button" class="btn small ghost" data-q="split" title="Open the full form for splits, classes or attachments">Split…</button></td></tr>`;
+  };
+  const bindQuickRow = (el, a) => {
+    const b = UI.book, row = el.querySelector('tr.reg-new'); if (!row) return;
+    const f = (k) => row.querySelector(`[data-q="${k}"]`);
+    const readDate = () => { const v = f('date').value.trim(); return v ? U.smartDate(v, UI.workDate()) : null; };
+    f('date').addEventListener('blur', () => { const d = readDate(); if (d) f('date').value = U.fmtDate(d); });
+    const read = () => ({ date: readDate(), number: f('number').value, contactId: f('contactId').value, otherId: f('otherId').value, memo: f('memo').value, moneyIn: f('moneyIn').value, moneyOut: f('moneyOut').value });
+    const TYPE_TEXT = { check: 'Check', expense: 'Expense', deposit: 'Deposit', ccCredit: 'Card credit', transfer: 'Transfer' };
+    const showType = () => {
+      const e = read(); let dir = '';
+      try { dir = e.moneyIn && U.toCents(e.moneyIn) ? 'in' : e.moneyOut && U.toCents(e.moneyOut) ? 'out' : ''; } catch (x) { dir = ''; }
+      const ty = dir || e.otherId ? OB.registers.quickType(b, a.id, e.otherId, dir || 'out', e.number) : '';
+      f('type').textContent = TYPE_TEXT[ty] || '';
+    };
+    row.addEventListener('input', showType); row.addEventListener('change', showType);
+    // one amount column at a time, as in a paper register
+    f('moneyIn').addEventListener('input', () => { if (f('moneyIn').value.trim()) f('moneyOut').value = ''; });
+    f('moneyOut').addEventListener('input', () => { if (f('moneyOut').value.trim()) f('moneyIn').value = ''; });
+    const clear = () => { ['number', 'memo', 'moneyIn', 'moneyOut'].forEach((k) => { f(k).value = ''; });
+      row.querySelectorAll('.combo').forEach((c) => { c.querySelector('input[type=hidden]').value = ''; c.querySelector('.combo-input').value = ''; c.classList.remove('invalid'); });
+      row.querySelectorAll('.invalid').forEach((x) => x.classList.remove('invalid')); showType(); };
+    let busy = false;
+    const record = () => {
+      if (busy) return;
+      row.querySelectorAll('input.money').forEach((x) => { if (UI.calcSettle) UI.calcSettle(x); });
+      row.querySelectorAll('.invalid').forEach((x) => x.classList.remove('invalid'));
+      const e = read();
+      if (!e.date) { f('date').classList.add('invalid'); f('date').focus(); UI.toast('Enter a valid date.', 'error'); return; }
+      let draft;
+      try { draft = OB.registers.quickDraft(b, a.id, e); } catch (x) {
+        const t = f(x.field) || f('moneyOut'), box = t.closest('.combo'); (box || t).classList.add('invalid');
+        (box ? box.querySelector('.combo-input') : t).focus(); UI.toast(x.message, 'error'); return;
+      }
+      draft.clientToken = U.uid('regq');
+      busy = true;
+      b.saveTransaction(draft).then((t) => {
+        quickMem[a.id] = e.date; UI._regQuickFocus = a.id;
+        UI.toast(UI.typeLabel(t.type) + ' of ' + U.fmt(t.total || b.txnTotal(t), { symbol: true }) + ' recorded.');
+        UI.render();
+      }).catch((x) => { busy = false; UI.toast(x && x.message ? x.message : String(x), 'error'); const t = x && x.field && f(x.field === 'accountId' ? 'otherId' : x.field); if (t) { const box = t.closest('.combo'); (box || t).classList.add('invalid'); } });
+    };
+    f('record').addEventListener('click', record);
+    f('split').addEventListener('click', () => {
+      const e = read(); let dir = 'out';
+      try { if (e.moneyIn && U.toCents(e.moneyIn)) dir = 'in'; } catch (x) { /* keep out */ }
+      const ty = OB.registers.quickType(b, a.id, e.otherId, dir, e.number) || (a.type === 'bank' ? (dir === 'in' ? 'deposit' : 'expense') : (dir === 'in' ? 'ccCredit' : 'expense'));
+      UI.go('#/txn/new?' + UI.qs({ type: ty === 'transfer' ? 'transfer' : ty, account: a.id, contact: e.contactId || '', date: e.date || '' }));
+    });
+    row.addEventListener('keydown', (ev) => {
+      const t = ev.target;
+      if (ev.key === 'Escape' && !(t.closest('.combo') && document.querySelector('#combo-list:not([hidden])'))) { ev.preventDefault(); ev.stopPropagation(); clear(); f('date').focus(); return; }
+      if (ev.key !== 'Enter' || ev.isComposing) return;
+      if (t.matches('button')) return;   // a focused button does its own job
+      if (t.closest('.combo') && !(ev.ctrlKey || ev.metaKey)) return;   // the combo picks and moves on
+      ev.preventDefault(); ev.stopPropagation(); record();
+    });
+    showType();
+    if (UI._regQuickFocus === a.id) { UI._regQuickFocus = ''; const d = f('date'); d.focus(); d.select(); }
+  };
+
   routes.register = (el, r) => {
     const b = UI.book, a = b.accById[r.id];
     if (!a) { el.innerHTML = UI.page('Account not found', '', UI.empty('This account does not exist.')); return; }
@@ -18397,6 +18651,7 @@
     if (a.type === 'bank') cols = ['Deposit', 'Payment'];
     if (a.type === 'cc') cols = ['Payment', 'Charge'];
     const shown = rows.slice(page * size, page * size + size);
+    const canType = isBank && a.active !== false && !czOn && page === 0;   // 1.83: type an entry straight into the register
     el.innerHTML = UI.page(b.accountLabel(a.id), `
       ${isBank ? `<a class="btn" href="#/reconcile?account=${esc(a.id)}">Reconcile</a><a class="btn" href="#/bankfeed?account=${esc(a.id)}">Bank feed</a>` : ''}
       <a class="btn" href="#/paste?account=${esc(a.id)}" data-testid="reg-paste">Paste entries</a>${UI.reclassPick ? UI.reclassPick.button('reg-reclass') : ''}${UI.columnsButton('list:register')}<button class="btn" id="reg-export">Export</button>`, `
@@ -18409,7 +18664,8 @@
         <label>To <input type="date" id="reg-to" value="${esc(r.params.to || '')}"></label>
         <button class="btn small" id="reg-apply">Apply</button>
       </div>
-      ${shown.length ? `<table class="data"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Payee / name</th><th>Account (other side)</th><th>Memo</th><th class="num">${cols[0]}</th><th class="num">${cols[1]}</th><th data-col="Cleared" title="Cleared status"><span aria-hidden="true">✓</span><span class="sr-only">Cleared</span></th><th class="num">Balance</th></tr></thead><tbody>
+      ${shown.length || canType ? `<table class="data"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Payee / name</th><th>Account (other side)</th><th>Memo</th><th class="num">${cols[0]}</th><th class="num">${cols[1]}</th><th data-col="Cleared" title="Cleared status"><span aria-hidden="true">✓</span><span class="sr-only">Cleared</span></th><th class="num">Balance</th></tr></thead><tbody>
+      ${canType ? quickRow(a, cols) : ''}${!shown.length ? `<tr class="reg-empty"><td colspan="10" class="muted">No transactions in this account${q || r.params.from ? ' match the filters.' : ' yet.'} Type the first one in the row above.</td></tr>` : ''}
       ${shown.map((x) => `<tr class="click${x.t.status === 'void' ? ' inactive' : ''}" data-href="#/txn/${esc(x.t.id)}"${UI.rk(x.t, a.id, x.i)}><td>${UI.date(x.t.date)}</td><td>${esc(UI.typeLabel(x.t.type))}</td><td>${esc(x.t.number)}</td>
         <td>${esc(UI.contactName(x.s.contactId || x.t.contactId))}</td><td class="memo">${esc(b.splitCounterpart(x.t, x.i))}</td><td class="memo">${esc(x.s.memo || x.t.memo)}</td>
         <td class="num">${x.amount > 0 ? UI.money(x.amount) : ''}</td><td class="num">${x.amount < 0 ? UI.money(-x.amount) : ''}</td>
@@ -18421,6 +18677,7 @@
     if (UI.reclassPick) { const tbl = el.querySelector('table.data'); if (tbl) UI.reclassPick.bind(el, { button: '#reg-reclass', scope: tbl, accountId: a.id, side: isBank ? 'other' : 'row', source: 'Register ' + b.accountLabel(a.id) }); else { const x = el.querySelector('#reg-reclass'); if (x) x.remove(); } }
     UI.fillLayout(el, 'table.data', 'list:register', 1);
     UI.bindRowLinks(el);
+    if (canType) bindQuickRow(el, a);
     const apply = () => UI.go('#/register/' + a.id + '?' + UI.qs({ q: el.querySelector('#reg-q').value, from: el.querySelector('#reg-from').value, to: el.querySelector('#reg-to').value, tb: r.params.tb, sb: r.params.sb, sd: r.params.sd }));
     el.querySelector('#reg-apply').addEventListener('click', apply);
     el.querySelector('#reg-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
@@ -18912,7 +19169,7 @@
           const v = (n) => { const x = tr.querySelector(`[data-f="${n}"]`); return x ? x.value : ''; };
           const tx = tr.querySelector('[data-f="taxable"]');
           return { accountId: v('accountId'), itemId: v('itemId'), description: v('description'), qty: v('qty'), rate: v('rate'), amount: v('amount'), classId: v('classId'), taxable: tx ? tx.checked : false, fromTxnId: v('fromTxnId'), contactId: v('contactId'), billable: (tr.querySelector('[data-f="billable"]') || {}).checked || false, billOf: v('billOf'), srcLine: v('srcLine') };
-        }).filter((l) => l.accountId || (l.amount && U.toCents(l.amount)) || l.description);
+        }).filter((l) => l.accountId || (l.amount && (() => { try { return U.toCents(l.amount); } catch (e) { return true; } })()) || l.description);   // 1.83: an amount still being typed (1250/12) no longer throws here; a line with a bad amount is kept so the save says why
       }
       if (d.type === 'journal') {
         out.jlines = [...form.querySelectorAll('tr.jline')].map((tr) => {

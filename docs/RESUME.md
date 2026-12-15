@@ -567,3 +567,6 @@ Next: the user loads the demo company from the start screen (Alt+L) and reviews 
 
 ### 2026-12-15 — TAB — Company name in the browser tab (1.82.0)
 - The tab title is the open company's name; "VaultBook" on the company list and on a locked company's unlock screen. Regression check: `app/tests/dev/tabtitle_ui.py`. Details in `docs/PROJECT_STATE.md` "1.82.0 checkpoint".
+
+### 2026-12-15 — CALC/REG — Math in amount fields; type entries into the bank register (1.83.0)
+- `U.calc` + `ui-calc.js` work out sums in amount fields; bank and card registers have a blank row that posts through `Book.saveTransaction` (DEC-063). Regression checks: Node RE-01..05, `app/tests/dev/regentry_ui.py`. Details in `docs/PROJECT_STATE.md` "1.83.0 checkpoint".

@@ -251,7 +251,7 @@
           const v = (n) => { const x = tr.querySelector(`[data-f="${n}"]`); return x ? x.value : ''; };
           const tx = tr.querySelector('[data-f="taxable"]');
           return { accountId: v('accountId'), itemId: v('itemId'), description: v('description'), qty: v('qty'), rate: v('rate'), amount: v('amount'), classId: v('classId'), taxable: tx ? tx.checked : false, fromTxnId: v('fromTxnId'), contactId: v('contactId'), billable: (tr.querySelector('[data-f="billable"]') || {}).checked || false, billOf: v('billOf'), srcLine: v('srcLine') };
-        }).filter((l) => l.accountId || (l.amount && U.toCents(l.amount)) || l.description);
+        }).filter((l) => l.accountId || (l.amount && (() => { try { return U.toCents(l.amount); } catch (e) { return true; } })()) || l.description);   // 1.83: an amount still being typed (1250/12) no longer throws here; a line with a bad amount is kept so the save says why
       }
       if (d.type === 'journal') {
         out.jlines = [...form.querySelectorAll('tr.jline')].map((tr) => {

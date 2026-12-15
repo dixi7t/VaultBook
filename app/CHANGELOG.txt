@@ -1,6 +1,34 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.83.0  (2026-12-15)  Math in amount fields; type entries into the register
+---------------------------------------------------------------------------
+  * Any amount, quantity or rate field works out a sum: 1250/12, 89.99*3+12.50,
+    (100+20)*2, 1000*1.0825. Use + - * / (x and ÷ work too) and brackets.
+    Percent: 100*8% is 8; after + or - it is a share of what came before,
+    as on a calculator: 200+10% is 220 and 200-10% is 180.
+  * While you type, a small tip under the field shows the result. Enter,
+    Tab, = or leaving the field puts it in; Ctrl+S saves the worked-out
+    amount even if the sum is still in the field. Money rounds to cents,
+    quantities keep up to 4 decimals.
+  * A plain amount is never changed ("1,250.00", "-50", the accounting
+    negative "(125.00)"). A sum that cannot be worked out (12*/3, 1/0)
+    turns the field red and is not saved.
+  * Bank and credit card registers have a blank row at the top: date, No.,
+    payee, account, memo and the amount in or out. Enter (or Ctrl+Enter, or
+    Record) saves it and the row is ready for the next entry with the same
+    date. Esc clears the row; Split... opens the full form for splits,
+    classes or attachments.
+  * The row makes the usual transaction, through the same checks as the
+    full forms (closing date, A/R and A/P lines refused): in a bank
+    register money out is a Check when the No. is a number, otherwise an
+    Expense, and money in is a Deposit; in a card register a charge is an
+    Expense and a payment or refund a Credit Card Credit; another bank or
+    card account as the account makes a Transfer. The Type column shows
+    which, as you type.
+  * The row is shown on the first page of a register and not while it is
+    regrouped with Total by or Sort by. No data format change.
+
 1.82.0  (2026-12-15)  Company name in the browser tab
 ---------------------------------------------------------------------------
   * The browser tab now shows the open company's name instead of
