@@ -107,6 +107,67 @@
    *  "6/20", "6/20/26", "062026", "06202026", "2026-06-20", "20" (day of ref's month), "t"/"today", "+3"/"-1" (days).
    *  Returns 'YYYY-MM-DD' or null. */
   var MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  /** 1.83: arithmetic typed in an amount field — "1250/12", "89.99*3+12.50", "(100+20)*2", "200+10%".
+   *  Returns the value as a Number, or null when the text is not a sum (a plain amount such as "1,250.00",
+   *  "-50" or the accounting negative "(125.00)" is not a sum and is left to U.toCents) or cannot be worked out
+   *  (a typo, division by zero). Never uses eval. Operators: + - * / (also x × ÷), brackets, and % :
+   *  "8%" = 0.08 of what it multiplies ("100*8%" = 8); after + or − it is a share of the running total, as on a
+   *  calculator ("200+10%" = 220, "200-10%" = 180). "$" and thousands commas are ignored. */
+  U.calc = function (s) {
+    s = String(s === undefined || s === null ? '' : s).trim();
+    if (!s || s.length > 200) return null;
+    try { U.toCents(s); return null; } catch (e) { /* not a plain amount: try it as a sum */ }
+    s = s.replace(/[$,\s]/g, '').replace(/[x×X]/g, '*').replace(/÷/g, '/').replace(/[−–]/g, '-');
+    if (!/^[0-9.+\-*\/%()]+$/.test(s) || !/[+\-*\/%]/.test(s)) return null;
+    var i = 0;
+    var fail = function () { throw new Error('calc'); };
+    var peek = function () { return s.charAt(i); };
+    function primary() {
+      if (peek() === '(') { i++; var v = expr(); if (peek() !== ')') fail(); i++; return v; }
+      var m = /^(\d+\.?\d*|\.\d+)/.exec(s.slice(i));
+      if (!m) fail();
+      i += m[0].length; return parseFloat(m[0]);
+    }
+    function factor() {   // { v, pct }: pct when the factor ended with %
+      var sign = 1;
+      while (peek() === '-' || peek() === '+') { if (peek() === '-') sign = -sign; i++; }
+      var v = sign * primary(), pct = false;
+      if (peek() === '%') { i++; pct = true; }
+      return { v: v, pct: pct };
+    }
+    function term() {     // { v, share }: share = the raw percent when the whole term is one "n%"
+      var f = factor(), v = f.pct ? f.v / 100 : f.v, single = true;
+      while (peek() === '*' || peek() === '/') {
+        var op = s.charAt(i++), g = factor(), gv = g.pct ? g.v / 100 : g.v;
+        single = false;
+        if (op === '*') v *= gv; else { if (gv === 0) fail(); v /= gv; }
+      }
+      return { v: v, share: single && f.pct ? f.v : null };
+    }
+    function expr() {
+      var v = term().v;
+      while (peek() === '+' || peek() === '-') {
+        var op = s.charAt(i++), t = term(), add = t.share !== null ? v * t.share / 100 : t.v;
+        v = op === '+' ? v + add : v - add;
+      }
+      return v;
+    }
+    try {
+      var out = expr();
+      if (i !== s.length || !isFinite(out)) return null;
+      return out;
+    } catch (e) { return null; }
+  };
+  /** U.calc rounded for an input: 2 decimals for money, up to 4 for quantities; '' when not a sum. */
+  U.calcText = function (s, decimals) {
+    var v = U.calc(s);
+    if (v === null) return '';
+    var d = decimals === undefined ? 2 : decimals, f = Math.pow(10, d);
+    var r = Math.round(Number((Math.abs(v) * f).toFixed(6))) / f * (v < 0 ? -1 : 1);
+    if (d === 2) return U.fmtPlain(Math.round(r * 100));
+    return String(Number(r.toFixed(d)));
+  };
+
   U.smartDate = function (s, ref) {
     ref = U.isDate(ref) ? ref : U.today();
     var ry = +ref.slice(0, 4), rm = +ref.slice(5, 7);

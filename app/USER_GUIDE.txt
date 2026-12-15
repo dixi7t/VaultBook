@@ -94,6 +94,22 @@ FAST ENTRY
   needed to balance the entry is filled in for you on the debit or credit side.
 - Date fields: t = today, + = next day, - = previous day.
 - Amounts are tidied to two decimals when you leave the field.
+- Amount fields do math: type 1250/12, 89.99*3+12.50 or (100+20)*2. A tip
+  under the field shows the result; Enter, Tab or = puts it in. Percent:
+  100*8% = 8, 200+10% = 220, 200-10% = 180 (as on a calculator).
+
+TYPING STRAIGHT INTO A BANK OR CARD REGISTER
+Open a bank or credit card account's register (Chart of accounts, or Banking).
+The first row is blank: type the date, No., payee, account, memo and the
+amount in or out, then press Enter (or Ctrl+Enter, or Record). The row clears
+for the next entry and keeps the date; Esc clears it.
+- Bank: money out is a Check when the No. is a number, otherwise an Expense;
+  money in is a Deposit.
+- Card: a charge is an Expense paid from the card; a payment or refund is a
+  Credit Card Credit.
+- Choosing another bank or card account as the account makes a Transfer.
+The Type column shows which it will be. Split... opens the full form when you
+need several lines, a class or an attachment.
 
 CUSTOMERS
 - Estimate: a quote for a customer. It does not affect your books. Open it and

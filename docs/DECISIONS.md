@@ -586,6 +586,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: QuickBooks Desktop section; no storage change (DATA_VERSION 8).
 - Verification needed: import the demo company's file into a new QuickBooks Desktop company and compare the Trial Balance.
 
+### DEC-063 — Math in amount fields and typed entries in bank and card registers
+- Date: 2026-12-15
+- Status: Accepted (user chose these two from the productivity audit: "all kinds of math, % multiplication divided", and "entries can be typed straight into the bank register")
+- Context: amounts went through `U.toCents`, which refuses anything but a number; entering a bank or card entry needed the full form for its type.
+- Decision: `U.calc` (util.js) is a small recursive-descent parser (no eval) for + - * / x × ÷, brackets and %; `app/js/ui-calc.js` replaces a sum with its result in amount, quantity and rate fields before the page's own handlers run (window capture on keydown Enter/Tab/=/shortcuts, change, focusout, submit). `U.toCents` is unchanged, so importers and the engine never read a sum as an amount. Percent follows a calculator: n% is n/100, but after + or - it is n% of the running total (200+10% = 220). The register's blank row (`OB.registers.quickType/quickDraft`, ui-pages.js) builds an ordinary check, expense, deposit, credit card credit or transfer and posts it through `Book.saveTransaction`.
+- Alternatives considered: let `U.toCents` accept sums (rejected: CSV and statement importers rely on it refusing non-numbers, e.g. "2026-01-05"); a separate register entry type (rejected: the books keep only the existing types); a calculator pop-up (the command bar already has one; typing the sum is faster).
+- Risks: "200+10%" means 220, not 200.10; documented in the tip, the changelog and the guide. A register row has one line only; splits use the full form.
+- Impact on requirements/tasks: entry forms and account registers; no schema change (DATA_VERSION 8).
+- Verification needed: user review.
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded
