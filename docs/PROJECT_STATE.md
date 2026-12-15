@@ -7,7 +7,7 @@
 - Current phase: Phases 1–3 delivered (foundations, Gateway/navigation, F11/F12); Phases 4–6 partly (entry strip, row cursor, design tokens on all screens)
 - Current task: ER-design audit follow-up delivered (ERD-001…006, Phase 11, app 1.13.0); next: user to choose ERD-008…010 scope; then import .iif into real QuickBooks Desktop (INV-005), open exports in real Microsoft Excel (XW-007, FR-003/004), QA-002
 - Last verified commit/branch: `master` — see `git log` (session 2 commits: VaultBook workspace, refinements)
-- Last update: 2026-12-11 (app 1.79.0 on branch claude/project-thread-g9972a: Explorer-style row selection; main is 1.78.1; data format 8 unchanged)
+- Last update: 2026-12-15 (app 1.80.0: Capital One Spark and other card statement PDFs, on main 1.79.0; data format 8 unchanged)
 
 ## Product goal
 Transform the existing application into a coherent, Tally Prime–inspired, keyboard-first US accounting system named VaultBook, preserving its accounting engine, stored data, offline operation, security, and existing features.
@@ -661,3 +661,11 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: Node 354/354; rowsel_ui 20/20; ctxmenu_ui 26/26; bulkdelete_ui 21/21; reclass_pick_ui 17/17; customize_ui 23/23; txdetail_ui 25/25; e2e 191/192 (manifest CORS console message under this container's Chromium, same on main); build-site --check up to date.
 - Status: PASS in automation; NEEDS VERIFICATION by the user.
 - Next action: user tries the selection on a real company.
+
+## 1.80.0 checkpoint (2026-12-15) — Capital One Spark and other card statement PDFs
+- Branch `claude/project-thread-b7x139` on main 1.79.0.
+- Change: `statement-engine.js` adds `readCardStatement(rows, bank, fullText, range)`, tried after `readCitiCard` and before the general reader. It reads "Trans Date | Post Date | Description | Amount" card lists ("Mon D" or MM/DD dates, post date kept), signs from "- $x" / "CR" / parentheses or from Credits | Charges columns, cardholder sections ("NAME #1234: Transactions"), wrapped merchant names, dated fees and undated "Interest Charge on ..." lines (closing date), and stops at the year-to-date box / interest calculation table. The account summary before the list gives beginning/ending balance and credits/debits; the reader returns null (general path) unless its lines reconcile to that summary, or the header has two dates and no summary was found. No storage or schema change.
+- Files: `app/js/vendor/statement-engine.js`, `app/js/schema.js` (1.80.0), CHANGELOG, USER_GUIDE, new `tests/dev/cardstatement_ui.py`, `tests/dev/make_card_fixtures.py`, fixtures `tests/fixtures/statements/{spark,twocol}-card-sample.pdf` (synthetic), rebuilt index.html + bundle.
+- Tests: cardstatement_ui 14/14; citicard_ui 9/9; feedengine_ui 11/11; studio_ui 40/40; bankfeed_ui 43/43; Node 354/354; e2e 192/192; build --check OK. The user's three real Spark statements (Jan, Feb, Nov 2026) were checked locally: every line found, credits and debits match the account summary to the cent. They are not committed (private data).
+- Status: PASS in automation; NEEDS VERIFICATION by the user importing into the real company.
+- Next action: user imports the Spark PDFs into the GPI card account and reviews the Bank feed.

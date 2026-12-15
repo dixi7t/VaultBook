@@ -1,6 +1,28 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.80.0  (2026-12-15)  Capital One Spark and other card statement PDFs
+---------------------------------------------------------------------------
+  * Import bank statement reads Capital One Spark (and other Capital One)
+    card statement PDFs: the payment and other credits as money in, each
+    charge as money out, on the post date, with the year taken from the
+    billing period (a December charge on a statement that closes in
+    January keeps December's year).
+  * The account summary (Previous Balance, Payments, Other Credits,
+    Transactions, Cash Advances, Fees Charged, Interest Charged, New
+    Balance) is read, so Check totals shows both totals matching it.
+  * Each cardholder's lines are grouped under their name and card
+    ("Transactions · NAME #1234"). Fees are read from the Fees list, and
+    interest from the Interest Charged lines, dated on the closing date.
+  * Totals, the year-to-date box and the interest calculation table are
+    never taken as transactions. A merchant name that wraps onto a second
+    line is joined.
+  * The same reader covers other issuers that print "Trans Date | Post
+    Date | Description | Amount", including statements with separate
+    Credits and Charges columns or a reference number column.
+  * A statement in another shape is read as before. Citi card statements
+    keep their own reader.
+
 1.79.0  (2026-12-11)  Select rows like Windows Explorer
 ---------------------------------------------------------------------------
   * Transaction rows on every report, register and list can now be
