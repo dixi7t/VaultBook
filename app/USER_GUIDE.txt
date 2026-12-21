@@ -93,7 +93,9 @@ FAST ENTRY
 - Journal entries: when you choose the account on a new line, the amount
   needed to balance the entry is filled in for you on the debit or credit side.
 - Date fields: t = today, + = next day, - = previous day.
-- Amounts are tidied to two decimals when you leave the field.
+- Amounts are tidied to two decimals with thousands commas when you leave
+  the field: 11500 becomes 11,500.00. You can type the commas or leave them
+  out; the amount saved is the same.
 - Amount fields do math: type 1250/12, 89.99*3+12.50 or (100+20)*2. A tip
   under the field shows the result; Enter, Tab or = puts it in. Percent:
   100*8% = 8, 200+10% = 220, 200-10% = 180 (as on a calculator).

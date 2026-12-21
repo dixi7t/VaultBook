@@ -39,7 +39,10 @@
     if (neg) s = opts.parens ? '(' + s + ')' : '-' + s;
     return s;
   };
-  U.fmtPlain = function (c) { // for CSV / inputs: 1234.50
+  /** 1.84: the text an amount box shows — thousands commas, two decimals, minus sign: 11,500.00 / -250.00.
+   *  Every reader of an amount box goes through U.toCents (or strips "$" and ","), so the commas never change a value. */
+  U.fmtInput = function (c) { return U.fmt(c); };
+  U.fmtPlain = function (c) { // for CSV, search text and URLs: 1234.50 (no commas)
     c = c || 0; var neg = c < 0; var a = Math.abs(c);
     return (neg ? '-' : '') + Math.floor(a / 100) + '.' + String(a % 100).padStart(2, '0');
   };
@@ -164,7 +167,7 @@
     if (v === null) return '';
     var d = decimals === undefined ? 2 : decimals, f = Math.pow(10, d);
     var r = Math.round(Number((Math.abs(v) * f).toFixed(6))) / f * (v < 0 ? -1 : 1);
-    if (d === 2) return U.fmtPlain(Math.round(r * 100));
+    if (d === 2) return U.fmtInput(Math.round(r * 100));
     return String(Number(r.toFixed(d)));
   };
 

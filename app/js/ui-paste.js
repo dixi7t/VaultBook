@@ -17,7 +17,11 @@
     Object.keys(ps.choice).forEach((k) => { const v = ps.choice[k]; if (v.startsWith('acc:')) o.map[k] = v.slice(4); else if (v.startsWith('type:')) o.types[k] = v.slice(5); });
     return o;
   }
-  const show = (f, v) => f === 'date' && U.isDate(v) ? U.fmtDate(v) : v;
+  const show = (f, v) => {
+    if (f === 'date' && U.isDate(v)) return U.fmtDate(v);
+    if ((f === 'debit' || f === 'credit') && v && /^-?\d+(\.\d+)?$/.test(v)) { try { return U.fmtInput(U.toCents(v)); } catch (e) { /* shown as typed */ } }
+    return v;
+  };
   const cell = (i, f) => `<td><input data-r="${i}" data-f="${f}" value="${esc(show(f, ps.rows[i][f]))}"${f === 'type' ? ' list="pe-dl-type"' : f === 'split' ? ' list="pe-dl-acc"' : f === 'name' ? ' list="pe-dl-name"' : ''}${f === 'debit' || f === 'credit' ? ' class="num" inputmode="decimal"' : ''} aria-label="${esc(P.LABELS[f])} row ${i + 1}" autocomplete="off"></td>`;
   const rowHtml = (i) => `<tr data-r="${i}"><td class="pe-c"><input type="checkbox" class="pe-sel" data-r="${i}"${ps.sel[i] ? ' checked' : ''} aria-label="Select row ${i + 1}"></td><td class="pe-n">${i + 1}</td>${COLS.map((f) => cell(i, f)).join('')}<td class="pe-st" data-st="${i}"></td></tr>`;
 

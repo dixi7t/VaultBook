@@ -222,7 +222,7 @@
         <p class="muted small">Import the other account's file later and its line will be offered as a match to this transfer, so it is never counted twice.</p>
         <div class="form-actions"><button class="btn primary" data-act="xfer" data-testid="bf-detail-xfer">Record transfer</button></div>`;
     else {
-      const sp = d.split || (d.split = [{ accountId: p.categoryId || '', amount: U.fmtPlain(Math.abs(l.amount)), memo: '' }, { accountId: '', amount: '', memo: '' }]);
+      const sp = d.split || (d.split = [{ accountId: p.categoryId || '', amount: U.fmtInput(Math.abs(l.amount)), memo: '' }, { accountId: '', amount: '', memo: '' }]);
       let sum = 0; sp.forEach((x) => { try { sum += U.toCents(x.amount || 0); } catch (e) { /* shown below */ } });
       const diff = Math.abs(l.amount) - sum;
       body = `<table class="bf-split"><thead><tr><th>Category</th><th class="num">Amount</th><th>Memo</th><th></th></tr></thead><tbody>${sp.map((x, i) => `<tr data-si="${i}">
@@ -535,7 +535,7 @@
       if (x.checked) { // fill what is still missing from the bank amount, up to the open balance
         let used = 0; Object.keys(sel).forEach((k) => { try { used += U.toCents(sel[k] || 0); } catch (err) { /* checked below */ } });
         const ob = b.openBalance(b.txById[x.dataset.mi]), left = Math.abs(l.amount) - used;
-        sel[x.dataset.mi] = U.fmtPlain(left > 0 ? Math.min(ob, left) : ob); amt.disabled = false; amt.value = sel[x.dataset.mi];
+        sel[x.dataset.mi] = U.fmtInput(left > 0 ? Math.min(ob, left) : ob); amt.disabled = false; amt.value = sel[x.dataset.mi];
       } else { delete sel[x.dataset.mi]; amt.value = ''; amt.disabled = true; }
       return manualSum(pane);
     }

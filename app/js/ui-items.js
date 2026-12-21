@@ -7,7 +7,7 @@
   const typeLabel = (id) => (S.ITEM_TYPES.find((t) => t.id === id) || { label: id }).label;
   const accOpts = (b, sel, types) => '<option value="">— None —</option>' + b.sortedAccounts((a) => types.indexOf(a.type) >= 0 && (a.active !== false || a.id === sel))
     .map((a) => `<option value="${esc(a.id)}"${a.id === sel ? ' selected' : ''}>${esc(b.accountLabel(a.id))}</option>`).join('');
-  const money = (c) => c === null || c === undefined ? '' : U.fmtPlain(c);
+  const money = (c) => c === null || c === undefined ? '' : U.fmtInput(c);
 
   UI.editItem = (it, name) => {
     const b = UI.book;
@@ -20,10 +20,10 @@
         <label class="field"><span>Type</span><select id="it-type">${S.ITEM_TYPES.map((t) => `<option value="${t.id}"${(it ? it.type : 'service') === t.id ? ' selected' : ''}>${esc(t.label)}</option>`).join('')}</select></label>
         <label class="field"><span>SKU / code (optional)</span><input id="it-sku" maxlength="60" value="${esc(it ? it.sku || '' : '')}"></label>
         <label class="field span2"><span>Sales description</span><input id="it-desc" maxlength="400" value="${esc(it ? it.description || '' : '')}"></label>
-        <label class="field"><span>Sales price</span><input id="it-price" inputmode="decimal" value="${esc(it ? money(it.price) : '')}"></label>
+        <label class="field"><span>Sales price</span><input id="it-price" inputmode="decimal" data-amount value="${esc(it ? money(it.price) : '')}"></label>
         <label class="field"><span>Income account</span><select id="it-inc">${accOpts(b, it ? it.incomeAccountId : '', INC)}</select></label>
         <label class="field span2"><span>Purchase description</span><input id="it-pdesc" maxlength="400" value="${esc(it ? it.purchaseDescription || '' : '')}"></label>
-        <label class="field"><span>Cost</span><input id="it-cost" inputmode="decimal" value="${esc(it ? money(it.cost) : '')}"></label>
+        <label class="field"><span>Cost</span><input id="it-cost" inputmode="decimal" data-amount value="${esc(it ? money(it.cost) : '')}"></label>
         <label class="field"><span>Expense / COGS account</span><select id="it-exp">${accOpts(b, it ? it.expenseAccountId : '', EXP)}</select></label>
         <label class="check"><input type="checkbox" id="it-tax" ${it && it.taxable ? 'checked' : ''}> Taxable</label>
         <fieldset class="span2 inv-fs" id="it-inv" ${(it ? it.type : 'service') === 'inventory' ? '' : 'hidden'}><legend>Inventory</legend><div class="form-grid">
@@ -31,7 +31,7 @@
           <label class="field"><span>Inventory asset account</span><select id="it-asset">${accOpts(b, it && it.assetAccountId ? it.assetAccountId : (b.sys('INV') || {}).id, ['oca', 'oa'])}</select></label>
           <label class="field"><span>Reorder point (quantity)</span><input id="it-reorder" inputmode="decimal" value="${esc(it && it.reorderPoint !== null && it.reorderPoint !== undefined ? it.reorderPoint : '')}"></label>
           ${!it ? `<label class="field"><span>Quantity on hand now</span><input id="it-oqty" inputmode="decimal" placeholder="0" data-testid="item-oqty"></label>
-          <label class="field"><span>Total value of that quantity</span><input id="it-oval" inputmode="decimal" placeholder="0.00" data-testid="item-oval"></label>
+          <label class="field"><span>Total value of that quantity</span><input id="it-oval" inputmode="decimal" data-amount placeholder="0.00" data-testid="item-oval"></label>
           <label class="field"><span>As of</span><input type="date" id="it-odate" value="${esc(U.today())}"></label>` : ''}</div></fieldset>
         ${it ? `<label class="check"><input type="checkbox" id="it-active" ${it.active !== false ? 'checked' : ''}> Active</label>` : ''}
         <p class="muted small span2">Choosing this item on an invoice, bill, check or expense line fills in the account, description and price. Inventory parts that track quantity are bought into the inventory asset account and sold at average cost.</p></div>`,

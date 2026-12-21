@@ -59,9 +59,9 @@ async def main():
         stubs = await ev("""(() => { const d = document.querySelectorAll('[data-testid=pr-stub]'); return [...d].map(s => ({ name: s.querySelector('.pr-name').value, net: s.querySelector('[data-net]').value,
             cats: [...s.querySelectorAll('[data-cat]')].map(x => x.value), amts: [...s.querySelectorAll('[data-amt]')].map(x => x.value) })); })()""")
         a = next(s for s in stubs if s['name'] == 'Alex Morgan')
-        check(a['net'] == '2655.46', 'Alex Morgan net pay 2,655.46', a)
+        check(a['net'] == '2,655.46', 'Alex Morgan net pay 2,655.46', a)
         check(a['cats'] == ['wages', 'subtotal', 'ee_medicare', 'ee_ss', 'fed', 'state', 'retirement', 'benefits'], 'Lines classified: Regular wages, Total Wages subtotal, MCWH, SSWH, FITW, SITW, 401K, HEALTH', a['cats'])
-        check(a['amts'][:1] == ['3846.15'] and '523.00' in a['amts'] and '192.31' in a['amts'], 'Amounts read: wages 3,846.15, FITW 523.00, 401K 192.31', a['amts'])
+        check(a['amts'][:1] == ['3,846.15'] and '523.00' in a['amts'] and '192.31' in a['amts'], 'Amounts read: wages 3,846.15, FITW 523.00, 401K 192.31', a['amts'])
         er = await ev("[...document.querySelectorAll('[data-testid=pr-stub]')].find(s => s.querySelector('.pr-name').value === 'Alex Morgan').querySelector('[data-er$=\"|er_medicare\"]').value")
         check(er == '55.77', 'Employer Medicare = 1.45% of gross (55.77)', er)
         suta = await ev("[...document.querySelectorAll('[data-testid=pr-stub]')].find(s => s.querySelector('.pr-name').value === 'Alex Morgan').querySelector('[data-er$=\"|suta\"]').value")

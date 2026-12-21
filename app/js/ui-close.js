@@ -120,7 +120,7 @@
       case 'flux': {
         const f = cl.flux;
         return `<h2>Compare to last year</h2>
-          <div class="form-grid cols3"><label class="field"><span>Flag a change of at least ($)</span><input class="money" id="cl-famt" inputmode="decimal" value="${esc(U.fmtPlain(f.amt))}" data-testid="cl-famt"></label>
+          <div class="form-grid cols3"><label class="field"><span>Flag a change of at least ($)</span><input class="money" id="cl-famt" inputmode="decimal" value="${esc(U.fmtInput(f.amt))}" data-testid="cl-famt"></label>
           <label class="field"><span>and at least (%)</span><input id="cl-fpct" inputmode="decimal" value="${esc(String(f.pct))}"></label></div>
           <p class="muted small">${esc(U.fmtDate(p.from))}–${esc(U.fmtDate(p.to))} against ${esc(U.fmtDate(f.prior.from))}–${esc(U.fmtDate(f.prior.to))}. A flagged line needs a reason before sign-off. The floor is set per client.</p>
           ${f.rows.length ? `<div class="scroll-x"><table class="data" data-testid="cl-flux"><thead><tr><th>Account</th><th class="num">This period</th><th class="num">Last year</th><th class="num">Change</th><th class="num">%</th><th>Reason</th></tr></thead><tbody>

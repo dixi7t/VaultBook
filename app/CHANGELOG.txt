@@ -1,6 +1,20 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.84.0  (2026-12-21)  Thousands commas in every amount box
+----------------------------------------------------------
+  * Amount boxes now show amounts the way reports always have: 11,500.00,
+    not 11500.00. That covers journal entries, checks, expenses, deposits,
+    invoices, bills, payments, credits, transfers, registers, bank feed
+    splits and matches, budgets, payroll, items, fixed assets, rules,
+    refunds, price levels, the paste-entries grid and the close checklist.
+  * A plain amount you type (11500, 1234.5) is shown with commas when you
+    leave the box; a sum (1250/12) gives a result with commas too.
+  * Only the display changes. Every amount is still read to the cent the
+    same way, with or without commas. Percent, quantity and share boxes are
+    left as typed. CSV, Excel and .iif exports keep plain numbers.
+    No data format change.
+
 1.83.0  (2026-12-15)  Math in amount fields; type entries into the register
 ---------------------------------------------------------------------------
   * Any amount, quantity or rate field works out a sum: 1250/12, 89.99*3+12.50,

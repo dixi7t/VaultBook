@@ -67,7 +67,7 @@
         ${rows.map(({ a, s }) => { const i = a.info || {}, pick = ds.pick[a.id] || (s[0] ? s[0].t.id : ''); return `<tr data-doc="${esc(a.id)}">
           <td class="dc-name"><a href="#" data-open="${esc(a.id)}">${esc(a.name)}</a><div class="muted small">${esc(kb(a.size))}</div>${(() => { const d = D.dupOf(b, a); return d ? `<div class="small dc-dup">Same file as ${esc(d.name)}${d.ownerId ? ' (attached)' : ''}</div>` : ''; })()}</td>
           <td><input type="date" data-info="date" value="${esc(i.date || '')}" aria-label="Date of ${esc(a.name)}"></td>
-          <td><input class="num" data-info="amount" inputmode="decimal" value="${i.amount ? (i.amount / 100).toFixed(2) : ''}" aria-label="Amount of ${esc(a.name)}"></td>
+          <td><input class="num" data-info="amount" inputmode="decimal" data-amount value="${i.amount ? U.fmtInput(i.amount) : ''}" aria-label="Amount of ${esc(a.name)}"></td>
           <td><select data-info="vendorId" aria-label="Vendor of ${esc(a.name)}"><option value="">—</option>${b.contacts.filter((c) => c.active !== false).sort((x, y) => x.name.localeCompare(y.name)).map((c) => `<option value="${esc(c.id)}"${c.id === i.vendorId ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></td>
           <td>${s.length ? `<select data-pick aria-label="Transaction for ${esc(a.name)}">${s.map((m) => `<option value="${esc(m.t.id)}"${m.t.id === pick ? ' selected' : ''}>${esc(txLabel(b, m.t))}${m.has ? ' (has a document)' : ''}</option>`).join('')}</select>
             <div class="small ${s[0].sure ? 'dc-sure' : 'muted'}">${s[0].sure ? 'Sure match' : 'Check this one'}${s[0].why.length ? ': ' + esc(s[0].why.join(', ')) : ''}</div>` : '<span class="muted small">No match yet. Enter the amount or date.</span>'}</td>
@@ -89,7 +89,7 @@
     missing(b) {
       const list = D.missing(b, { from: ds.from, to: ds.to, min: ds.min });
       return `<div class="toolbar dc-period"><label>From <input type="date" id="dc-from" value="${esc(ds.from)}"></label><label>To <input type="date" id="dc-to" value="${esc(ds.to)}"></label>
-        <label>At least <input id="dc-min" class="num" inputmode="decimal" value="${(ds.min / 100).toFixed(2)}" aria-label="Smallest amount"></label>
+        <label>At least <input id="dc-min" class="num" inputmode="decimal" data-amount value="${U.fmtInput(ds.min)}" aria-label="Smallest amount"></label>
         ${list.length ? '<button class="btn small" id="dc-mcsv">Download the list for the client (CSV)</button>' : ''}</div>
         ${list.length ? `<p><b>${list.length}</b> transaction${list.length === 1 ? '' : 's'} · ${UI.money(U.sum(list, (t) => Math.abs(b.txnTotal(t))), { symbol: true })}</p>
         <table class="data" data-testid="dc-missing"><thead><tr><th>Date</th><th>Transaction</th><th>Name</th><th>Account</th><th class="num">Amount</th><th></th></tr></thead><tbody>

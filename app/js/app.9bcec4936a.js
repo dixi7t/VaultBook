@@ -76,7 +76,10 @@
     if (neg) s = opts.parens ? '(' + s + ')' : '-' + s;
     return s;
   };
-  U.fmtPlain = function (c) { // for CSV / inputs: 1234.50
+  /** 1.84: the text an amount box shows — thousands commas, two decimals, minus sign: 11,500.00 / -250.00.
+   *  Every reader of an amount box goes through U.toCents (or strips "$" and ","), so the commas never change a value. */
+  U.fmtInput = function (c) { return U.fmt(c); };
+  U.fmtPlain = function (c) { // for CSV, search text and URLs: 1234.50 (no commas)
     c = c || 0; var neg = c < 0; var a = Math.abs(c);
     return (neg ? '-' : '') + Math.floor(a / 100) + '.' + String(a % 100).padStart(2, '0');
   };
@@ -201,7 +204,7 @@
     if (v === null) return '';
     var d = decimals === undefined ? 2 : decimals, f = Math.pow(10, d);
     var r = Math.round(Number((Math.abs(v) * f).toFixed(6))) / f * (v < 0 ? -1 : 1);
-    if (d === 2) return U.fmtPlain(Math.round(r * 100));
+    if (d === 2) return U.fmtInput(Math.round(r * 100));
     return String(Number(r.toFixed(d)));
   };
 
@@ -417,7 +420,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.83.0';
+  S.APP_VERSION = '1.84.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -18080,7 +18083,7 @@
   document.addEventListener('focusout', (e) => {
     const t = e.target;
     if (t.matches && t.matches('.combo-input')) { if (st && st.input === t) close(); commit(t); }
-    if (t.matches && t.matches('input.money') && t.value.trim()) { try { t.value = U.fmtPlain(U.toCents(t.value)); } catch (x) { /* left for validation */ } }
+    if (t.matches && t.matches('input.money') && t.value.trim()) { try { t.value = U.fmtInput(U.toCents(t.value)); } catch (x) { /* left for validation */ } }
   });
   document.addEventListener('keydown', (e) => {
     const t = e.target;
@@ -18174,6 +18177,24 @@
   }
   UI.calcSettle = settle;
 
+  /* 1.84: amounts read with thousands commas everywhere. When you leave a money box, a plain amount you typed
+   * ("11500", "1234.5") is shown the way VaultBook shows every amount: "11,500.00", "1,234.50". The value does not
+   * change (every reader goes through U.toCents, which ignores commas). Quantities, percentages and share boxes are
+   * not money and are left alone; so is anything that is not a plain amount. */
+  const MONEY = 'input.money, input.pr-amt, input[data-f="amount"], input[data-f="debit"], input[data-f="credit"], input[data-f="rate"], input[data-amount]';
+  const NOT_MONEY = 'input.qty, input[data-f="qty"], input[data-s="val"]';
+  function withCommas(t) {
+    if (!isField(t) || !t.matches(MONEY) || t.matches(NOT_MONEY)) return false;
+    const raw = t.value.trim();
+    if (!raw || /[a-z]/i.test(raw)) return false;
+    let c; try { c = U.toCents(raw); } catch (e) { return false; }
+    const out = U.fmtInput(c);
+    if (out === t.value) return false;
+    t.value = out;
+    return true;
+  }
+  UI.amountCommas = withCommas;
+
   // Capture on window: runs before the page's own keydown / change / submit handlers (Ctrl+S save, Enter next field).
   window.addEventListener('keydown', (e) => {
     const t = e.target;
@@ -18186,7 +18207,7 @@
     if (e.key === 'Escape') hideTip();
   }, true);
   window.addEventListener('change', (e) => { settle(e.target); }, true);
-  window.addEventListener('focusout', (e) => { if (isField(e.target)) { settle(e.target); hideTip(); } }, true);
+  window.addEventListener('focusout', (e) => { if (isField(e.target)) { settle(e.target); withCommas(e.target); hideTip(); } }, true);
   window.addEventListener('input', (e) => { const t = e.target; if (isField(t)) { t.classList.remove('invalid'); showTip(t); } }, true);
   window.addEventListener('submit', (e) => {
     const f = e.target;
@@ -19027,7 +19048,7 @@
     const amountType = def.special && d.type !== 'journal';
     const headTypes = S.HEAD_ACCOUNT_TYPES[d.type];
     const contactKind = def.contact;
-    const fmtIn = (c) => (c === '' || c === undefined || c === null) ? '' : (typeof c === 'number' ? U.fmtPlain(c) : c);
+    const fmtIn = (c) => (c === '' || c === undefined || c === null) ? '' : (typeof c === 'number' ? U.fmtInput(c) : c);
 
     let banner = '';
     if (existing && existing.status === 'void') banner = `<div class="banner danger"><strong>Void.</strong> Voided ${esc(new Date(existing.voidedAt).toLocaleString())}${existing.voidReason ? ' — ' + esc(existing.voidReason) : ''}. It is kept for the audit trail and excluded from all reports.</div>`;
@@ -19135,7 +19156,7 @@
     let appState = {}; // txnId -> string amount
     let creditState = {}; // CPA-06: credit txnId -> { use: string amount, target: txnId }
     let discState = {}; // CPA-13: document id -> true when the early-payment discount is taken
-    (d.applications || []).forEach((a) => { appState[a.txnId] = U.fmtPlain(a.amount); });
+    (d.applications || []).forEach((a) => { appState[a.txnId] = U.fmtInput(a.amount); });
     // A new payment applies the amount typed to the oldest open documents, as QuickBooks does,
     // until the user picks or types applications themselves.
     const AUTO_APPLY = !existing && (d.type === 'payment' || d.type === 'billPayment');
@@ -19320,17 +19341,17 @@
           docs.forEach((t) => {
             if (left <= 0 || creditState[x.t.id]) return;
             const room = b.openBalance(t, existing ? existing.id : '') - (used[t.id] || 0); if (room <= 0) return;
-            const a = Math.min(room, left); creditState[x.t.id] = { use: U.fmtPlain(a), target: t.id }; used[t.id] = (used[t.id] || 0) + a; left -= a;
+            const a = Math.min(room, left); creditState[x.t.id] = { use: U.fmtInput(a), target: t.id }; used[t.id] = (used[t.id] || 0) + a; left -= a;
           });
         });
         if (!g('amount').dataset.touched) remaining = 0;
       }
-      if (!remaining) { remaining = U.sum(docs, (t) => b.openBalance(t, existing ? existing.id : '') - (used[t.id] || 0)); g('amount').value = U.fmtPlain(remaining); }
+      if (!remaining) { remaining = U.sum(docs, (t) => b.openBalance(t, existing ? existing.id : '') - (used[t.id] || 0)); g('amount').value = U.fmtInput(remaining); }
       docs.forEach((t) => {
         if (remaining <= 0) return;
         const open = b.openBalance(t, existing ? existing.id : '') - (used[t.id] || 0);
         const a = Math.min(open, remaining);
-        if (a > 0) { appState[t.id] = U.fmtPlain(a); remaining -= a; }
+        if (a > 0) { appState[t.id] = U.fmtInput(a); remaining -= a; }
       });
       renderApply(); renderCredits(); updateTotals();
     }
@@ -19340,7 +19361,7 @@
       appState = {};
       b.openDocs(d.type, g('contactId').value, '').forEach((t) => {
         const a = Math.min(b.openBalance(t) - creditUse(t.id), remaining);
-        if (a > 0) { appState[t.id] = U.fmtPlain(a); remaining -= a; }
+        if (a > 0) { appState[t.id] = U.fmtInput(a); remaining -= a; }
       });
       renderApply();
     }
@@ -19362,20 +19383,20 @@
       const price = sales ? b.priceFor(it.id, g('contactId') ? g('contactId').value : '') : (it.cost !== null && it.cost !== undefined ? it.cost : it.price);
       if (tr.querySelector('[data-f="rate"]')) {
         const q = tr.querySelector('[data-f="qty"]'); if (q && !q.value) set('qty', '1');
-        if (price !== null && price !== undefined) set('rate', U.fmtPlain(price));
-      } else if (price !== null && price !== undefined) set('amount', U.fmtPlain(price));
+        if (price !== null && price !== undefined) set('rate', U.fmtInput(price));
+      } else if (price !== null && price !== undefined) set('amount', U.fmtInput(price));
     });
     form.addEventListener('input', (e) => {
       const t = e.target;
       if (t.dataset.f === 'qty' || t.dataset.f === 'rate') {
         const tr = t.closest('tr'), q = tr.querySelector('[data-f="qty"]').value, rt = tr.querySelector('[data-f="rate"]').value;
-        if (q !== '' && rt !== '' && !isNaN(+q)) { const c = safeC(rt); if (!isNaN(c)) tr.querySelector('[data-f="amount"]').value = U.fmtPlain(Math.round(+q * c)); }
+        if (q !== '' && rt !== '' && !isNaN(+q)) { const c = safeC(rt); if (!isNaN(c)) tr.querySelector('[data-f="amount"]').value = U.fmtInput(Math.round(+q * c)); }
       }
       if (t.dataset.app) {
         appState[t.dataset.app] = t.value;
         const cb = form.querySelector(`[data-pick="${t.dataset.app}"]`); if (cb) cb.checked = !!safeC(t.value);
         if (d.type === 'payment' || d.type === 'billPayment' || d.type === 'customerRefund' || d.type === 'vendorRefund') {
-          if (!g('amount').dataset.touched) g('amount').value = U.fmtPlain(appliedSum());
+          if (!g('amount').dataset.touched) g('amount').value = U.fmtInput(appliedSum());
         }
       }
       if (t.dataset.crUse) {   // CPA-06
@@ -19400,7 +19421,7 @@
           if (!de.value && !cr.value) {
             let dr = 0, crt = 0;
             form.querySelectorAll('tr.jline').forEach((r) => { dr += safeC(r.querySelector('[data-f="debit"]').value) || 0; crt += safeC(r.querySelector('[data-f="credit"]').value) || 0; });
-            if (dr > crt) cr.value = U.fmtPlain(dr - crt); else if (crt > dr) de.value = U.fmtPlain(crt - dr);
+            if (dr > crt) cr.value = U.fmtInput(dr - crt); else if (crt > dr) de.value = U.fmtInput(crt - dr);
           }
         }
         updateTotals();
@@ -19430,7 +19451,7 @@
         if (t.checked) {
           st.use = ''; const tgt = b.txById[st.target];
           const need = tgt ? b.openBalance(tgt, existing ? existing.id : '') - (safeC(appState[tgt.id]) || 0) - creditUse(tgt.id) : 0;
-          st.use = U.fmtPlain(Math.max(0, Math.min(+inp.dataset.open, need)));
+          st.use = U.fmtInput(Math.max(0, Math.min(+inp.dataset.open, need)));
         } else st.use = '';
         inp.value = st.use; UI.dirty = true; updateTotals();
       }
@@ -19439,7 +19460,7 @@
         manualApply = true;
         if (t.checked) discState[t.dataset.disc] = true; else delete discState[t.dataset.disc];
         const inp = form.querySelector(`[data-app="${t.dataset.disc}"]`), dv = b.discountAvailable(t.dataset.disc, g('date').value).amount;
-        if (inp && t.checked) { inp.value = U.fmtPlain(Math.max(0, +inp.dataset.open - dv)); inp.dispatchEvent(new Event('input', { bubbles: true })); }
+        if (inp && t.checked) { inp.value = U.fmtInput(Math.max(0, +inp.dataset.open - dv)); inp.dispatchEvent(new Event('input', { bubbles: true })); }
         UI.dirty = true;
       }
       if (t.dataset.pick) {
@@ -19449,7 +19470,7 @@
           let open = +inp.dataset.open;
           const amt = safeC(g('amount') ? g('amount').value : '') || 0;
           if (g('amount') && g('amount').dataset.touched && amt) open = Math.max(0, Math.min(open, amt - (appliedSum() - (safeC(inp.value) || 0))));
-          inp.value = U.fmtPlain(open);
+          inp.value = U.fmtInput(open);
         } else inp.value = '';
         inp.dispatchEvent(new Event('input', { bubbles: true }));
       }
@@ -19653,7 +19674,7 @@
   const taxCell = (l, on) => on ? `<td class="tx-cell" data-label="Tax"><input type="checkbox" data-f="taxable" aria-label="Taxable"${l.taxable ? ' checked' : ''}></td>` : '';
   function lineRow(type, l, withItems, tax) {
     const sales = SALES_LINES[type], showQty = sales || (withItems && ITEM_LINES[type]); // purchases show Qty / Cost when items are in use (inventory)
-    const fmt = (c) => (c === null || c === undefined || c === '') ? '' : (typeof c === 'number' ? U.fmtPlain(c) : c);
+    const fmt = (c) => (c === null || c === undefined || c === '') ? '' : (typeof c === 'number' ? U.fmtInput(c) : c);
     return `<tr class="line">
       ${withItems ? `<td data-label="Item">${UI.comboHtml('item', '', l.itemId || '', 'data-f="itemId"', { placeholder: 'Type item name…', label: 'Product or service' })}</td>` : ''}
       <td data-label="${sales ? 'Income account' : 'Account'}">${UI.comboHtml('account', 'line', l.accountId, 'data-f="accountId"', { placeholder: sales ? 'Type income account…' : 'Type account or number…', label: 'Account', hint: sales || type === 'deposit' ? 'income' : 'expense' })}</td>
@@ -19677,7 +19698,7 @@
       <button type="button" class="btn ghost small" data-act="addline" data-key="i,d">+ Add line</button>`;
   }
   function jlineRow(l) {
-    const fmt = (c) => (c === null || c === undefined || c === '' || c === 0) ? '' : (typeof c === 'number' ? U.fmtPlain(c) : c);
+    const fmt = (c) => (c === null || c === undefined || c === '' || c === 0) ? '' : (typeof c === 'number' ? U.fmtInput(c) : c);
     return `<tr class="jline">
       <td data-label="Account">${UI.comboHtml('account', 'any', l.accountId, 'data-f="accountId"', { placeholder: 'Type account name or number…', label: 'Account' })}</td>
       <td class="num" data-label="Debit"><input data-f="debit" class="money" inputmode="decimal" value="${esc(fmt(l.debit))}" aria-label="Debit"></td>
@@ -19711,7 +19732,7 @@
   }
   function billToHtml(c) { return c ? esc(c.name) + (c.company && c.company !== c.name ? '<br>' + esc(c.company) : '') + (c.address ? '<br>' + esc(c.address).replace(/\n/g, '<br>') : '') : ''; }
   function qbLineRow(l, withItems, tax) {
-    const fmt = (c) => (c === null || c === undefined || c === '') ? '' : (typeof c === 'number' ? U.fmtPlain(c) : c);
+    const fmt = (c) => (c === null || c === undefined || c === '') ? '' : (typeof c === 'number' ? U.fmtInput(c) : c);
     return `<tr class="line">
       <td class="qi-item" data-label="Item"><div class="qi-wrap">${withItems ? UI.comboHtml('item', '', l.itemId || '', 'data-f="itemId"', { placeholder: 'Type item name…', label: 'Item' }) : ''}${UI.comboHtml('account', 'line', l.accountId, 'data-f="accountId"', { placeholder: withItems ? 'Income account' : 'Item / income account', label: 'Income account', hint: 'income' })}</div></td>
       <td data-label="Description"><input data-f="description" value="${esc(l.description || '')}" aria-label="Description">${l.billOf ? `<input type="hidden" data-f="billOf" value="${esc(l.billOf)}">` : ''}${l.srcLine !== undefined ? `<input type="hidden" data-f="srcLine" value="${esc(l.srcLine)}">` : ''}</td>
@@ -20087,7 +20108,7 @@
       <form id="fc" class="card" autocomplete="off" data-testid="finance-charges">
         <div class="form-grid cols3">
           <label class="field"><span>Annual interest rate (%)</span><input name="apr" inputmode="decimal" value="${esc(fc.apr)}"></label>
-          <label class="field"><span>Minimum charge</span><input name="minCharge" class="money" inputmode="decimal" value="${esc(U.fmtPlain(fc.minCharge || 0))}"></label>
+          <label class="field"><span>Minimum charge</span><input name="minCharge" class="money" inputmode="decimal" value="${esc(U.fmtInput(fc.minCharge || 0))}"></label>
           <label class="field"><span>Grace period (days after due date)</span><input name="graceDays" type="number" min="0" max="365" value="${esc(fc.graceDays || 0)}"></label>
           <label class="field"><span>Assessment date</span><input type="date" name="asOf" value="${esc(U.today())}"></label>
           <label class="check"><input type="checkbox" name="onFinanceCharges"${fc.onFinanceCharges ? ' checked' : ''}> Charge on past finance charges too</label>
@@ -20122,7 +20143,7 @@
     const locked = existing && existing.status === 'void';
     const shrink = b.accounts.find((a) => a.type === 'cogs' && a.active);
     const rows = (d.adjustments && d.adjustments.length ? d.adjustments : []).slice(); while (rows.length < 5) rows.push({});
-    const fmt = (c) => (c === null || c === undefined || c === '') ? '' : U.fmtPlain(c);
+    const fmt = (c) => (c === null || c === undefined || c === '') ? '' : U.fmtInput(c);
     const opt = (sel) => '<option value="">—</option>' + tracked.map((it) => `<option value="${esc(it.id)}"${it.id === sel ? ' selected' : ''}>${esc(it.name)}</option>`).join('');
     el.innerHTML = UI.page((existing ? '' : 'New ') + 'Inventory adjustment' + (existing && existing.number ? ' ' + existing.number : ''), existing ? `<span>${UI.statusBadge(existing)}</span>` : '', `
       ${locked ? '<div class="banner danger"><strong>Void.</strong> Kept for the audit trail.</div>' : ''}
@@ -20183,10 +20204,10 @@
       UI.modal({ title: a ? 'Edit fixed asset' : 'New fixed asset', wide: true, html: `<form id="fa" class="form-grid" autocomplete="off">
         <label class="field span2"><span>Name</span><input name="name" value="${esc(a ? a.name : '')}" maxlength="80"></label>
         <label class="field"><span>Placed in service</span><input type="date" name="inService" value="${esc(a ? a.inService : U.today())}"></label>
-        <label class="field"><span>Cost</span><input name="cost" inputmode="decimal" value="${esc(a ? U.fmtPlain(a.cost) : '')}"></label>
+        <label class="field"><span>Cost</span><input name="cost" inputmode="decimal" data-amount value="${esc(a ? U.fmtInput(a.cost) : '')}"></label>
         <label class="field"><span>Method</span><select name="method"><option value="SL"${!a || a.method === 'SL' ? ' selected' : ''}>Straight-line (book)</option><option value="DDB"${a && a.method === 'DDB' ? ' selected' : ''}>Double-declining balance</option><option value="MACRS"${a && a.method === 'MACRS' ? ' selected' : ''}>MACRS (tax)</option></select></label>
         <label class="field"><span>Useful life (years) — SL / DDB</span><input name="lifeYears" inputmode="decimal" value="${esc(a && a.lifeMonths ? a.lifeMonths / 12 : '5')}"></label>
-        <label class="field"><span>Salvage value — SL / DDB</span><input name="salvage" inputmode="decimal" value="${esc(a ? U.fmtPlain(a.salvage || 0) : '0')}"></label>
+        <label class="field"><span>Salvage value — SL / DDB</span><input name="salvage" inputmode="decimal" data-amount value="${esc(a ? U.fmtInput(a.salvage || 0) : '0')}"></label>
         <label class="field"><span>MACRS recovery period</span><select name="macrsClass">${[3, 5, 7, 10, 15, 20].map((y) => `<option value="${y}"${a && a.macrsClass === y ? ' selected' : (!a && y === 5 ? ' selected' : '')}>${y}-year</option>`).join('')}</select></label>
         <label class="field"><span>MACRS convention</span><select name="convention"><option value="">Half-year</option><option value="MQ"${a && a.convention === 'MQ' ? ' selected' : ''}>Mid-quarter</option></select></label>
         <label class="field"><span>Tax depreciation</span><select name="taxMethod"><option value="">Same as book</option><option value="MACRS"${a && a.taxMethod === 'MACRS' ? ' selected' : ''}>MACRS (shown on the register, not posted)</option></select></label>
@@ -20358,10 +20379,10 @@
     return UI.modal({ title: 'Refund deposit', html: `<div class="form-grid">
       <label class="field span2"><span>Customer</span>${UI.comboHtml('contact', 'customer', contactId || '', 'id="rf-c"', { label: 'Customer' })}</label>
       <label class="field"><span>Date</span><input type="date" id="rf-date" value="${esc(U.today())}"></label>
-      <label class="field"><span>Amount</span><input id="rf-amt" class="money" inputmode="decimal" value="${held > 0 ? esc(U.fmtPlain(held)) : ''}" data-testid="rf-amt"></label>
+      <label class="field"><span>Amount</span><input id="rf-amt" class="money" inputmode="decimal" value="${held > 0 ? esc(U.fmtInput(held)) : ''}" data-testid="rf-amt"></label>
       <label class="field span2"><span>Pay from</span><select id="rf-acc">${UI.accountOptions((b.sortedAccounts((a) => a.type === 'bank')[0] || {}).id, (a) => a.active && a.type === 'bank')}</select></label>
       <p class="muted small span2" id="rf-held">${contactId ? 'Held for this customer: ' + esc(U.fmt(held, { symbol: true })) + '.' : 'You can refund up to what is held for the customer.'}</p></div>`,
-      onMount: (m) => m.querySelector('#rf-c').addEventListener('change', (e) => { const h = e.target.value ? b.depositsHeld(e.target.value, true) : 0; m.querySelector('#rf-held').textContent = 'Held for this customer: ' + U.fmt(h, { symbol: true }) + '.'; if (h > 0) m.querySelector('#rf-amt').value = U.fmtPlain(h); }),
+      onMount: (m) => m.querySelector('#rf-c').addEventListener('change', (e) => { const h = e.target.value ? b.depositsHeld(e.target.value, true) : 0; m.querySelector('#rf-held').textContent = 'Held for this customer: ' + U.fmt(h, { symbol: true }) + '.'; if (h > 0) m.querySelector('#rf-amt').value = U.fmtInput(h); }),
       actions: [{ label: 'Cancel', value: null }, { label: 'Refund', primary: true, collect: (m) => ({ contactId: m.querySelector('#rf-c').value, date: m.querySelector('#rf-date').value, amount: m.querySelector('#rf-amt').value, accountId: m.querySelector('#rf-acc').value }) }] })
       .then((v) => v && b.refundDeposit(v).then((t) => { UI.toast('Deposit refund of ' + U.fmt(t.total, { symbol: true }) + ' saved'); UI.render(); return t; }, UI.error));
   };
@@ -20375,7 +20396,7 @@
       <label class="field"><span>Name</span><input id="pl-name" value="${esc(p ? p.name : '')}" maxlength="60"></label>
       <label class="field"><span>Method</span><select id="pl-method"><option value="pct">Percentage on every item</option><option value="item"${p && p.method === 'item' ? ' selected' : ''}>Price per item</option></select></label>
       <label class="field"><span>Percent (negative = discount)</span><input id="pl-pct" type="number" step="0.01" value="${esc(p ? p.pct : '-10')}"></label>
-      <table class="data compact span2" id="pl-items"><thead><tr><th>Item</th><th class="num">Standard price</th><th class="num">Price at this level</th></tr></thead><tbody>${b.items.filter((x) => x.active !== false).map((x) => `<tr><td>${esc(x.name)}</td><td class="num">${x.price === null || x.price === undefined ? '' : UI.money(x.price)}</td><td class="num"><input class="money" data-ip="${esc(x.id)}" value="${esc(p && p.prices[x.id] !== undefined ? U.fmtPlain(p.prices[x.id]) : '')}"></td></tr>`).join('')}</tbody></table></div>`,
+      <table class="data compact span2" id="pl-items"><thead><tr><th>Item</th><th class="num">Standard price</th><th class="num">Price at this level</th></tr></thead><tbody>${b.items.filter((x) => x.active !== false).map((x) => `<tr><td>${esc(x.name)}</td><td class="num">${x.price === null || x.price === undefined ? '' : UI.money(x.price)}</td><td class="num"><input class="money" data-ip="${esc(x.id)}" value="${esc(p && p.prices[x.id] !== undefined ? U.fmtInput(p.prices[x.id]) : '')}"></td></tr>`).join('')}</tbody></table></div>`,
       actions: [{ label: 'Cancel', value: null }, { label: 'Save', primary: true, collect: (m) => { const prices = {}; m.querySelectorAll('[data-ip]').forEach((x) => { if (x.value !== '') prices[x.dataset.ip] = x.value; }); return { id: p ? p.id : '', name: m.querySelector('#pl-name').value, method: m.querySelector('#pl-method').value, pct: m.querySelector('#pl-pct').value, prices }; } }] })
       .then((v) => v && b.savePriceLevel(v).then(() => { UI.toast('Price level saved'); UI.render(); }, UI.error));
     el.querySelector('#pl-new').addEventListener('click', () => edit(null));
@@ -20402,7 +20423,7 @@
           <label class="check"><input type="checkbox" name="toBePrinted"> Print checks later</label>
         </div>
         ${due.length ? `<table class="data compact"><thead><tr><th><span class="sr-only">Pay</span></th><th>Agency</th><th class="num">Owed through ${UI.date(to)}</th><th class="num">Amount to pay</th></tr></thead><tbody>
-          ${due.map((x) => `<tr><td><input type="checkbox" data-pay="${esc(x.agency)}" ${x.due > 0 ? 'checked' : ''} aria-label="Pay ${esc(x.agency)}"></td><td>${esc(x.agency)}</td><td class="num">${UI.money(x.due)}</td><td class="num"><input class="money" data-amt="${esc(x.agency)}" value="${esc(x.due > 0 ? U.fmtPlain(x.due) : '')}" aria-label="Amount for ${esc(x.agency)}"></td></tr>`).join('')}</tbody></table>`
+          ${due.map((x) => `<tr><td><input type="checkbox" data-pay="${esc(x.agency)}" ${x.due > 0 ? 'checked' : ''} aria-label="Pay ${esc(x.agency)}"></td><td>${esc(x.agency)}</td><td class="num">${UI.money(x.due)}</td><td class="num"><input class="money" data-amt="${esc(x.agency)}" value="${esc(x.due > 0 ? U.fmtInput(x.due) : '')}" aria-label="Amount for ${esc(x.agency)}"></td></tr>`).join('')}</tbody></table>`
           : UI.empty('No sales tax is owed through this date.')}
         <div class="form-actions"><button type="submit" class="btn primary" data-testid="pst-pay"${due.length ? '' : ' disabled'}>Pay sales tax</button><span class="form-status" aria-live="off"></span></div>
       </form>`, 'One check per tax agency, from the sales tax liability.');
@@ -20432,7 +20453,7 @@
   /* =============== Rules (v2, 1.23) =============== */
   const DESC_OPS = [['contains', 'contains'], ['notContains', 'does not contain'], ['starts', 'starts with'], ['ends', 'ends with'], ['equals', 'is exactly']];
   const AMT_OPS = [['eq', 'is exactly'], ['lt', 'is less than'], ['gt', 'is more than'], ['between', 'is between']];
-  const money = (c) => c ? U.fmtPlain(c) : '';
+  const money = (c) => c ? U.fmtInput(c) : '';
   UI.ruleSummary = (b, r) => {
     const cs = OB.bankplus.conditions(r).map((c) => c.field === 'amount' ? 'amount ' + (AMT_OPS.find((x) => x[0] === c.op) || AMT_OPS[0])[1] + ' ' + U.fmt(c.value, { symbol: true }) + (c.op === 'between' ? ' and ' + U.fmt(c.value2, { symbol: true }) : '') : 'description ' + (DESC_OPS.find((x) => x[0] === c.op) || DESC_OPS[0])[1] + ' “' + c.value + '”');
     return cs.join(r.match === 'any' ? ' or ' : ' and ');
@@ -20971,7 +20992,7 @@
         <p class="muted small">Import the other account's file later and its line will be offered as a match to this transfer, so it is never counted twice.</p>
         <div class="form-actions"><button class="btn primary" data-act="xfer" data-testid="bf-detail-xfer">Record transfer</button></div>`;
     else {
-      const sp = d.split || (d.split = [{ accountId: p.categoryId || '', amount: U.fmtPlain(Math.abs(l.amount)), memo: '' }, { accountId: '', amount: '', memo: '' }]);
+      const sp = d.split || (d.split = [{ accountId: p.categoryId || '', amount: U.fmtInput(Math.abs(l.amount)), memo: '' }, { accountId: '', amount: '', memo: '' }]);
       let sum = 0; sp.forEach((x) => { try { sum += U.toCents(x.amount || 0); } catch (e) { /* shown below */ } });
       const diff = Math.abs(l.amount) - sum;
       body = `<table class="bf-split"><thead><tr><th>Category</th><th class="num">Amount</th><th>Memo</th><th></th></tr></thead><tbody>${sp.map((x, i) => `<tr data-si="${i}">
@@ -21284,7 +21305,7 @@
       if (x.checked) { // fill what is still missing from the bank amount, up to the open balance
         let used = 0; Object.keys(sel).forEach((k) => { try { used += U.toCents(sel[k] || 0); } catch (err) { /* checked below */ } });
         const ob = b.openBalance(b.txById[x.dataset.mi]), left = Math.abs(l.amount) - used;
-        sel[x.dataset.mi] = U.fmtPlain(left > 0 ? Math.min(ob, left) : ob); amt.disabled = false; amt.value = sel[x.dataset.mi];
+        sel[x.dataset.mi] = U.fmtInput(left > 0 ? Math.min(ob, left) : ob); amt.disabled = false; amt.value = sel[x.dataset.mi];
       } else { delete sel[x.dataset.mi]; amt.value = ''; amt.disabled = true; }
       return manualSum(pane);
     }
@@ -23957,7 +23978,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       if (accs.length) rows.push({ group: type, label, accs });
     });
     const val = (id, k) => bud.amounts[id] ? bud.amounts[id][k] : 0;
-    const inp = (id, k) => { const v = val(id, k); return `<input class="money bd-in" inputmode="decimal" data-acc="${esc(id)}" data-m="${k}" value="${v ? U.fmtPlain(v) : ''}" placeholder="0" aria-label="${esc(b.accountLabel(id))} ${esc(U.monthLabel(months[k]))}">`; };
+    const inp = (id, k) => { const v = val(id, k); return `<input class="money bd-in" inputmode="decimal" data-acc="${esc(id)}" data-m="${k}" value="${v ? U.fmtInput(v) : ''}" placeholder="0" aria-label="${esc(b.accountLabel(id))} ${esc(U.monthLabel(months[k]))}">`; };
     el.innerHTML = `<div class="page fill bd-page">
       <div class="page-head"><div><a href="#/budgets" class="back">Budgets</a><h1>${esc(bud.name)}</h1><p class="sub">${esc(fyLabel(b, bud.fyStart))}${bud.classId ? ' · Class: ' + esc(b.classFullName(bud.classId)) : ''} · amounts in each account’s normal direction (income and expenses both positive)</p></div>
         <div class="actions"><button type="button" class="btn" id="bd-tools" aria-haspopup="menu" data-key="j,d">Adjust…</button><a class="btn" href="#/report/bva?${UI.qs({ budget: bud.id, range: 'custom', from: bud.fyStart, to: U.addDays(U.addMonths(bud.fyStart, 12), -1), by: 'month', class: bud.classId })}">Budget vs. actuals</a>
@@ -23978,7 +23999,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       const sums = {}; PL_GROUPS.forEach(([t]) => { sums[t] = new Array(13).fill(0); });
       form.querySelectorAll('tr[data-row]').forEach((tr) => {
         const v = rowVals(tr), tot = U.sum(v);
-        const ti = tr.querySelector('.bd-tot'); if (document.activeElement !== ti) ti.value = tot ? U.fmtPlain(tot) : '';
+        const ti = tr.querySelector('.bd-tot'); if (document.activeElement !== ti) ti.value = tot ? U.fmtInput(tot) : '';
         v.forEach((c, k) => { sums[tr.dataset.type][k] += c; }); sums[tr.dataset.type][12] += tot;
       });
       PL_GROUPS.forEach(([t]) => { const sub = form.querySelector(`[data-sub="${t}"]`); if (sub) sub.querySelectorAll('[data-sm]').forEach((td) => { td.innerHTML = UI.money(sums[t][td.dataset.sm === 't' ? 12 : +td.dataset.sm]); }); });
@@ -23987,11 +24008,11 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     const spread = (tr, total) => {
       const ins = [...tr.querySelectorAll('.bd-in')];
       const base = Math.trunc(total / 12), rem = total - base * 12;
-      ins.forEach((x, k) => { const c = base + (k === 11 ? rem : 0); x.value = c ? U.fmtPlain(c) : ''; });
+      ins.forEach((x, k) => { const c = base + (k === 11 ? rem : 0); x.value = c ? U.fmtInput(c) : ''; });
     };
     form.addEventListener('change', (e) => {
       const t = e.target;
-      if (t.classList.contains('bd-in')) { const c = cents(t.value); if (isNaN(c)) { t.classList.add('invalid'); return; } t.classList.remove('invalid'); t.value = c ? U.fmtPlain(c) : ''; }
+      if (t.classList.contains('bd-in')) { const c = cents(t.value); if (isNaN(c)) { t.classList.add('invalid'); return; } t.classList.remove('invalid'); t.value = c ? U.fmtInput(c) : ''; }
       if (t.classList.contains('bd-tot')) { const c = cents(t.value); if (isNaN(c)) { t.classList.add('invalid'); return; } t.classList.remove('invalid'); spread(t.closest('tr'), c); }
       recalc();
     });
@@ -24037,7 +24058,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       form.querySelectorAll('tr[data-row]').forEach((tr) => {
         const inc = tr.dataset.type === 'income' || tr.dataset.type === 'oi';
         if ((v.w === 'income' && !inc) || (v.w === 'exp' && inc)) return;
-        tr.querySelectorAll('.bd-in').forEach((x) => { let c = cents(x.value) || 0; c = c * (1 + v.pct / 100); c = v.round ? Math.round(c / 100) * 100 : Math.round(c); x.value = c ? U.fmtPlain(c) : ''; });
+        tr.querySelectorAll('.bd-in').forEach((x) => { let c = cents(x.value) || 0; c = c * (1 + v.pct / 100); c = v.round ? Math.round(c / 100) * 100 : Math.round(c); x.value = c ? U.fmtInput(c) : ''; });
       });
       recalc(); tracker.refresh();
     }));
@@ -24116,7 +24137,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   const typeLabel = (id) => (S.ITEM_TYPES.find((t) => t.id === id) || { label: id }).label;
   const accOpts = (b, sel, types) => '<option value="">— None —</option>' + b.sortedAccounts((a) => types.indexOf(a.type) >= 0 && (a.active !== false || a.id === sel))
     .map((a) => `<option value="${esc(a.id)}"${a.id === sel ? ' selected' : ''}>${esc(b.accountLabel(a.id))}</option>`).join('');
-  const money = (c) => c === null || c === undefined ? '' : U.fmtPlain(c);
+  const money = (c) => c === null || c === undefined ? '' : U.fmtInput(c);
 
   UI.editItem = (it, name) => {
     const b = UI.book;
@@ -24129,10 +24150,10 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
         <label class="field"><span>Type</span><select id="it-type">${S.ITEM_TYPES.map((t) => `<option value="${t.id}"${(it ? it.type : 'service') === t.id ? ' selected' : ''}>${esc(t.label)}</option>`).join('')}</select></label>
         <label class="field"><span>SKU / code (optional)</span><input id="it-sku" maxlength="60" value="${esc(it ? it.sku || '' : '')}"></label>
         <label class="field span2"><span>Sales description</span><input id="it-desc" maxlength="400" value="${esc(it ? it.description || '' : '')}"></label>
-        <label class="field"><span>Sales price</span><input id="it-price" inputmode="decimal" value="${esc(it ? money(it.price) : '')}"></label>
+        <label class="field"><span>Sales price</span><input id="it-price" inputmode="decimal" data-amount value="${esc(it ? money(it.price) : '')}"></label>
         <label class="field"><span>Income account</span><select id="it-inc">${accOpts(b, it ? it.incomeAccountId : '', INC)}</select></label>
         <label class="field span2"><span>Purchase description</span><input id="it-pdesc" maxlength="400" value="${esc(it ? it.purchaseDescription || '' : '')}"></label>
-        <label class="field"><span>Cost</span><input id="it-cost" inputmode="decimal" value="${esc(it ? money(it.cost) : '')}"></label>
+        <label class="field"><span>Cost</span><input id="it-cost" inputmode="decimal" data-amount value="${esc(it ? money(it.cost) : '')}"></label>
         <label class="field"><span>Expense / COGS account</span><select id="it-exp">${accOpts(b, it ? it.expenseAccountId : '', EXP)}</select></label>
         <label class="check"><input type="checkbox" id="it-tax" ${it && it.taxable ? 'checked' : ''}> Taxable</label>
         <fieldset class="span2 inv-fs" id="it-inv" ${(it ? it.type : 'service') === 'inventory' ? '' : 'hidden'}><legend>Inventory</legend><div class="form-grid">
@@ -24140,7 +24161,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
           <label class="field"><span>Inventory asset account</span><select id="it-asset">${accOpts(b, it && it.assetAccountId ? it.assetAccountId : (b.sys('INV') || {}).id, ['oca', 'oa'])}</select></label>
           <label class="field"><span>Reorder point (quantity)</span><input id="it-reorder" inputmode="decimal" value="${esc(it && it.reorderPoint !== null && it.reorderPoint !== undefined ? it.reorderPoint : '')}"></label>
           ${!it ? `<label class="field"><span>Quantity on hand now</span><input id="it-oqty" inputmode="decimal" placeholder="0" data-testid="item-oqty"></label>
-          <label class="field"><span>Total value of that quantity</span><input id="it-oval" inputmode="decimal" placeholder="0.00" data-testid="item-oval"></label>
+          <label class="field"><span>Total value of that quantity</span><input id="it-oval" inputmode="decimal" data-amount placeholder="0.00" data-testid="item-oval"></label>
           <label class="field"><span>As of</span><input type="date" id="it-odate" value="${esc(U.today())}"></label>` : ''}</div></fieldset>
         ${it ? `<label class="check"><input type="checkbox" id="it-active" ${it.active !== false ? 'checked' : ''}> Active</label>` : ''}
         <p class="muted small span2">Choosing this item on an invoice, bill, check or expense line fills in the account, description and price. Inventory parts that track quantity are bought into the inventory asset account and sold at average cost.</p></div>`,
@@ -32468,7 +32489,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       case 'flux': {
         const f = cl.flux;
         return `<h2>Compare to last year</h2>
-          <div class="form-grid cols3"><label class="field"><span>Flag a change of at least ($)</span><input class="money" id="cl-famt" inputmode="decimal" value="${esc(U.fmtPlain(f.amt))}" data-testid="cl-famt"></label>
+          <div class="form-grid cols3"><label class="field"><span>Flag a change of at least ($)</span><input class="money" id="cl-famt" inputmode="decimal" value="${esc(U.fmtInput(f.amt))}" data-testid="cl-famt"></label>
           <label class="field"><span>and at least (%)</span><input id="cl-fpct" inputmode="decimal" value="${esc(String(f.pct))}"></label></div>
           <p class="muted small">${esc(U.fmtDate(p.from))}–${esc(U.fmtDate(p.to))} against ${esc(U.fmtDate(f.prior.from))}–${esc(U.fmtDate(f.prior.to))}. A flagged line needs a reason before sign-off. The floor is set per client.</p>
           ${f.rows.length ? `<div class="scroll-x"><table class="data" data-testid="cl-flux"><thead><tr><th>Account</th><th class="num">This period</th><th class="num">Last year</th><th class="num">Change</th><th class="num">%</th><th>Reason</th></tr></thead><tbody>
@@ -32569,7 +32590,11 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     Object.keys(ps.choice).forEach((k) => { const v = ps.choice[k]; if (v.startsWith('acc:')) o.map[k] = v.slice(4); else if (v.startsWith('type:')) o.types[k] = v.slice(5); });
     return o;
   }
-  const show = (f, v) => f === 'date' && U.isDate(v) ? U.fmtDate(v) : v;
+  const show = (f, v) => {
+    if (f === 'date' && U.isDate(v)) return U.fmtDate(v);
+    if ((f === 'debit' || f === 'credit') && v && /^-?\d+(\.\d+)?$/.test(v)) { try { return U.fmtInput(U.toCents(v)); } catch (e) { /* shown as typed */ } }
+    return v;
+  };
   const cell = (i, f) => `<td><input data-r="${i}" data-f="${f}" value="${esc(show(f, ps.rows[i][f]))}"${f === 'type' ? ' list="pe-dl-type"' : f === 'split' ? ' list="pe-dl-acc"' : f === 'name' ? ' list="pe-dl-name"' : ''}${f === 'debit' || f === 'credit' ? ' class="num" inputmode="decimal"' : ''} aria-label="${esc(P.LABELS[f])} row ${i + 1}" autocomplete="off"></td>`;
   const rowHtml = (i) => `<tr data-r="${i}"><td class="pe-c"><input type="checkbox" class="pe-sel" data-r="${i}"${ps.sel[i] ? ' checked' : ''} aria-label="Select row ${i + 1}"></td><td class="pe-n">${i + 1}</td>${COLS.map((f) => cell(i, f)).join('')}<td class="pe-st" data-st="${i}"></td></tr>`;
 
@@ -32810,7 +32835,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
         ${rows.map(({ a, s }) => { const i = a.info || {}, pick = ds.pick[a.id] || (s[0] ? s[0].t.id : ''); return `<tr data-doc="${esc(a.id)}">
           <td class="dc-name"><a href="#" data-open="${esc(a.id)}">${esc(a.name)}</a><div class="muted small">${esc(kb(a.size))}</div>${(() => { const d = D.dupOf(b, a); return d ? `<div class="small dc-dup">Same file as ${esc(d.name)}${d.ownerId ? ' (attached)' : ''}</div>` : ''; })()}</td>
           <td><input type="date" data-info="date" value="${esc(i.date || '')}" aria-label="Date of ${esc(a.name)}"></td>
-          <td><input class="num" data-info="amount" inputmode="decimal" value="${i.amount ? (i.amount / 100).toFixed(2) : ''}" aria-label="Amount of ${esc(a.name)}"></td>
+          <td><input class="num" data-info="amount" inputmode="decimal" data-amount value="${i.amount ? U.fmtInput(i.amount) : ''}" aria-label="Amount of ${esc(a.name)}"></td>
           <td><select data-info="vendorId" aria-label="Vendor of ${esc(a.name)}"><option value="">—</option>${b.contacts.filter((c) => c.active !== false).sort((x, y) => x.name.localeCompare(y.name)).map((c) => `<option value="${esc(c.id)}"${c.id === i.vendorId ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></td>
           <td>${s.length ? `<select data-pick aria-label="Transaction for ${esc(a.name)}">${s.map((m) => `<option value="${esc(m.t.id)}"${m.t.id === pick ? ' selected' : ''}>${esc(txLabel(b, m.t))}${m.has ? ' (has a document)' : ''}</option>`).join('')}</select>
             <div class="small ${s[0].sure ? 'dc-sure' : 'muted'}">${s[0].sure ? 'Sure match' : 'Check this one'}${s[0].why.length ? ': ' + esc(s[0].why.join(', ')) : ''}</div>` : '<span class="muted small">No match yet. Enter the amount or date.</span>'}</td>
@@ -32832,7 +32857,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     missing(b) {
       const list = D.missing(b, { from: ds.from, to: ds.to, min: ds.min });
       return `<div class="toolbar dc-period"><label>From <input type="date" id="dc-from" value="${esc(ds.from)}"></label><label>To <input type="date" id="dc-to" value="${esc(ds.to)}"></label>
-        <label>At least <input id="dc-min" class="num" inputmode="decimal" value="${(ds.min / 100).toFixed(2)}" aria-label="Smallest amount"></label>
+        <label>At least <input id="dc-min" class="num" inputmode="decimal" data-amount value="${U.fmtInput(ds.min)}" aria-label="Smallest amount"></label>
         ${list.length ? '<button class="btn small" id="dc-mcsv">Download the list for the client (CSV)</button>' : ''}</div>
         ${list.length ? `<p><b>${list.length}</b> transaction${list.length === 1 ? '' : 's'} · ${UI.money(U.sum(list, (t) => Math.abs(b.txnTotal(t))), { symbol: true })}</p>
         <table class="data" data-testid="dc-missing"><thead><tr><th>Date</th><th>Transaction</th><th>Name</th><th>Account</th><th class="num">Amount</th><th></th></tr></thead><tbody>
@@ -33279,7 +33304,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     const form = b.company.taxForm || '';
     return `<section class="card cal-settings" data-testid="cal-settings"><h2>Calendar settings</h2>
       <div class="form-grid cols3">
-        <label class="field"><span>Warn when the bank balance falls below</span><input id="cal-low-amt" inputmode="decimal" value="${(s.low / 100).toFixed(2)}"></label>
+        <label class="field"><span>Warn when the bank balance falls below</span><input id="cal-low-amt" inputmode="decimal" data-amount value="${U.fmtInput(s.low)}"></label>
         <label class="field"><span>Payroll deadlines (941, 940, W-2)</span><select id="cal-pr"><option value="">From the payroll in VaultBook</option><option value="on"${s.payroll === true ? ' selected' : ''}>Always show</option><option value="off"${s.payroll === false ? ' selected' : ''}>Never show</option></select></label>
         <label class="field"><span>Reminders while VaultBook is open</span><select id="cal-rem"><option value="on">On</option><option value="off"${s.remind === false ? ' selected' : ''}>Off</option></select></label>
       </div>
@@ -34502,7 +34527,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   let st = null;
   const fresh = (b) => ({ companyId: b.company.id, stubs: [], docs: [], skip: {}, files: [], busy: false, log: '', posted: {}, draft: null });
   const CAT_OPTS = [['wages', 'Gross wages'], ['reimb', 'Reimbursement (no tax)'], ['subtotal', 'Subtotal (ignore)'], ['ee_ss', 'Social Security withheld'], ['ee_medicare', 'Medicare withheld'], ['fed', 'Federal income tax'], ['state', 'State income tax'], ['local', 'Local tax'], ['otherTax', 'Other employee tax (SDI…)'], ['retirement', '401(k) / retirement'], ['benefits', 'Health / benefits'], ['garnish', 'Garnishment'], ['otherDed', 'Other deduction']];
-  const money = (c) => c === null || c === undefined ? '' : (c / 100).toFixed(2);
+  const money = (c) => c === null || c === undefined ? '' : U.fmtInput(c);
   const parseMoney = (v) => { const s = String(v || '').replace(/[$,\s]/g, ''); if (!s) return null; const n = parseFloat(s); return isFinite(n) ? Math.round(n * 100) : null; };
 
   UI.routes.payroll = (el, r) => {

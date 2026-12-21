@@ -17,12 +17,20 @@
     [['1250/12', '104.17'], ['89.99*3+12.50', '282.47'], ['(100+20)*2', '240.00'], ['200+10%', '220.00'], ['200-10%', '180.00'],
       ['100*8%', '8.00'], ['12-5', '7.00'], ['2x3', '6.00'], ['2×3', '6.00'], ['10÷4', '2.50'], ['$1,000/4', '250.00'], ['-(10+5)', '-15.00'],
       ['0.1+0.2', '0.30'], ['1.005*1', '1.01'], ['100 - 25%', '75.00'], ['1,200 / 3', '400.00'], ['2*(3+4)', '14.00'], ['50%', '0.50'],
-      ['1000*1.0825', '1082.50'], ['-5+3', '-2.00'], ['3*-2', '-6.00']].forEach(function (c) { eq(U.calcText(c[0]), c[1], c[0]); });
+      ['1000*1.0825', '1,082.50'], ['-5+3', '-2.00'], ['3*-2', '-6.00']].forEach(function (c) { eq(U.calcText(c[0]), c[1], c[0]); });
     eq(U.calcText('1250/12', 4), '104.1667', 'quantities keep 4 decimals');
     eq(U.calcText('7/2', 4), '3.5', 'no trailing zeros on quantities');
     eq(U.calc('1250/12') > 104.16 && U.calc('1250/12') < 104.17, true, 'raw value');
   });
 
+  test('RE-06 amount boxes show thousands commas and read back the same cents (1.84)', function () {
+    eq(U.fmtInput(1150000), '11,500.00', 'commas'); eq(U.fmtInput(-123456789), '-1,234,567.89', 'negative');
+    eq(U.fmtInput(5), '0.05', 'cents'); eq(U.fmtInput(0), '0.00', 'zero');
+    [1150000, -123456789, 5, 0, 100000000].forEach(function (c) { eq(U.toCents(U.fmtInput(c)), c, 'round trip ' + c); });
+    eq(U.calc('11,500.00'), null, 'a formatted amount is not a sum');
+    eq(U.calcText('11,500+500'), '12,000.00', 'sums over formatted amounts');
+    eq(U.fmtPlain(1150000), '11500.00', 'CSV/search text keeps no commas');
+  });
   test('RE-02 amount math leaves plain amounts alone and refuses what it cannot work out', function () {
     // plain amounts (including the accounting negative and a trailing minus) are not sums
     ['1,250.00', '-50', '(125.00)', '125-', '$40', '0', '', '  ', '.5'].forEach(function (s) { eq(U.calc(s), null, s); eq(U.calcText(s), '', s); });

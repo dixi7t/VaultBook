@@ -207,7 +207,7 @@
   document.addEventListener('focusout', (e) => {
     const t = e.target;
     if (t.matches && t.matches('.combo-input')) { if (st && st.input === t) close(); commit(t); }
-    if (t.matches && t.matches('input.money') && t.value.trim()) { try { t.value = U.fmtPlain(U.toCents(t.value)); } catch (x) { /* left for validation */ } }
+    if (t.matches && t.matches('input.money') && t.value.trim()) { try { t.value = U.fmtInput(U.toCents(t.value)); } catch (x) { /* left for validation */ } }
   });
   document.addEventListener('keydown', (e) => {
     const t = e.target;

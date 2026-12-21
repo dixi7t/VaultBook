@@ -10,7 +10,7 @@
   /* =============== Rules (v2, 1.23) =============== */
   const DESC_OPS = [['contains', 'contains'], ['notContains', 'does not contain'], ['starts', 'starts with'], ['ends', 'ends with'], ['equals', 'is exactly']];
   const AMT_OPS = [['eq', 'is exactly'], ['lt', 'is less than'], ['gt', 'is more than'], ['between', 'is between']];
-  const money = (c) => c ? U.fmtPlain(c) : '';
+  const money = (c) => c ? U.fmtInput(c) : '';
   UI.ruleSummary = (b, r) => {
     const cs = OB.bankplus.conditions(r).map((c) => c.field === 'amount' ? 'amount ' + (AMT_OPS.find((x) => x[0] === c.op) || AMT_OPS[0])[1] + ' ' + U.fmt(c.value, { symbol: true }) + (c.op === 'between' ? ' and ' + U.fmt(c.value2, { symbol: true }) : '') : 'description ' + (DESC_OPS.find((x) => x[0] === c.op) || DESC_OPS[0])[1] + ' “' + c.value + '”');
     return cs.join(r.match === 'any' ? ' or ' : ' and ');
