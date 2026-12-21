@@ -89,7 +89,7 @@
       <form id="fc" class="card" autocomplete="off" data-testid="finance-charges">
         <div class="form-grid cols3">
           <label class="field"><span>Annual interest rate (%)</span><input name="apr" inputmode="decimal" value="${esc(fc.apr)}"></label>
-          <label class="field"><span>Minimum charge</span><input name="minCharge" class="money" inputmode="decimal" value="${esc(U.fmtPlain(fc.minCharge || 0))}"></label>
+          <label class="field"><span>Minimum charge</span><input name="minCharge" class="money" inputmode="decimal" value="${esc(U.fmtInput(fc.minCharge || 0))}"></label>
           <label class="field"><span>Grace period (days after due date)</span><input name="graceDays" type="number" min="0" max="365" value="${esc(fc.graceDays || 0)}"></label>
           <label class="field"><span>Assessment date</span><input type="date" name="asOf" value="${esc(U.today())}"></label>
           <label class="check"><input type="checkbox" name="onFinanceCharges"${fc.onFinanceCharges ? ' checked' : ''}> Charge on past finance charges too</label>
@@ -124,7 +124,7 @@
     const locked = existing && existing.status === 'void';
     const shrink = b.accounts.find((a) => a.type === 'cogs' && a.active);
     const rows = (d.adjustments && d.adjustments.length ? d.adjustments : []).slice(); while (rows.length < 5) rows.push({});
-    const fmt = (c) => (c === null || c === undefined || c === '') ? '' : U.fmtPlain(c);
+    const fmt = (c) => (c === null || c === undefined || c === '') ? '' : U.fmtInput(c);
     const opt = (sel) => '<option value="">—</option>' + tracked.map((it) => `<option value="${esc(it.id)}"${it.id === sel ? ' selected' : ''}>${esc(it.name)}</option>`).join('');
     el.innerHTML = UI.page((existing ? '' : 'New ') + 'Inventory adjustment' + (existing && existing.number ? ' ' + existing.number : ''), existing ? `<span>${UI.statusBadge(existing)}</span>` : '', `
       ${locked ? '<div class="banner danger"><strong>Void.</strong> Kept for the audit trail.</div>' : ''}
@@ -185,10 +185,10 @@
       UI.modal({ title: a ? 'Edit fixed asset' : 'New fixed asset', wide: true, html: `<form id="fa" class="form-grid" autocomplete="off">
         <label class="field span2"><span>Name</span><input name="name" value="${esc(a ? a.name : '')}" maxlength="80"></label>
         <label class="field"><span>Placed in service</span><input type="date" name="inService" value="${esc(a ? a.inService : U.today())}"></label>
-        <label class="field"><span>Cost</span><input name="cost" inputmode="decimal" value="${esc(a ? U.fmtPlain(a.cost) : '')}"></label>
+        <label class="field"><span>Cost</span><input name="cost" inputmode="decimal" data-amount value="${esc(a ? U.fmtInput(a.cost) : '')}"></label>
         <label class="field"><span>Method</span><select name="method"><option value="SL"${!a || a.method === 'SL' ? ' selected' : ''}>Straight-line (book)</option><option value="DDB"${a && a.method === 'DDB' ? ' selected' : ''}>Double-declining balance</option><option value="MACRS"${a && a.method === 'MACRS' ? ' selected' : ''}>MACRS (tax)</option></select></label>
         <label class="field"><span>Useful life (years) — SL / DDB</span><input name="lifeYears" inputmode="decimal" value="${esc(a && a.lifeMonths ? a.lifeMonths / 12 : '5')}"></label>
-        <label class="field"><span>Salvage value — SL / DDB</span><input name="salvage" inputmode="decimal" value="${esc(a ? U.fmtPlain(a.salvage || 0) : '0')}"></label>
+        <label class="field"><span>Salvage value — SL / DDB</span><input name="salvage" inputmode="decimal" data-amount value="${esc(a ? U.fmtInput(a.salvage || 0) : '0')}"></label>
         <label class="field"><span>MACRS recovery period</span><select name="macrsClass">${[3, 5, 7, 10, 15, 20].map((y) => `<option value="${y}"${a && a.macrsClass === y ? ' selected' : (!a && y === 5 ? ' selected' : '')}>${y}-year</option>`).join('')}</select></label>
         <label class="field"><span>MACRS convention</span><select name="convention"><option value="">Half-year</option><option value="MQ"${a && a.convention === 'MQ' ? ' selected' : ''}>Mid-quarter</option></select></label>
         <label class="field"><span>Tax depreciation</span><select name="taxMethod"><option value="">Same as book</option><option value="MACRS"${a && a.taxMethod === 'MACRS' ? ' selected' : ''}>MACRS (shown on the register, not posted)</option></select></label>
@@ -360,10 +360,10 @@
     return UI.modal({ title: 'Refund deposit', html: `<div class="form-grid">
       <label class="field span2"><span>Customer</span>${UI.comboHtml('contact', 'customer', contactId || '', 'id="rf-c"', { label: 'Customer' })}</label>
       <label class="field"><span>Date</span><input type="date" id="rf-date" value="${esc(U.today())}"></label>
-      <label class="field"><span>Amount</span><input id="rf-amt" class="money" inputmode="decimal" value="${held > 0 ? esc(U.fmtPlain(held)) : ''}" data-testid="rf-amt"></label>
+      <label class="field"><span>Amount</span><input id="rf-amt" class="money" inputmode="decimal" value="${held > 0 ? esc(U.fmtInput(held)) : ''}" data-testid="rf-amt"></label>
       <label class="field span2"><span>Pay from</span><select id="rf-acc">${UI.accountOptions((b.sortedAccounts((a) => a.type === 'bank')[0] || {}).id, (a) => a.active && a.type === 'bank')}</select></label>
       <p class="muted small span2" id="rf-held">${contactId ? 'Held for this customer: ' + esc(U.fmt(held, { symbol: true })) + '.' : 'You can refund up to what is held for the customer.'}</p></div>`,
-      onMount: (m) => m.querySelector('#rf-c').addEventListener('change', (e) => { const h = e.target.value ? b.depositsHeld(e.target.value, true) : 0; m.querySelector('#rf-held').textContent = 'Held for this customer: ' + U.fmt(h, { symbol: true }) + '.'; if (h > 0) m.querySelector('#rf-amt').value = U.fmtPlain(h); }),
+      onMount: (m) => m.querySelector('#rf-c').addEventListener('change', (e) => { const h = e.target.value ? b.depositsHeld(e.target.value, true) : 0; m.querySelector('#rf-held').textContent = 'Held for this customer: ' + U.fmt(h, { symbol: true }) + '.'; if (h > 0) m.querySelector('#rf-amt').value = U.fmtInput(h); }),
       actions: [{ label: 'Cancel', value: null }, { label: 'Refund', primary: true, collect: (m) => ({ contactId: m.querySelector('#rf-c').value, date: m.querySelector('#rf-date').value, amount: m.querySelector('#rf-amt').value, accountId: m.querySelector('#rf-acc').value }) }] })
       .then((v) => v && b.refundDeposit(v).then((t) => { UI.toast('Deposit refund of ' + U.fmt(t.total, { symbol: true }) + ' saved'); UI.render(); return t; }, UI.error));
   };
@@ -377,7 +377,7 @@
       <label class="field"><span>Name</span><input id="pl-name" value="${esc(p ? p.name : '')}" maxlength="60"></label>
       <label class="field"><span>Method</span><select id="pl-method"><option value="pct">Percentage on every item</option><option value="item"${p && p.method === 'item' ? ' selected' : ''}>Price per item</option></select></label>
       <label class="field"><span>Percent (negative = discount)</span><input id="pl-pct" type="number" step="0.01" value="${esc(p ? p.pct : '-10')}"></label>
-      <table class="data compact span2" id="pl-items"><thead><tr><th>Item</th><th class="num">Standard price</th><th class="num">Price at this level</th></tr></thead><tbody>${b.items.filter((x) => x.active !== false).map((x) => `<tr><td>${esc(x.name)}</td><td class="num">${x.price === null || x.price === undefined ? '' : UI.money(x.price)}</td><td class="num"><input class="money" data-ip="${esc(x.id)}" value="${esc(p && p.prices[x.id] !== undefined ? U.fmtPlain(p.prices[x.id]) : '')}"></td></tr>`).join('')}</tbody></table></div>`,
+      <table class="data compact span2" id="pl-items"><thead><tr><th>Item</th><th class="num">Standard price</th><th class="num">Price at this level</th></tr></thead><tbody>${b.items.filter((x) => x.active !== false).map((x) => `<tr><td>${esc(x.name)}</td><td class="num">${x.price === null || x.price === undefined ? '' : UI.money(x.price)}</td><td class="num"><input class="money" data-ip="${esc(x.id)}" value="${esc(p && p.prices[x.id] !== undefined ? U.fmtInput(p.prices[x.id]) : '')}"></td></tr>`).join('')}</tbody></table></div>`,
       actions: [{ label: 'Cancel', value: null }, { label: 'Save', primary: true, collect: (m) => { const prices = {}; m.querySelectorAll('[data-ip]').forEach((x) => { if (x.value !== '') prices[x.dataset.ip] = x.value; }); return { id: p ? p.id : '', name: m.querySelector('#pl-name').value, method: m.querySelector('#pl-method').value, pct: m.querySelector('#pl-pct').value, prices }; } }] })
       .then((v) => v && b.savePriceLevel(v).then(() => { UI.toast('Price level saved'); UI.render(); }, UI.error));
     el.querySelector('#pl-new').addEventListener('click', () => edit(null));
@@ -404,7 +404,7 @@
           <label class="check"><input type="checkbox" name="toBePrinted"> Print checks later</label>
         </div>
         ${due.length ? `<table class="data compact"><thead><tr><th><span class="sr-only">Pay</span></th><th>Agency</th><th class="num">Owed through ${UI.date(to)}</th><th class="num">Amount to pay</th></tr></thead><tbody>
-          ${due.map((x) => `<tr><td><input type="checkbox" data-pay="${esc(x.agency)}" ${x.due > 0 ? 'checked' : ''} aria-label="Pay ${esc(x.agency)}"></td><td>${esc(x.agency)}</td><td class="num">${UI.money(x.due)}</td><td class="num"><input class="money" data-amt="${esc(x.agency)}" value="${esc(x.due > 0 ? U.fmtPlain(x.due) : '')}" aria-label="Amount for ${esc(x.agency)}"></td></tr>`).join('')}</tbody></table>`
+          ${due.map((x) => `<tr><td><input type="checkbox" data-pay="${esc(x.agency)}" ${x.due > 0 ? 'checked' : ''} aria-label="Pay ${esc(x.agency)}"></td><td>${esc(x.agency)}</td><td class="num">${UI.money(x.due)}</td><td class="num"><input class="money" data-amt="${esc(x.agency)}" value="${esc(x.due > 0 ? U.fmtInput(x.due) : '')}" aria-label="Amount for ${esc(x.agency)}"></td></tr>`).join('')}</tbody></table>`
           : UI.empty('No sales tax is owed through this date.')}
         <div class="form-actions"><button type="submit" class="btn primary" data-testid="pst-pay"${due.length ? '' : ' disabled'}>Pay sales tax</button><span class="form-status" aria-live="off"></span></div>
       </form>`, 'One check per tax agency, from the sales tax liability.');

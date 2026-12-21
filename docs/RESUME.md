@@ -570,3 +570,6 @@ Next: the user loads the demo company from the start screen (Alt+L) and reviews 
 
 ### 2026-12-15 — CALC/REG — Math in amount fields; type entries into the bank register (1.83.0)
 - `U.calc` + `ui-calc.js` work out sums in amount fields; bank and card registers have a blank row that posts through `Book.saveTransaction` (DEC-063). Regression checks: Node RE-01..05, `app/tests/dev/regentry_ui.py`. Details in `docs/PROJECT_STATE.md` "1.83.0 checkpoint".
+
+### 2026-12-21 — FMT — Thousands commas in every amount box (1.84.0)
+- `U.fmtInput` (util.js) = `U.fmt` without "$" is what every amount box shows; `ui-calc.js` `UI.amountCommas` reformats a plain typed amount on focusout. `U.fmtPlain` stays for CSV, search text and URLs. Regression checks: Node RE-06, paste_ui, payroll_ui. Details in `docs/PROJECT_STATE.md` "1.84.0 checkpoint".

@@ -10,7 +10,7 @@
   let st = null;
   const fresh = (b) => ({ companyId: b.company.id, stubs: [], docs: [], skip: {}, files: [], busy: false, log: '', posted: {}, draft: null });
   const CAT_OPTS = [['wages', 'Gross wages'], ['reimb', 'Reimbursement (no tax)'], ['subtotal', 'Subtotal (ignore)'], ['ee_ss', 'Social Security withheld'], ['ee_medicare', 'Medicare withheld'], ['fed', 'Federal income tax'], ['state', 'State income tax'], ['local', 'Local tax'], ['otherTax', 'Other employee tax (SDI…)'], ['retirement', '401(k) / retirement'], ['benefits', 'Health / benefits'], ['garnish', 'Garnishment'], ['otherDed', 'Other deduction']];
-  const money = (c) => c === null || c === undefined ? '' : (c / 100).toFixed(2);
+  const money = (c) => c === null || c === undefined ? '' : U.fmtInput(c);
   const parseMoney = (v) => { const s = String(v || '').replace(/[$,\s]/g, ''); if (!s) return null; const n = parseFloat(s); return isFinite(n) ? Math.round(n * 100) : null; };
 
   UI.routes.payroll = (el, r) => {

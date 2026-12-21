@@ -109,7 +109,7 @@
     const amountType = def.special && d.type !== 'journal';
     const headTypes = S.HEAD_ACCOUNT_TYPES[d.type];
     const contactKind = def.contact;
-    const fmtIn = (c) => (c === '' || c === undefined || c === null) ? '' : (typeof c === 'number' ? U.fmtPlain(c) : c);
+    const fmtIn = (c) => (c === '' || c === undefined || c === null) ? '' : (typeof c === 'number' ? U.fmtInput(c) : c);
 
     let banner = '';
     if (existing && existing.status === 'void') banner = `<div class="banner danger"><strong>Void.</strong> Voided ${esc(new Date(existing.voidedAt).toLocaleString())}${existing.voidReason ? ' — ' + esc(existing.voidReason) : ''}. It is kept for the audit trail and excluded from all reports.</div>`;
@@ -217,7 +217,7 @@
     let appState = {}; // txnId -> string amount
     let creditState = {}; // CPA-06: credit txnId -> { use: string amount, target: txnId }
     let discState = {}; // CPA-13: document id -> true when the early-payment discount is taken
-    (d.applications || []).forEach((a) => { appState[a.txnId] = U.fmtPlain(a.amount); });
+    (d.applications || []).forEach((a) => { appState[a.txnId] = U.fmtInput(a.amount); });
     // A new payment applies the amount typed to the oldest open documents, as QuickBooks does,
     // until the user picks or types applications themselves.
     const AUTO_APPLY = !existing && (d.type === 'payment' || d.type === 'billPayment');
@@ -402,17 +402,17 @@
           docs.forEach((t) => {
             if (left <= 0 || creditState[x.t.id]) return;
             const room = b.openBalance(t, existing ? existing.id : '') - (used[t.id] || 0); if (room <= 0) return;
-            const a = Math.min(room, left); creditState[x.t.id] = { use: U.fmtPlain(a), target: t.id }; used[t.id] = (used[t.id] || 0) + a; left -= a;
+            const a = Math.min(room, left); creditState[x.t.id] = { use: U.fmtInput(a), target: t.id }; used[t.id] = (used[t.id] || 0) + a; left -= a;
           });
         });
         if (!g('amount').dataset.touched) remaining = 0;
       }
-      if (!remaining) { remaining = U.sum(docs, (t) => b.openBalance(t, existing ? existing.id : '') - (used[t.id] || 0)); g('amount').value = U.fmtPlain(remaining); }
+      if (!remaining) { remaining = U.sum(docs, (t) => b.openBalance(t, existing ? existing.id : '') - (used[t.id] || 0)); g('amount').value = U.fmtInput(remaining); }
       docs.forEach((t) => {
         if (remaining <= 0) return;
         const open = b.openBalance(t, existing ? existing.id : '') - (used[t.id] || 0);
         const a = Math.min(open, remaining);
-        if (a > 0) { appState[t.id] = U.fmtPlain(a); remaining -= a; }
+        if (a > 0) { appState[t.id] = U.fmtInput(a); remaining -= a; }
       });
       renderApply(); renderCredits(); updateTotals();
     }
@@ -422,7 +422,7 @@
       appState = {};
       b.openDocs(d.type, g('contactId').value, '').forEach((t) => {
         const a = Math.min(b.openBalance(t) - creditUse(t.id), remaining);
-        if (a > 0) { appState[t.id] = U.fmtPlain(a); remaining -= a; }
+        if (a > 0) { appState[t.id] = U.fmtInput(a); remaining -= a; }
       });
       renderApply();
     }
@@ -444,20 +444,20 @@
       const price = sales ? b.priceFor(it.id, g('contactId') ? g('contactId').value : '') : (it.cost !== null && it.cost !== undefined ? it.cost : it.price);
       if (tr.querySelector('[data-f="rate"]')) {
         const q = tr.querySelector('[data-f="qty"]'); if (q && !q.value) set('qty', '1');
-        if (price !== null && price !== undefined) set('rate', U.fmtPlain(price));
-      } else if (price !== null && price !== undefined) set('amount', U.fmtPlain(price));
+        if (price !== null && price !== undefined) set('rate', U.fmtInput(price));
+      } else if (price !== null && price !== undefined) set('amount', U.fmtInput(price));
     });
     form.addEventListener('input', (e) => {
       const t = e.target;
       if (t.dataset.f === 'qty' || t.dataset.f === 'rate') {
         const tr = t.closest('tr'), q = tr.querySelector('[data-f="qty"]').value, rt = tr.querySelector('[data-f="rate"]').value;
-        if (q !== '' && rt !== '' && !isNaN(+q)) { const c = safeC(rt); if (!isNaN(c)) tr.querySelector('[data-f="amount"]').value = U.fmtPlain(Math.round(+q * c)); }
+        if (q !== '' && rt !== '' && !isNaN(+q)) { const c = safeC(rt); if (!isNaN(c)) tr.querySelector('[data-f="amount"]').value = U.fmtInput(Math.round(+q * c)); }
       }
       if (t.dataset.app) {
         appState[t.dataset.app] = t.value;
         const cb = form.querySelector(`[data-pick="${t.dataset.app}"]`); if (cb) cb.checked = !!safeC(t.value);
         if (d.type === 'payment' || d.type === 'billPayment' || d.type === 'customerRefund' || d.type === 'vendorRefund') {
-          if (!g('amount').dataset.touched) g('amount').value = U.fmtPlain(appliedSum());
+          if (!g('amount').dataset.touched) g('amount').value = U.fmtInput(appliedSum());
         }
       }
       if (t.dataset.crUse) {   // CPA-06
@@ -482,7 +482,7 @@
           if (!de.value && !cr.value) {
             let dr = 0, crt = 0;
             form.querySelectorAll('tr.jline').forEach((r) => { dr += safeC(r.querySelector('[data-f="debit"]').value) || 0; crt += safeC(r.querySelector('[data-f="credit"]').value) || 0; });
-            if (dr > crt) cr.value = U.fmtPlain(dr - crt); else if (crt > dr) de.value = U.fmtPlain(crt - dr);
+            if (dr > crt) cr.value = U.fmtInput(dr - crt); else if (crt > dr) de.value = U.fmtInput(crt - dr);
           }
         }
         updateTotals();
@@ -512,7 +512,7 @@
         if (t.checked) {
           st.use = ''; const tgt = b.txById[st.target];
           const need = tgt ? b.openBalance(tgt, existing ? existing.id : '') - (safeC(appState[tgt.id]) || 0) - creditUse(tgt.id) : 0;
-          st.use = U.fmtPlain(Math.max(0, Math.min(+inp.dataset.open, need)));
+          st.use = U.fmtInput(Math.max(0, Math.min(+inp.dataset.open, need)));
         } else st.use = '';
         inp.value = st.use; UI.dirty = true; updateTotals();
       }
@@ -521,7 +521,7 @@
         manualApply = true;
         if (t.checked) discState[t.dataset.disc] = true; else delete discState[t.dataset.disc];
         const inp = form.querySelector(`[data-app="${t.dataset.disc}"]`), dv = b.discountAvailable(t.dataset.disc, g('date').value).amount;
-        if (inp && t.checked) { inp.value = U.fmtPlain(Math.max(0, +inp.dataset.open - dv)); inp.dispatchEvent(new Event('input', { bubbles: true })); }
+        if (inp && t.checked) { inp.value = U.fmtInput(Math.max(0, +inp.dataset.open - dv)); inp.dispatchEvent(new Event('input', { bubbles: true })); }
         UI.dirty = true;
       }
       if (t.dataset.pick) {
@@ -531,7 +531,7 @@
           let open = +inp.dataset.open;
           const amt = safeC(g('amount') ? g('amount').value : '') || 0;
           if (g('amount') && g('amount').dataset.touched && amt) open = Math.max(0, Math.min(open, amt - (appliedSum() - (safeC(inp.value) || 0))));
-          inp.value = U.fmtPlain(open);
+          inp.value = U.fmtInput(open);
         } else inp.value = '';
         inp.dispatchEvent(new Event('input', { bubbles: true }));
       }
@@ -735,7 +735,7 @@
   const taxCell = (l, on) => on ? `<td class="tx-cell" data-label="Tax"><input type="checkbox" data-f="taxable" aria-label="Taxable"${l.taxable ? ' checked' : ''}></td>` : '';
   function lineRow(type, l, withItems, tax) {
     const sales = SALES_LINES[type], showQty = sales || (withItems && ITEM_LINES[type]); // purchases show Qty / Cost when items are in use (inventory)
-    const fmt = (c) => (c === null || c === undefined || c === '') ? '' : (typeof c === 'number' ? U.fmtPlain(c) : c);
+    const fmt = (c) => (c === null || c === undefined || c === '') ? '' : (typeof c === 'number' ? U.fmtInput(c) : c);
     return `<tr class="line">
       ${withItems ? `<td data-label="Item">${UI.comboHtml('item', '', l.itemId || '', 'data-f="itemId"', { placeholder: 'Type item name…', label: 'Product or service' })}</td>` : ''}
       <td data-label="${sales ? 'Income account' : 'Account'}">${UI.comboHtml('account', 'line', l.accountId, 'data-f="accountId"', { placeholder: sales ? 'Type income account…' : 'Type account or number…', label: 'Account', hint: sales || type === 'deposit' ? 'income' : 'expense' })}</td>
@@ -759,7 +759,7 @@
       <button type="button" class="btn ghost small" data-act="addline" data-key="i,d">+ Add line</button>`;
   }
   function jlineRow(l) {
-    const fmt = (c) => (c === null || c === undefined || c === '' || c === 0) ? '' : (typeof c === 'number' ? U.fmtPlain(c) : c);
+    const fmt = (c) => (c === null || c === undefined || c === '' || c === 0) ? '' : (typeof c === 'number' ? U.fmtInput(c) : c);
     return `<tr class="jline">
       <td data-label="Account">${UI.comboHtml('account', 'any', l.accountId, 'data-f="accountId"', { placeholder: 'Type account name or number…', label: 'Account' })}</td>
       <td class="num" data-label="Debit"><input data-f="debit" class="money" inputmode="decimal" value="${esc(fmt(l.debit))}" aria-label="Debit"></td>
@@ -793,7 +793,7 @@
   }
   function billToHtml(c) { return c ? esc(c.name) + (c.company && c.company !== c.name ? '<br>' + esc(c.company) : '') + (c.address ? '<br>' + esc(c.address).replace(/\n/g, '<br>') : '') : ''; }
   function qbLineRow(l, withItems, tax) {
-    const fmt = (c) => (c === null || c === undefined || c === '') ? '' : (typeof c === 'number' ? U.fmtPlain(c) : c);
+    const fmt = (c) => (c === null || c === undefined || c === '') ? '' : (typeof c === 'number' ? U.fmtInput(c) : c);
     return `<tr class="line">
       <td class="qi-item" data-label="Item"><div class="qi-wrap">${withItems ? UI.comboHtml('item', '', l.itemId || '', 'data-f="itemId"', { placeholder: 'Type item name…', label: 'Item' }) : ''}${UI.comboHtml('account', 'line', l.accountId, 'data-f="accountId"', { placeholder: withItems ? 'Income account' : 'Item / income account', label: 'Income account', hint: 'income' })}</div></td>
       <td data-label="Description"><input data-f="description" value="${esc(l.description || '')}" aria-label="Description">${l.billOf ? `<input type="hidden" data-f="billOf" value="${esc(l.billOf)}">` : ''}${l.srcLine !== undefined ? `<input type="hidden" data-f="srcLine" value="${esc(l.srcLine)}">` : ''}</td>

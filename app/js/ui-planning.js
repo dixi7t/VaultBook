@@ -120,7 +120,7 @@
       if (accs.length) rows.push({ group: type, label, accs });
     });
     const val = (id, k) => bud.amounts[id] ? bud.amounts[id][k] : 0;
-    const inp = (id, k) => { const v = val(id, k); return `<input class="money bd-in" inputmode="decimal" data-acc="${esc(id)}" data-m="${k}" value="${v ? U.fmtPlain(v) : ''}" placeholder="0" aria-label="${esc(b.accountLabel(id))} ${esc(U.monthLabel(months[k]))}">`; };
+    const inp = (id, k) => { const v = val(id, k); return `<input class="money bd-in" inputmode="decimal" data-acc="${esc(id)}" data-m="${k}" value="${v ? U.fmtInput(v) : ''}" placeholder="0" aria-label="${esc(b.accountLabel(id))} ${esc(U.monthLabel(months[k]))}">`; };
     el.innerHTML = `<div class="page fill bd-page">
       <div class="page-head"><div><a href="#/budgets" class="back">Budgets</a><h1>${esc(bud.name)}</h1><p class="sub">${esc(fyLabel(b, bud.fyStart))}${bud.classId ? ' · Class: ' + esc(b.classFullName(bud.classId)) : ''} · amounts in each account’s normal direction (income and expenses both positive)</p></div>
         <div class="actions"><button type="button" class="btn" id="bd-tools" aria-haspopup="menu" data-key="j,d">Adjust…</button><a class="btn" href="#/report/bva?${UI.qs({ budget: bud.id, range: 'custom', from: bud.fyStart, to: U.addDays(U.addMonths(bud.fyStart, 12), -1), by: 'month', class: bud.classId })}">Budget vs. actuals</a>
@@ -141,7 +141,7 @@
       const sums = {}; PL_GROUPS.forEach(([t]) => { sums[t] = new Array(13).fill(0); });
       form.querySelectorAll('tr[data-row]').forEach((tr) => {
         const v = rowVals(tr), tot = U.sum(v);
-        const ti = tr.querySelector('.bd-tot'); if (document.activeElement !== ti) ti.value = tot ? U.fmtPlain(tot) : '';
+        const ti = tr.querySelector('.bd-tot'); if (document.activeElement !== ti) ti.value = tot ? U.fmtInput(tot) : '';
         v.forEach((c, k) => { sums[tr.dataset.type][k] += c; }); sums[tr.dataset.type][12] += tot;
       });
       PL_GROUPS.forEach(([t]) => { const sub = form.querySelector(`[data-sub="${t}"]`); if (sub) sub.querySelectorAll('[data-sm]').forEach((td) => { td.innerHTML = UI.money(sums[t][td.dataset.sm === 't' ? 12 : +td.dataset.sm]); }); });
@@ -150,11 +150,11 @@
     const spread = (tr, total) => {
       const ins = [...tr.querySelectorAll('.bd-in')];
       const base = Math.trunc(total / 12), rem = total - base * 12;
-      ins.forEach((x, k) => { const c = base + (k === 11 ? rem : 0); x.value = c ? U.fmtPlain(c) : ''; });
+      ins.forEach((x, k) => { const c = base + (k === 11 ? rem : 0); x.value = c ? U.fmtInput(c) : ''; });
     };
     form.addEventListener('change', (e) => {
       const t = e.target;
-      if (t.classList.contains('bd-in')) { const c = cents(t.value); if (isNaN(c)) { t.classList.add('invalid'); return; } t.classList.remove('invalid'); t.value = c ? U.fmtPlain(c) : ''; }
+      if (t.classList.contains('bd-in')) { const c = cents(t.value); if (isNaN(c)) { t.classList.add('invalid'); return; } t.classList.remove('invalid'); t.value = c ? U.fmtInput(c) : ''; }
       if (t.classList.contains('bd-tot')) { const c = cents(t.value); if (isNaN(c)) { t.classList.add('invalid'); return; } t.classList.remove('invalid'); spread(t.closest('tr'), c); }
       recalc();
     });
@@ -200,7 +200,7 @@
       form.querySelectorAll('tr[data-row]').forEach((tr) => {
         const inc = tr.dataset.type === 'income' || tr.dataset.type === 'oi';
         if ((v.w === 'income' && !inc) || (v.w === 'exp' && inc)) return;
-        tr.querySelectorAll('.bd-in').forEach((x) => { let c = cents(x.value) || 0; c = c * (1 + v.pct / 100); c = v.round ? Math.round(c / 100) * 100 : Math.round(c); x.value = c ? U.fmtPlain(c) : ''; });
+        tr.querySelectorAll('.bd-in').forEach((x) => { let c = cents(x.value) || 0; c = c * (1 + v.pct / 100); c = v.round ? Math.round(c / 100) * 100 : Math.round(c); x.value = c ? U.fmtInput(c) : ''; });
       });
       recalc(); tracker.refresh();
     }));

@@ -359,7 +359,7 @@
     const form = b.company.taxForm || '';
     return `<section class="card cal-settings" data-testid="cal-settings"><h2>Calendar settings</h2>
       <div class="form-grid cols3">
-        <label class="field"><span>Warn when the bank balance falls below</span><input id="cal-low-amt" inputmode="decimal" value="${(s.low / 100).toFixed(2)}"></label>
+        <label class="field"><span>Warn when the bank balance falls below</span><input id="cal-low-amt" inputmode="decimal" data-amount value="${U.fmtInput(s.low)}"></label>
         <label class="field"><span>Payroll deadlines (941, 940, W-2)</span><select id="cal-pr"><option value="">From the payroll in VaultBook</option><option value="on"${s.payroll === true ? ' selected' : ''}>Always show</option><option value="off"${s.payroll === false ? ' selected' : ''}>Never show</option></select></label>
         <label class="field"><span>Reminders while VaultBook is open</span><select id="cal-rem"><option value="on">On</option><option value="off"${s.remind === false ? ' selected' : ''}>Off</option></select></label>
       </div>
