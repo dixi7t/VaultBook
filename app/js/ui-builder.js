@@ -26,6 +26,8 @@
     // 1.69: #/builder?preset=<key> opens a Reports Center view (OB.reportCatalog.BUILDER) ready to run, change and save
     const preset = !saved && r.params && r.params.preset && OB.reportCatalog && OB.reportCatalog.BUILDER[r.params.preset];
     const cfg = Object.assign({}, U.clone(DEFAULT), saved ? U.clone(saved.params.cfg || {}) : preset ? U.clone(preset) : {});
+    if (!saved) cfg.range = UI.defaultRange(cfg.range);   // a new report starts on the current period; a saved one keeps its own dates
+    else if (cfg.range !== 'custom' && !UI.ranges()[cfg.range]) cfg.range = 'fyToDate';   // saved on a current period that is no longer set
     if (!cfg.basis) cfg.basis = b.company.basis;
     const colLabel = {}; R.BUILDER_COLUMNS.forEach(([k, l]) => { colLabel[k] = l; });
     const typeChecks = S.ACCOUNT_TYPES.map((t) => `<label class="check"><input type="checkbox" name="atype" value="${t.id}" ${cfg.accountTypes.indexOf(t.id) >= 0 ? 'checked' : ''}> ${esc(t.label)}</label>`).join('');

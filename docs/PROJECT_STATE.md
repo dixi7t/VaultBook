@@ -703,3 +703,12 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: Node 362/362; e2e 192/192; regentry_ui 24/24; vaultbook_ui 45/45; paste_ui 19/19; payroll_ui 38/38; invoice_ui 17/17; business_ui 18/18; sales_ui 14/14; inventory_ui 20/20; close_ui 18/18; salestax_ui 30/30; bankfeed_ui 43/43; tally_ui 32/32; docs_ui 15/15; calendar_ui 26/26; bankplus_ui 19/19; selection_ui 33/33; reclass_pick_ui 17/17; bulkdelete_ui 21/21; txdetail_ui 25/25; build --check OK. Screenshot: a saved journal entry reopens as 11,500.00 / 7,305.71 / 19,056.46; typing 11500 and Tab shows 11,500.00.
 - Status: PASS in automation.
 - Next action: none for this feature; user checks a few screens they use daily.
+
+## 1.85.0 checkpoint (2026-12-22) — Every report opens on the current period
+- Branch `claude/project-thread-jctqq0` on main 1.84.0. User asked: once Alt+F2 is set (for example Jan to Dec 2026), every report (A/P, A/R, P&L, GL, Balance Sheet, all) must open in it.
+- Cause: the period was stored, but the builder and its views, 1099 reports, M-1/M-2/book-to-tax, rolling views, designer, EBITDA dashboard, Snapshot, tax lines, workbook export, customer statement and phone reports had their own default dates; Alt+F2 on a report only changed that report; recent reports and open tabs kept old dates.
+- Change (DEC-064): helpers in `ui-tally.js` (`UI.defaultRange`, `defaultYear`, `periodHref`, `undatedHash`, `ledgerFrom`), used by ui-reports, ui-statements, ui-cpareports, ui-builder, ui-designer, ui-ebitda, ui-snapshot, ui-planning, ui-business, ui-pages, ui-mobile, ui-windows (`WM.rewrite`). A report link with from/to and no range now keeps those dates. No calculation changes in `reports.js`; no schema change.
+- Tests: Node 362/362; new period_ui 18/18 (all 114 dated reports); tally_ui 32/32; e2e 192/192; vaultbook, customize, mis, workbook, studio, designer, cpa, taxreports, business, txdetail, menubar, toolbar, close, reclass_pick, selection, reportcenter and ebitda UI suites all pass; build --check OK.
+- Status: PASS in automation.
+- Known limits: saved reports keep their saved dates. Doc Center, Close the books and Send to QuickBooks are work screens and keep their own dates.
+- Next action: none for this feature; user review.

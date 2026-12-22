@@ -13,7 +13,7 @@
 
   /* ---------------- shared helpers ---------------- */
   const range = (key) => { const r = UI.ranges()[key] || UI.ranges().fyToDate; return { from: r[1], to: r[2], label: r[0] }; };
-  const PERIOD = (def) => ({ key: 'period', label: 'Date range', def: def || 'fyToDate', choices: [['fyToDate', 'This fiscal year to date'], ['thisFY', 'This fiscal year'], ['lastFY', 'Last fiscal year'], ['last12', 'Last 12 months'], ['thisQuarter', 'This quarter'], ['thisMonth', 'This month'], ['lastMonth', 'Last month']] });
+  const PERIOD = (def) => ({ key: 'period', label: 'Date range', def: def || 'fyToDate', choices: [['period', 'Current period (Alt+F2)'], ['fyToDate', 'This fiscal year to date'], ['thisFY', 'This fiscal year'], ['lastFY', 'Last fiscal year'], ['last12', 'Last 12 months'], ['thisQuarter', 'This quarter'], ['thisMonth', 'This month'], ['lastMonth', 'Last month']] });
   const VIEW = (def, more) => ({ key: 'view', label: 'Show as', def: def || 'chart', choices: [['chart', 'Chart'], ['table', 'Table']].concat(more || []) });
   const qs = UI.qs;
   const plHref = (from, to) => '#/report/pnl?' + qs({ range: 'custom', from, to });
@@ -318,7 +318,8 @@
   function save(all) { OB.prefs.set('snapshot', all); }
   function settingsFor(st, id, b) {
     const s = Object.assign({}, st.settings[id] || {});
-    (W[id].options || []).forEach((o) => { if (s[o.key] === undefined) s[o.key] = Array.isArray(o.def) ? o.def.slice() : o.def; });
+    (W[id].options || []).forEach((o) => { if (s[o.key] === undefined) s[o.key] = Array.isArray(o.def) ? o.def.slice() : o.key === 'period' ? UI.defaultRange(o.def) : o.def; });
+    if (s.period === 'period' && !UI.period()) s.period = 'fyToDate';
     return s;
   }
   const subtitle = (id, s) => { const o = (W[id].options || []).find((p) => p.key === 'period'); return o ? (o.choices.find((c) => c[0] === s.period) || [])[1] || '' : ''; };

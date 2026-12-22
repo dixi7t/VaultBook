@@ -573,3 +573,6 @@ Next: the user loads the demo company from the start screen (Alt+L) and reviews 
 
 ### 2026-12-21 — FMT — Thousands commas in every amount box (1.84.0)
 - `U.fmtInput` (util.js) = `U.fmt` without "$" is what every amount box shows; `ui-calc.js` `UI.amountCommas` reformats a plain typed amount on focusout. `U.fmtPlain` stays for CSV, search text and URLs. Regression checks: Node RE-06, paste_ui, payroll_ui. Details in `docs/PROJECT_STATE.md` "1.84.0 checkpoint".
+
+### 2026-12-22 — PERIOD — Every report opens on the current period (1.85.0)
+- One rule in `ui-tally.js` (DEC-064): new reports or shortcuts must take their default dates from `UI.defaultRange` / `UI.defaultYear` / `UI.periodHref`. Alt+F2 is company-wide, F2 is one report. Regression check: `app/tests/dev/period_ui.py`. Details in `docs/PROJECT_STATE.md` "1.85.0 checkpoint".

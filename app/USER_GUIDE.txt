@@ -874,7 +874,11 @@ KEYBOARD WORK LIKE TALLYPRIME (1.22)
 - F2 on the Gateway changes the current date; Alt+F2 the current period.
   Click them on the Gateway too. Type dates any way: june20, 0620, 620,
   6/20, 6.20, 06-20, 6/20/25, just the day (20), t for today, +7. New entries
-  use the current date; reports open on the current period.
+  use the current date.
+- Every report opens on the current period (1.85): Profit and Loss, Balance
+  Sheet, General Ledger, A/R and A/P, 1099 and the rest. Alt+F2 works on a
+  report too and changes the period for all of them; F2 on a report changes
+  only that report. Reports saved in My reports keep their own dates.
 - On a report the panel on the right lists its keys: F2 Period, Alt+N Auto
   column (months, quarters, class, customer...), Alt+C New column (previous
   year or period, $ and % change, % of income...), Ctrl+B Basis of values,

@@ -24,6 +24,33 @@
   /** Default date range for reports: the period set with Alt+F2, otherwise fiscal year to date. */
   UI.defaultRange = (fallback) => UI.period() ? 'period' : (fallback || 'fyToDate');
   const ranges0 = UI.ranges;
+  /** Year for reports that cover a calendar year (1099): the year the current period ends in, otherwise the usual one. */
+  UI.defaultYear = (fallback) => UI.period() ? UI.period().to.slice(0, 4) : String(fallback);
+  /** A shortcut with a built-in relative range ("Rolling 12-Month Financials") opens on the current period once one is set. */
+  UI.periodHref = (href) => {
+    const per = UI.period(), i = href.indexOf('?'); if (!per || i < 0) return href;
+    const q = new URLSearchParams(href.slice(i + 1)), k = q.get('range'); if (!k || k === 'custom') return href;
+    q.delete('range');
+    if (k === 'lastMonth') {   // month over month: last month if the period has it, otherwise the period's own last month
+      const lm = ranges0().lastMonth, inside = lm[1] >= per.from && lm[2] <= per.to, ms = U.monthStart(per.to);
+      q.set('range', 'custom'); q.set('from', inside ? lm[1] : ms < per.from ? per.from : ms); q.set('to', inside ? lm[2] : per.to);
+    }
+    return href.slice(0, i) + '?' + UI.qs(Object.fromEntries(q));
+  };
+  /** Where an account's ledger starts when it is opened from a balance: the start of the current period (the ledger shows
+   *  the balance brought forward, so it still ends on the same amount), or the first entry when no period is set. */
+  UI.ledgerFrom = (accountId, to) => {
+    const per = UI.period(), a = UI.book.accById[accountId]; if (!per || !a) return '1900-01-01';
+    if (S.isPL(a.type)) return U.fiscalYearStart(to, UI.book.company.fiscalYearStartMonth || 1);
+    return per.from <= to ? per.from : '1900-01-01';
+  };
+  /** A report address without its dates, so it opens on the current period. Other screens keep theirs. */
+  const DATED = /^#\/(report|vreg|statement|ebitda)(\/|\?|$)/;
+  UI.undatedHash = (hash) => {
+    const i = hash.indexOf('?'); if (i < 0 || !DATED.test(hash)) return hash;
+    const q = new URLSearchParams(hash.slice(i + 1)); ['range', 'from', 'to', 'asOf', 'year', 'month'].forEach((k) => q.delete(k));
+    const s = UI.qs(Object.fromEntries(q)); return hash.slice(0, i) + (s ? '?' + s : '');
+  };
   UI.ranges = () => { const r = ranges0(), p = UI.period(); return p ? Object.assign({ period: ['Current period (Alt+F2)', p.from, p.to] }, r) : r; };
 
   const longDate = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
@@ -89,8 +116,12 @@
     return UI.askPeriod({ title: 'Change current period (Alt+F2)', from: cur.from, to: cur.to, reset: UI.period() ? 'Back to the fiscal year' : '' }).then((p) => {
       if (!p) return;
       if (p.reset) { UI.setPeriod(null); UI.toast('Current period is the fiscal year again.'); }
-      else { UI.setPeriod(p); UI.toast('Current period ' + U.fmtDate(p.from) + ' to ' + U.fmtDate(p.to) + '. Reports open on it.'); }
-      UI.render();
+      else { UI.setPeriod(p); UI.toast('Current period ' + U.fmtDate(p.from) + ' to ' + U.fmtDate(p.to) + '. All reports open on it.'); }
+      // reports already open, or listed under Recently opened, move to the new period too
+      if (UI.undateRecentReports) UI.undateRecentReports();
+      if (OB.windows && OB.windows.rewrite) OB.windows.rewrite(UI.undatedHash);
+      const next = UI.undatedHash(location.hash);
+      if (next !== location.hash) UI.go(next); else UI.render();
     });
   };
 
@@ -137,8 +168,8 @@
   const dateDef = K.list.find((d) => d.id === 'date');
   K.add({ id: 'rperiod', key: 'F2', label: (c) => ctl() && ctl().period && ctl().period.asOf !== undefined ? 'Date' : 'Period', group: 'Screen', ctx: has('period'), run: runPeriod });
   K.add({ id: 'workdate', key: 'F2', label: 'Date', group: 'Screen', ctx: (c) => c !== 'none' && c !== 'entry' && !(ctl() && ctl().period), run: () => UI.changeWorkDate() });
-  K.add({ id: 'rperiod2', key: 'Alt+F2', label: 'Period', group: 'Screen', ctx: has('period'), panel: false, run: runPeriod });
-  K.add({ id: 'coperiod', key: 'Alt+F2', label: 'Period', group: 'Screen', ctx: (c) => c !== 'none' && c !== 'entry' && !(ctl() && ctl().period), run: () => UI.changePeriod() });
+  // Alt+F2 is the same everywhere: the current period of the company, which every report opens on. F2 changes one report.
+  K.add({ id: 'coperiod', key: 'Alt+F2', label: 'Current period', group: 'Screen', ctx: (c) => c !== 'none' && c !== 'entry', run: () => UI.changePeriod() });
   if (dateDef) { K.list.splice(K.list.indexOf(dateDef), 1); K.list.push(dateDef); }
   K.add({ id: 'vtype', key: 'F4', label: (c) => (ctl() && ctl().vtype && ctl().vtype.label) || 'Voucher type', group: 'Screen', ctx: has('vtype'), run: choice('vtype', 'Voucher types', true) });
   K.add({ id: 'acct', key: 'F4', label: 'Change account', group: 'Screen', ctx: has('account'), run: () => choice('account', ctl().account.title || 'Account', false)() });
@@ -149,7 +180,7 @@
   K.add({ id: 'rfilter', key: 'Ctrl+F', label: 'Filter', group: 'Screen', ctx: has('filter'), run: () => ctl().filter() });
   K.add({ id: 'rconfig', key: 'F12', label: 'Configure', group: 'Screen', ctx: has('configure'), run: () => ctl().configure() });
   // a report's own key (F2, F4, Alt+F5, F12 …) wins over the generic shortcut on the same key
-  const MINE = new Set(['rperiod', 'workdate', 'rperiod2', 'coperiod', 'vtype', 'acct', 'auto', 'newcol', 'basis', 'rdetail', 'rfilter', 'rconfig']);
+  const MINE = new Set(['rperiod', 'workdate', 'coperiod', 'vtype', 'acct', 'auto', 'newcol', 'basis', 'rdetail', 'rfilter', 'rconfig']);
   const applies = (d, c) => typeof d.ctx === 'function' ? !!d.ctx(c) : (!d.ctx || d.ctx.indexOf(c) >= 0);
   K.list.filter((d) => !MINE.has(d.id) && K.list.some((n) => MINE.has(n.id) && n.key === d.key)).forEach((d) => {
     const c0 = d.ctx;

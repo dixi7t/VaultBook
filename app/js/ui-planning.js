@@ -215,7 +215,7 @@
     if (!b.feature('1099')) return UI.featureOff(el, '1099', '1099 contractors', 'Track payments to contractors and prepare Form 1099-NEC and 1099-MISC figures.');
     const accs = b.sortedAccounts((a) => ['expense', 'cogs', 'oe'].indexOf(a.type) >= 0 && (a.active || map[a.id]));
     const vendors = b.contacts.filter((c) => c.kind === 'vendor' && (c.active || c.is1099)).sort((x, y) => x.name.localeCompare(y.name));
-    const year = String(+U.today().slice(0, 4) - (+U.today().slice(5, 7) <= 3 ? 1 : 0));
+    const year = UI.defaultYear(+U.today().slice(0, 4) - (+U.today().slice(5, 7) <= 3 ? 1 : 0));
     const rep = R.report1099(b, { year });
     const guess = (a) => /contract|subcontract|freelanc/i.test(a.name) ? 'NEC1' : /legal|attorney|lawyer/i.test(a.name) ? 'MISC10' : /rent|lease/i.test(a.name) ? 'MISC1' : '';
     const boxSelect = (a) => `<select data-map="${esc(a.id)}" aria-label="1099 box for ${esc(a.name)}"><option value="">Not reported</option>${S.BOXES_1099.map((x) => `<option value="${x.id}"${map[a.id] === x.id ? ' selected' : ''}>${esc(x.form + ' box ' + x.box + ' — ' + x.label)}</option>`).join('')}</select>`;

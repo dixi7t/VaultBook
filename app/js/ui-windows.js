@@ -58,6 +58,9 @@
     } catch {}
   };
 
+  /** Change the address of windows in the background (the one in front navigates itself). */
+  WM.rewrite = (fn) => { WM.list.forEach((w) => { if (w.id !== WM.activeId && w.hash) w.hash = fn(w.hash); }); save(); };
+
   /* ---------- Helpers ---------- */
   const makeId = () => 'w' + Math.random().toString(36).slice(2, 9);
   const hashOf = (w) => w.hash || '#/gateway';
