@@ -420,7 +420,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.84.0';
+  S.APP_VERSION = '1.85.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -18796,9 +18796,9 @@
     const list = open.length ? `<table class="data"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Due</th><th class="num">Open</th></tr></thead><tbody>${open.map((t) => `<tr class="click" data-href="#/txn/${esc(t.id)}"><td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number)}</td><td>${UI.date(t.dueDate || '')}${t.dueDate && t.dueDate < U.today() ? ' <span class="badge warn">Overdue</span>' : ''}</td><td class="num">${UI.money(b.openBalance(t))}</td></tr>`).join('')}</tbody></table>`
       : `<p class="muted">Nothing open with ${esc(c.name)}.</p>`;
     if (c.kind !== 'customer') return `<h2 class="h3">Open bills</h2>${list}<p><a href="#/report/apaging">A/P aging report</a></p>`;
-    const to = U.today(), from = U.addMonths(U.monthStart(to), -2);
+    const per = UI.period(), to = per ? per.to : U.today(), from = per ? per.from : U.addMonths(U.monthStart(to), -2);
     return `<form class="row gap wrap ct-stmt" id="ct-stmt" data-testid="ct-stmt"><label class="field"><span>From</span><input type="date" name="from" value="${esc(from)}"></label><label class="field"><span>To</span><input type="date" name="to" value="${esc(to)}"></label>
-      <button class="btn primary" type="submit">Create statement</button><a class="btn" href="#/statement/${esc(c.id)}">Last 3 months</a></form>
+      <button class="btn primary" type="submit">Create statement</button><a class="btn" href="#/statement/${esc(c.id)}">${per ? 'Current period' : 'Last 3 months'}</a></form>
       <p class="muted small">The statement opens ready to print or save as PDF.</p><h2 class="h3">Open invoices</h2>${list}`;
   }
   function hubDetails(b, c) {
@@ -18813,7 +18813,7 @@
   routes.statement = (el, r) => {
     const b = UI.book, c = b.contactById[r.id];
     if (!c) return;
-    const to = r.params.to || U.today(), from = r.params.from || U.addMonths(U.monthStart(to), -2);
+    const per = UI.period(), to = r.params.to || (per ? per.to : U.today()), from = r.params.from || (per && per.from <= to ? per.from : U.addMonths(U.monthStart(to), -2));
     const ar = b.sys('AR').id;
     const opening = b.contactBalance(c.id, U.addDays(from, -1));
     let bal = opening;
@@ -20300,7 +20300,7 @@
   routes.taxlines = (el) => {
     const b = UI.book, Book = OB.Book, co = b.company, form = co.taxForm || '', def = Book.TAX_FORMS[form], map = co.taxLines || {};
     const accs = b.sortedAccounts((a) => ['income', 'oi', 'cogs', 'expense', 'oe'].indexOf(a.type) >= 0 && (a.active || map[a.id]));
-    const year = U.today().slice(0, 4);
+    const year = UI.defaultYear(U.today().slice(0, 4));
     el.innerHTML = UI.page('Tax lines', def ? `<a class="btn" href="#/report/taxsum?from=${year}-01-01&to=${year}-12-31">Income Tax Summary</a><button class="btn" id="tl-csv" data-testid="tl-csv">Tax export (CSV)</button>` : '', `
       <form id="tl" class="card" autocomplete="off" data-testid="taxlines">
         <label class="field"><span>Income tax return</span><select name="taxForm" id="tl-form"><option value="">Choose…</option>${Object.keys(Book.TAX_FORMS).map((k) => `<option value="${k}"${k === form ? ' selected' : ''}>${esc(Book.TAX_FORMS[k].label)}</option>`).join('')}</select></label>
@@ -22224,7 +22224,7 @@
   UI.REPORTS = REPORTS;
   const headLen = (t) => t.tHead.rows[t.tHead.rows.length - 1].cells.length;
 
-  const reportHref = (k) => { const d = REPORTS[k]; return d.href ? d.href : d.alias ? '#/report/' + d.alias[0] + '?' + UI.qs(d.alias[1]) : '#/report/' + k; };
+  const reportHref = (k) => { const d = REPORTS[k]; return d.href ? d.href : d.alias ? UI.periodHref('#/report/' + d.alias[0] + '?' + UI.qs(d.alias[1])) : '#/report/' + k; };
   UI.reportHref = reportHref;
   UI.savedReportHref = (x) => x.report === 'builder' ? '#/builder/' + encodeURIComponent(x.id) : x.report === 'designer' ? '#/designer/' + encodeURIComponent(x.id) : '#/report/' + x.report + '?' + UI.qs(Object.assign({}, x.params, { saved: x.id }));
   /* ---------- Reports Center (1.69): reports by business area, search, favorites, recent, saved views ---------- */
@@ -22234,7 +22234,7 @@
   UI.toggleReportFav = (id) => { const f = UI.reportFavs(), i = f.indexOf(id); if (i >= 0) f.splice(i, 1); else f.push(id); OB.prefs.set(favKey(), f); return i < 0; };
   /** Catalog entries the company can open (features on; merged duplicates shown once). */
   UI.reportEntries = () => Cat.ENTRIES.filter((e) => e.status !== 'same' && (!e.feature || UI.book.feature(e.feature)) && (e.status === 'planned' || !e.target.r || REPORTS[e.target.r]));
-  UI.reportEntryHref = (e) => Cat.href(e, reportHref);
+  UI.reportEntryHref = (e) => UI.periodHref(Cat.href(e, reportHref));
   const entryDesc = (e) => {
     const t = e.target, base = t.r && REPORTS[t.r] ? REPORTS[t.r].desc : '';
     if (t.defer) return t.defer;
@@ -22243,6 +22243,11 @@
   };
   /** Remember a report the user opened (most recent first, 8 kept). */
   UI.noteRecentReport = (hash, title) => { const r = (OB.prefs.get(recKey()) || []).filter((x) => x.hash !== hash && (x.hash.split('?')[0] !== hash.split('?')[0] || x.title !== title)); r.unshift({ hash, title }); OB.prefs.set(recKey(), r.slice(0, 8)); };
+  /** After the current period changes: recent reports open on the new one, not on the dates they were last run for. */
+  UI.undateRecentReports = () => {
+    const seen = {}, r = (OB.prefs.get(recKey()) || []).map((x) => ({ hash: UI.undatedHash(x.hash), title: x.title })).filter((x) => !seen[x.hash + x.title] && (seen[x.hash + x.title] = 1));
+    OB.prefs.set(recKey(), r);
+  };
   routes.reports = (el, r) => {
     const b = UI.book, params = (r && r.params) || {}, entries = UI.reportEntries(), favs = UI.reportFavs();
     const cats = [{ id: 'fav', title: 'Favorites' }, { id: 'mine', title: 'My reports' }].concat(Cat.SECTIONS.map((s) => ({ id: s.id, title: s.title, desc: s.desc })));
@@ -22321,16 +22326,20 @@
     const years = [];
     for (let s = cur; s >= U.fiscalYearStart(first, fyM) && years.length < 30; s = U.addMonths(s, -12)) years.push(s);
     const fyLabel = (s) => { const e = U.addDays(U.addMonths(s, 12), -1); return 'FY ' + (s.slice(0, 4) === e.slice(0, 4) ? s.slice(0, 4) : s.slice(0, 4) + '–' + e.slice(2, 4)) + ' (' + U.fmtDate(s) + ' – ' + U.fmtDate(e) + ')'; };
+    // the current period (Alt+F2) is offered first: as its fiscal year when it is one, otherwise as custom dates
+    const per = UI.period(), from0 = per ? per.from : cur, to0 = per ? per.to : U.addDays(U.addMonths(cur, 12), -1);
+    if (per && U.fiscalYearStart(from0, fyM) === from0 && U.addDays(U.addMonths(from0, 12), -1) === to0 && !years.includes(from0)) { years.push(from0); years.sort().reverse(); }
+    const pick = years.find((y) => y === from0 && U.addDays(U.addMonths(y, 12), -1) === to0) || 'custom', off = pick === 'custom' ? '' : ' disabled';
     const prev = OB.prefs.get('workbookExport') || {};
     const sheetBoxes = W.SHEETS.map(([k, n]) => `<label class="check"><input type="checkbox" name="wb-sheet" value="${k}" ${W.REQUIRED[k] ? 'checked disabled' : (prev.sheets && prev.sheets[k] === false ? '' : 'checked')}> ${esc(n)}${W.REQUIRED[k] ? ' <span class="muted small">(always)</span>' : ''}</label>`).join('');
     return UI.modal({
       title: 'Export financial workbook', wide: true,
       html: `<p>One Excel workbook for <strong>${esc(b.company.name)}</strong>: statements, ledgers, journal, aging and an account index, all linked and driven by dates you can change in Excel.</p>
         <div class="form-grid">
-          <label class="field"><span>Reporting period</span><select id="wb-period">${years.map((y, i) => `<option value="${y}"${i === 0 ? ' selected' : ''}>${esc(fyLabel(y))}${i === 0 ? ' — current' : ''}</option>`).join('')}<option value="custom">Custom dates</option></select></label>
+          <label class="field"><span>Reporting period</span><select id="wb-period">${years.map((y) => `<option value="${y}"${y === pick ? ' selected' : ''}>${esc(fyLabel(y))}${y === cur ? ' — current' : ''}</option>`).join('')}<option value="custom"${pick === 'custom' ? ' selected' : ''}>Custom dates</option></select></label>
           <label class="field"><span>Accounting basis</span><select id="wb-basis"><option value="accrual"${b.company.basis !== 'cash' ? ' selected' : ''}>Accrual</option><option value="cash"${b.company.basis === 'cash' ? ' selected' : ''}>Cash</option></select></label>
-          <label class="field"><span>From</span><input type="date" id="wb-from" value="${esc(cur)}" disabled></label>
-          <label class="field"><span>To</span><input type="date" id="wb-to" value="${esc(U.addDays(U.addMonths(cur, 12), -1))}" disabled></label></div>
+          <label class="field"><span>From</span><input type="date" id="wb-from" value="${esc(from0)}"${off}></label>
+          <label class="field"><span>To</span><input type="date" id="wb-to" value="${esc(to0)}"${off}></label></div>
         <fieldset class="wb-sheets"><legend>Sheets</legend>${sheetBoxes}</fieldset>
         <label class="check"><input type="checkbox" id="wb-all"${prev.includeAllAccounts ? ' checked' : ''}> Include accounts with no activity</label>
         <label class="check"><input type="checkbox" id="wb-protect"${prev.protect ? ' checked' : ''}> Protect the original data sheets (no password; Excel’s Review › Unprotect Sheet removes it)</label>
@@ -22373,11 +22382,11 @@
     if (def.statement) return UI.renderStatementPage(el, key, r.params);
     const p = Object.assign({}, r.params);
     const ranges = UI.ranges();
-    p.range = p.range || (def.kind === 'range' ? (def.range || UI.defaultRange('fyToDate')) : '');
+    p.range = p.range || (def.kind === 'range' ? (U.isDate(p.from) && U.isDate(p.to) ? 'custom' : UI.defaultRange(def.range || 'fyToDate')) : '');
     if (def.kind === 'range' && p.range !== 'custom' && ranges[p.range]) { p.from = ranges[p.range][1]; p.to = ranges[p.range][2]; }
     if (def.kind === 'range' && (!p.from || !p.to)) { p.from = ranges.fyToDate[1]; p.to = ranges.fyToDate[2]; }
     if (def.kind === 'asof') p.asOf = p.asOf || (UI.period() ? UI.period().to : UI.workDate());
-    if (def.kind === 'year') p.year = /^\d{4}$/.test(p.year || '') ? p.year : String(+U.today().slice(0, 4) - (+U.today().slice(5, 7) <= 3 ? 1 : 0));
+    if (def.kind === 'year') p.year = /^\d{4}$/.test(p.year || '') ? p.year : UI.defaultYear(+U.today().slice(0, 4) - (+U.today().slice(5, 7) <= 3 ? 1 : 0));
     p.basis = p.basis || b.company.basis;
     const t0 = performance.now();
     let out;
@@ -22538,7 +22547,7 @@
   }
 
   /* drill-down helpers */
-  const glLink = (accountId, from, to, html, basis) => `<a href="#/report/gl?${UI.qs({ account: accountId, range: 'custom', from: from || '1900-01-01', to, basis })}">${html}</a>`;
+  const glLink = (accountId, from, to, html, basis) => `<a href="#/report/gl?${UI.qs({ account: accountId, range: 'custom', from: from || UI.ledgerFrom(accountId, to), to, basis })}">${html}</a>`;
   const cell = (c, opts) => `<td class="num">${UI.money(c, opts)}</td>`;
 
   const RENDER = {};
@@ -23274,7 +23283,7 @@
     if (key === 'bs' && p.asOf && !p.to) { p.range = 'custom'; p.to = p.asOf; p.from = U.fiscalYearStart(p.asOf, b.company.fiscalYearStartMonth); }
     if (key === 'bs' && p.compare && !p.cmp) p.cmp = p.compare === 'm12' ? '' : p.compare === 'pm' ? 'pp' : p.compare;   // old links
     if (key === 'pnl' && p.columns && !p.by) { if (p.columns === 'py') p.cmp = 'py,chg,pchg'; else p.by = p.columns; }
-    p.range = p.range || UI.defaultRange(key === 'bva' ? 'thisFY' : 'fyToDate');
+    p.range = p.range || (U.isDate(p.from) && U.isDate(p.to) ? 'custom' : '') || UI.defaultRange(key === 'bva' ? 'thisFY' : 'fyToDate');
     if (p.range !== 'custom' && ranges[p.range]) { p.from = ranges[p.range][1]; p.to = ranges[p.range][2]; }
     if (!U.isDate(p.from) || !U.isDate(p.to)) { p.from = ranges.fyToDate[1]; p.to = ranges.fyToDate[2]; p.range = 'fyToDate'; }
     if (p.range === 'all' && key === 'bs') p.to = UI.workDate();
@@ -23670,7 +23679,9 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
         if (c.f && c.f.contactId !== undefined) q.contact = c.f.contactId || '__none';
         return `<a href="#/report/txdetail?${UI.qs(q)}" title="Show the transactions">${inner}</a>`;
       }
-      const from = st.kind === 'bs' ? '1900-01-01' : c.from;
+      // one class or name has no balance brought forward in the ledger, so those open from the first entry
+      const part = p.class || (c.f && (c.f.clsExact !== undefined || c.f.contactId !== undefined));
+      const from = st.kind === 'bs' ? (part ? '1900-01-01' : UI.ledgerFrom(n.accountId, c.to)) : c.from;
       const q = { account: n.accountId, range: 'custom', from, to: c.to, basis: p.basis };
       if (c.f && c.f.clsExact !== undefined) q.class = c.f.clsExact || '__none';
       else if (p.class) q.class = p.class;
@@ -23678,7 +23689,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       return `<a href="#/report/gl?${UI.qs(q)}">${inner}</a>`;
     };
     const ledger = (n) => n.accountId && !n.accGroup && /^(pnl|bs)$/.test(state.key || '')
-      ? `<a class="sb-ledger" href="#/report/gl?${UI.qs(Object.assign({ account: n.accountId, range: 'custom', from: st.kind === 'bs' ? '1900-01-01' : p.from, to: p.to, basis: p.basis }, p.class ? { class: p.class } : {}))}" title="Open this account's ledger">${esc(n.label)}</a>` : esc(n.label);
+      ? `<a class="sb-ledger" href="#/report/gl?${UI.qs(Object.assign({ account: n.accountId, range: 'custom', from: st.kind === 'bs' ? (p.class ? '1900-01-01' : UI.ledgerFrom(n.accountId, p.to)) : p.from, to: p.to, basis: p.basis }, p.class ? { class: p.class } : {}))}" title="Open this account's ledger">${esc(n.label)}</a>` : esc(n.label);
     const cellsHtml = (n, opts) => n.cells.map((v, i) => {
       const c = cols[i];
       const pct = c.pct || n.fmt === 'pct', ratio = n.fmt === 'ratio' && !c.pct;
@@ -24073,7 +24084,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     if (!b.feature('1099')) return UI.featureOff(el, '1099', '1099 contractors', 'Track payments to contractors and prepare Form 1099-NEC and 1099-MISC figures.');
     const accs = b.sortedAccounts((a) => ['expense', 'cogs', 'oe'].indexOf(a.type) >= 0 && (a.active || map[a.id]));
     const vendors = b.contacts.filter((c) => c.kind === 'vendor' && (c.active || c.is1099)).sort((x, y) => x.name.localeCompare(y.name));
-    const year = String(+U.today().slice(0, 4) - (+U.today().slice(5, 7) <= 3 ? 1 : 0));
+    const year = UI.defaultYear(+U.today().slice(0, 4) - (+U.today().slice(5, 7) <= 3 ? 1 : 0));
     const rep = R.report1099(b, { year });
     const guess = (a) => /contract|subcontract|freelanc/i.test(a.name) ? 'NEC1' : /legal|attorney|lawyer/i.test(a.name) ? 'MISC10' : /rent|lease/i.test(a.name) ? 'MISC1' : '';
     const boxSelect = (a) => `<select data-map="${esc(a.id)}" aria-label="1099 box for ${esc(a.name)}"><option value="">Not reported</option>${S.BOXES_1099.map((x) => `<option value="${x.id}"${map[a.id] === x.id ? ' selected' : ''}>${esc(x.form + ' box ' + x.box + ' — ' + x.label)}</option>`).join('')}</select>`;
@@ -24521,6 +24532,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     // 1.69: #/builder?preset=<key> opens a Reports Center view (OB.reportCatalog.BUILDER) ready to run, change and save
     const preset = !saved && r.params && r.params.preset && OB.reportCatalog && OB.reportCatalog.BUILDER[r.params.preset];
     const cfg = Object.assign({}, U.clone(DEFAULT), saved ? U.clone(saved.params.cfg || {}) : preset ? U.clone(preset) : {});
+    if (!saved) cfg.range = UI.defaultRange(cfg.range);   // a new report starts on the current period; a saved one keeps its own dates
+    else if (cfg.range !== 'custom' && !UI.ranges()[cfg.range]) cfg.range = 'fyToDate';   // saved on a current period that is no longer set
     if (!cfg.basis) cfg.basis = b.company.basis;
     const colLabel = {}; R.BUILDER_COLUMNS.forEach(([k, l]) => { colLabel[k] = l; });
     const typeChecks = S.ACCOUNT_TYPES.map((t) => `<label class="check"><input type="checkbox" name="atype" value="${t.id}" ${cfg.accountTypes.indexOf(t.id) >= 0 ? 'checked' : ''}> ${esc(t.label)}</label>`).join('');
@@ -24756,7 +24769,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     if (!ds || ds.key !== key || ds.company !== b.company.id) {
       if (r.id === 'new') {
         const def = D.starter(r.params.tpl || 'blankpl') || D.starter('blankpl');
-        ds = fresh(key, def, null);
+        ds = fresh(key, def, null); ds.autoPer = true;   // follows the current period until its dates are chosen here
       } else {
         const saved = b.reports.find((x) => x.id === r.id && !x.deleted && x.report === 'designer');
         if (!saved) { el.innerHTML = UI.page('Statement designer', '', UI.empty('This design was deleted or does not exist.', '<a class="btn" href="#/designer">All designs</a>')); return; }
@@ -24765,7 +24778,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     }
     const def = ds.def, ranges = UI.ranges();
     const per = def.period || {};
-    if (!per.range) per.range = 'fyToDate';
+    if (ds.autoPer) per.range = UI.defaultRange('fyToDate');
+    if (!per.range || (per.range !== 'custom' && !ranges[per.range])) per.range = 'fyToDate';
     if (per.range !== 'custom' && ranges[per.range]) { per.from = ranges[per.range][1]; per.to = ranges[per.range][2]; }
     if (!U.isDate(per.from) || !U.isDate(per.to)) { per.range = 'fyToDate'; per.from = ranges.fyToDate[1]; per.to = ranges.fyToDate[2]; }
     if (per.range === 'all' && def.kind === 'bs') per.to = U.today();
@@ -24991,7 +25005,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
         const n = D.starter(k === 'bs' ? 'blankbs' : 'blankpl'); n.name = def.name; ds.def = n; ds.sel = 0; ds.collapsed = {}; ds.seen = {}; ds.dirty = true; UI.render();
       });
     });
-    const setPer = (p) => { def.period = Object.assign({}, def.period, p); ds.dirty = true; UI.dirty = true; UI.render(); };
+    const setPer = (p) => { ds.autoPer = false; def.period = Object.assign({}, def.period, p); ds.dirty = true; UI.dirty = true; UI.render(); };
     el.querySelector('#dz-range').addEventListener('change', (e) => { if (e.target.value !== 'custom') setPer({ range: e.target.value }); });
     ['#dz-from', '#dz-to'].forEach((s) => { const x = el.querySelector(s); if (x) U.dateCommit(x, () => {}, () => {   // never mid-typing
       const from = el.querySelector('#dz-from') ? el.querySelector('#dz-from').value : U.fiscalYearStart(el.querySelector('#dz-to').value, UI.book.company.fiscalYearStartMonth);
@@ -25421,7 +25435,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
   /* ---------- dashboard ---------- */
   function dashboard(host, q) {
-    const b = UI.book, rg = UI.ranges(), key = rg[q.range] ? q.range : 'fyToDate', from = rg[key][1], to = rg[key][2], basis = q.basis || b.company.basis;
+    const b = UI.book, rg = UI.ranges(), key = rg[q.range] ? q.range : UI.defaultRange('fyToDate'), from = rg[key][1], to = rg[key][2], basis = q.basis || b.company.basis;
     const r = E.compute(b, { from, to, basis, columns: 'month' }), last = r.columns.length - 1, t = E.ttm(b, { asOf: to, basis });
     const tile = (label, v, href, id, isPct) => `<a class="eb-tile" href="${esc(href)}" data-testid="eb-tile-${id}"><span class="muted small">${esc(label)}</span><strong>${isPct ? pct(v) : UI.money(v)}</strong></a>`;
     const mo = r.columns.length > 1 ? r.columns.slice(0, -1) : r.columns;
@@ -25727,7 +25741,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   Cat.ENTRIES.forEach((e) => { const k = e.target.r; if (k && REPORTS[k] && !/^ebitda/.test(k) && !e.target.p && e.status === 'report') REPORTS[k].group = G(e.section); });   // EBITDA keeps its own group (its dashboard lists it)
 
   /* ---------- helpers ---------- */
-  const glHref = (id, from, to, basis) => '#/report/gl?' + UI.qs({ account: id, range: 'custom', from: from || '1900-01-01', to, basis });
+  const glHref = (id, from, to, basis) => '#/report/gl?' + UI.qs({ account: id, range: 'custom', from: from || UI.ledgerFrom(id, to), to, basis });
   const a = (href, html) => `<a href="${esc(href)}">${html}</a>`;
   const money = (v) => UI.money(v);
   const DC = (v) => [v > 0 ? v : null, v < 0 ? -v : null];   // debit-positive net into Debit / Credit cells
@@ -26081,7 +26095,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
   /* ---------------- shared helpers ---------------- */
   const range = (key) => { const r = UI.ranges()[key] || UI.ranges().fyToDate; return { from: r[1], to: r[2], label: r[0] }; };
-  const PERIOD = (def) => ({ key: 'period', label: 'Date range', def: def || 'fyToDate', choices: [['fyToDate', 'This fiscal year to date'], ['thisFY', 'This fiscal year'], ['lastFY', 'Last fiscal year'], ['last12', 'Last 12 months'], ['thisQuarter', 'This quarter'], ['thisMonth', 'This month'], ['lastMonth', 'Last month']] });
+  const PERIOD = (def) => ({ key: 'period', label: 'Date range', def: def || 'fyToDate', choices: [['period', 'Current period (Alt+F2)'], ['fyToDate', 'This fiscal year to date'], ['thisFY', 'This fiscal year'], ['lastFY', 'Last fiscal year'], ['last12', 'Last 12 months'], ['thisQuarter', 'This quarter'], ['thisMonth', 'This month'], ['lastMonth', 'Last month']] });
   const VIEW = (def, more) => ({ key: 'view', label: 'Show as', def: def || 'chart', choices: [['chart', 'Chart'], ['table', 'Table']].concat(more || []) });
   const qs = UI.qs;
   const plHref = (from, to) => '#/report/pnl?' + qs({ range: 'custom', from, to });
@@ -26386,7 +26400,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   function save(all) { OB.prefs.set('snapshot', all); }
   function settingsFor(st, id, b) {
     const s = Object.assign({}, st.settings[id] || {});
-    (W[id].options || []).forEach((o) => { if (s[o.key] === undefined) s[o.key] = Array.isArray(o.def) ? o.def.slice() : o.def; });
+    (W[id].options || []).forEach((o) => { if (s[o.key] === undefined) s[o.key] = Array.isArray(o.def) ? o.def.slice() : o.key === 'period' ? UI.defaultRange(o.def) : o.def; });
+    if (s.period === 'period' && !UI.period()) s.period = 'fyToDate';
     return s;
   }
   const subtitle = (id, s) => { const o = (W[id].options || []).find((p) => p.key === 'period'); return o ? (o.choices.find((c) => c[0] === s.period) || [])[1] || '' : ''; };
@@ -28337,6 +28352,33 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   /** Default date range for reports: the period set with Alt+F2, otherwise fiscal year to date. */
   UI.defaultRange = (fallback) => UI.period() ? 'period' : (fallback || 'fyToDate');
   const ranges0 = UI.ranges;
+  /** Year for reports that cover a calendar year (1099): the year the current period ends in, otherwise the usual one. */
+  UI.defaultYear = (fallback) => UI.period() ? UI.period().to.slice(0, 4) : String(fallback);
+  /** A shortcut with a built-in relative range ("Rolling 12-Month Financials") opens on the current period once one is set. */
+  UI.periodHref = (href) => {
+    const per = UI.period(), i = href.indexOf('?'); if (!per || i < 0) return href;
+    const q = new URLSearchParams(href.slice(i + 1)), k = q.get('range'); if (!k || k === 'custom') return href;
+    q.delete('range');
+    if (k === 'lastMonth') {   // month over month: last month if the period has it, otherwise the period's own last month
+      const lm = ranges0().lastMonth, inside = lm[1] >= per.from && lm[2] <= per.to, ms = U.monthStart(per.to);
+      q.set('range', 'custom'); q.set('from', inside ? lm[1] : ms < per.from ? per.from : ms); q.set('to', inside ? lm[2] : per.to);
+    }
+    return href.slice(0, i) + '?' + UI.qs(Object.fromEntries(q));
+  };
+  /** Where an account's ledger starts when it is opened from a balance: the start of the current period (the ledger shows
+   *  the balance brought forward, so it still ends on the same amount), or the first entry when no period is set. */
+  UI.ledgerFrom = (accountId, to) => {
+    const per = UI.period(), a = UI.book.accById[accountId]; if (!per || !a) return '1900-01-01';
+    if (S.isPL(a.type)) return U.fiscalYearStart(to, UI.book.company.fiscalYearStartMonth || 1);
+    return per.from <= to ? per.from : '1900-01-01';
+  };
+  /** A report address without its dates, so it opens on the current period. Other screens keep theirs. */
+  const DATED = /^#\/(report|vreg|statement|ebitda)(\/|\?|$)/;
+  UI.undatedHash = (hash) => {
+    const i = hash.indexOf('?'); if (i < 0 || !DATED.test(hash)) return hash;
+    const q = new URLSearchParams(hash.slice(i + 1)); ['range', 'from', 'to', 'asOf', 'year', 'month'].forEach((k) => q.delete(k));
+    const s = UI.qs(Object.fromEntries(q)); return hash.slice(0, i) + (s ? '?' + s : '');
+  };
   UI.ranges = () => { const r = ranges0(), p = UI.period(); return p ? Object.assign({ period: ['Current period (Alt+F2)', p.from, p.to] }, r) : r; };
 
   const longDate = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
@@ -28402,8 +28444,12 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     return UI.askPeriod({ title: 'Change current period (Alt+F2)', from: cur.from, to: cur.to, reset: UI.period() ? 'Back to the fiscal year' : '' }).then((p) => {
       if (!p) return;
       if (p.reset) { UI.setPeriod(null); UI.toast('Current period is the fiscal year again.'); }
-      else { UI.setPeriod(p); UI.toast('Current period ' + U.fmtDate(p.from) + ' to ' + U.fmtDate(p.to) + '. Reports open on it.'); }
-      UI.render();
+      else { UI.setPeriod(p); UI.toast('Current period ' + U.fmtDate(p.from) + ' to ' + U.fmtDate(p.to) + '. All reports open on it.'); }
+      // reports already open, or listed under Recently opened, move to the new period too
+      if (UI.undateRecentReports) UI.undateRecentReports();
+      if (OB.windows && OB.windows.rewrite) OB.windows.rewrite(UI.undatedHash);
+      const next = UI.undatedHash(location.hash);
+      if (next !== location.hash) UI.go(next); else UI.render();
     });
   };
 
@@ -28450,8 +28496,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   const dateDef = K.list.find((d) => d.id === 'date');
   K.add({ id: 'rperiod', key: 'F2', label: (c) => ctl() && ctl().period && ctl().period.asOf !== undefined ? 'Date' : 'Period', group: 'Screen', ctx: has('period'), run: runPeriod });
   K.add({ id: 'workdate', key: 'F2', label: 'Date', group: 'Screen', ctx: (c) => c !== 'none' && c !== 'entry' && !(ctl() && ctl().period), run: () => UI.changeWorkDate() });
-  K.add({ id: 'rperiod2', key: 'Alt+F2', label: 'Period', group: 'Screen', ctx: has('period'), panel: false, run: runPeriod });
-  K.add({ id: 'coperiod', key: 'Alt+F2', label: 'Period', group: 'Screen', ctx: (c) => c !== 'none' && c !== 'entry' && !(ctl() && ctl().period), run: () => UI.changePeriod() });
+  // Alt+F2 is the same everywhere: the current period of the company, which every report opens on. F2 changes one report.
+  K.add({ id: 'coperiod', key: 'Alt+F2', label: 'Current period', group: 'Screen', ctx: (c) => c !== 'none' && c !== 'entry', run: () => UI.changePeriod() });
   if (dateDef) { K.list.splice(K.list.indexOf(dateDef), 1); K.list.push(dateDef); }
   K.add({ id: 'vtype', key: 'F4', label: (c) => (ctl() && ctl().vtype && ctl().vtype.label) || 'Voucher type', group: 'Screen', ctx: has('vtype'), run: choice('vtype', 'Voucher types', true) });
   K.add({ id: 'acct', key: 'F4', label: 'Change account', group: 'Screen', ctx: has('account'), run: () => choice('account', ctl().account.title || 'Account', false)() });
@@ -28462,7 +28508,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   K.add({ id: 'rfilter', key: 'Ctrl+F', label: 'Filter', group: 'Screen', ctx: has('filter'), run: () => ctl().filter() });
   K.add({ id: 'rconfig', key: 'F12', label: 'Configure', group: 'Screen', ctx: has('configure'), run: () => ctl().configure() });
   // a report's own key (F2, F4, Alt+F5, F12 …) wins over the generic shortcut on the same key
-  const MINE = new Set(['rperiod', 'workdate', 'rperiod2', 'coperiod', 'vtype', 'acct', 'auto', 'newcol', 'basis', 'rdetail', 'rfilter', 'rconfig']);
+  const MINE = new Set(['rperiod', 'workdate', 'coperiod', 'vtype', 'acct', 'auto', 'newcol', 'basis', 'rdetail', 'rfilter', 'rconfig']);
   const applies = (d, c) => typeof d.ctx === 'function' ? !!d.ctx(c) : (!d.ctx || d.ctx.indexOf(c) >= 0);
   K.list.filter((d) => !MINE.has(d.id) && K.list.some((n) => MINE.has(n.id) && n.key === d.key)).forEach((d) => {
     const c0 = d.ctx;
@@ -30119,6 +30165,9 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       localStorage.setItem(STORE_KEY, JSON.stringify({ list: WM.list, activeId: WM.activeId }));
     } catch {}
   };
+
+  /** Change the address of windows in the background (the one in front navigates itself). */
+  WM.rewrite = (fn) => { WM.list.forEach((w) => { if (w.id !== WM.activeId && w.hash) w.hash = fn(w.hash); }); save(); };
 
   /* ---------- Helpers ---------- */
   const makeId = () => 'w' + Math.random().toString(36).slice(2, 9);
@@ -34825,7 +34874,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     const t = U.today(), ms = U.monthStart(t), fy = b().company.fiscalYearStartMonth || 1;
     let ys = t.slice(0, 4) + '-' + String(fy).padStart(2, '0') + '-01'; if (ys > t) ys = U.addMonths(ys, -12);
     const lms = U.addMonths(ms, -1);
-    return { month: { label: 'This month', from: ms, to: t }, last: { label: 'Last month', from: lms, to: U.addDays(ms, -1) },
+    const per = UI.period();
+    return { ...(per ? { period: { label: 'Current period', from: per.from, to: per.to } } : {}), month: { label: 'This month', from: ms, to: t }, last: { label: 'Last month', from: lms, to: U.addDays(ms, -1) },
       year: { label: 'This year', from: ys, to: t }, lastyear: { label: 'Last year', from: U.addMonths(ys, -12), to: U.addDays(ys, -1) } };
   };
 
@@ -34991,7 +35041,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
   /* ---------- Reports ---------- */
   function reports(el, r) {
-    const R = ranges(), key = R[r.params.p] ? r.params.p : 'month', P = R[key], book = b();
+    const R = ranges(), key = R[r.params.p] ? r.params.p : R.period ? 'period' : 'month', P = R[key], book = b();
     const rep = pnl(P.from, P.to), last = rep ? rep.columns.length - 1 : 0, tot = (k) => (rep ? rep.sections[k].totals[last] : 0);
     const income = tot('income') + tot('oi'), spend = tot('expense') + tot('cogs') + tot('oe');
     const sp = topRows(rep, ['expense', 'cogs', 'oe'], 12), inc = topRows(rep, ['income', 'oi'], 8);

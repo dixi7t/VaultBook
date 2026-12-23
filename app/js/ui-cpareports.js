@@ -41,7 +41,7 @@
   Cat.ENTRIES.forEach((e) => { const k = e.target.r; if (k && REPORTS[k] && !/^ebitda/.test(k) && !e.target.p && e.status === 'report') REPORTS[k].group = G(e.section); });   // EBITDA keeps its own group (its dashboard lists it)
 
   /* ---------- helpers ---------- */
-  const glHref = (id, from, to, basis) => '#/report/gl?' + UI.qs({ account: id, range: 'custom', from: from || '1900-01-01', to, basis });
+  const glHref = (id, from, to, basis) => '#/report/gl?' + UI.qs({ account: id, range: 'custom', from: from || UI.ledgerFrom(id, to), to, basis });
   const a = (href, html) => `<a href="${esc(href)}">${html}</a>`;
   const money = (v) => UI.money(v);
   const DC = (v) => [v > 0 ? v : null, v < 0 ? -v : null];   // debit-positive net into Debit / Credit cells

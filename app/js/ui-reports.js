@@ -68,7 +68,7 @@
   UI.REPORTS = REPORTS;
   const headLen = (t) => t.tHead.rows[t.tHead.rows.length - 1].cells.length;
 
-  const reportHref = (k) => { const d = REPORTS[k]; return d.href ? d.href : d.alias ? '#/report/' + d.alias[0] + '?' + UI.qs(d.alias[1]) : '#/report/' + k; };
+  const reportHref = (k) => { const d = REPORTS[k]; return d.href ? d.href : d.alias ? UI.periodHref('#/report/' + d.alias[0] + '?' + UI.qs(d.alias[1])) : '#/report/' + k; };
   UI.reportHref = reportHref;
   UI.savedReportHref = (x) => x.report === 'builder' ? '#/builder/' + encodeURIComponent(x.id) : x.report === 'designer' ? '#/designer/' + encodeURIComponent(x.id) : '#/report/' + x.report + '?' + UI.qs(Object.assign({}, x.params, { saved: x.id }));
   /* ---------- Reports Center (1.69): reports by business area, search, favorites, recent, saved views ---------- */
@@ -78,7 +78,7 @@
   UI.toggleReportFav = (id) => { const f = UI.reportFavs(), i = f.indexOf(id); if (i >= 0) f.splice(i, 1); else f.push(id); OB.prefs.set(favKey(), f); return i < 0; };
   /** Catalog entries the company can open (features on; merged duplicates shown once). */
   UI.reportEntries = () => Cat.ENTRIES.filter((e) => e.status !== 'same' && (!e.feature || UI.book.feature(e.feature)) && (e.status === 'planned' || !e.target.r || REPORTS[e.target.r]));
-  UI.reportEntryHref = (e) => Cat.href(e, reportHref);
+  UI.reportEntryHref = (e) => UI.periodHref(Cat.href(e, reportHref));
   const entryDesc = (e) => {
     const t = e.target, base = t.r && REPORTS[t.r] ? REPORTS[t.r].desc : '';
     if (t.defer) return t.defer;
@@ -87,6 +87,11 @@
   };
   /** Remember a report the user opened (most recent first, 8 kept). */
   UI.noteRecentReport = (hash, title) => { const r = (OB.prefs.get(recKey()) || []).filter((x) => x.hash !== hash && (x.hash.split('?')[0] !== hash.split('?')[0] || x.title !== title)); r.unshift({ hash, title }); OB.prefs.set(recKey(), r.slice(0, 8)); };
+  /** After the current period changes: recent reports open on the new one, not on the dates they were last run for. */
+  UI.undateRecentReports = () => {
+    const seen = {}, r = (OB.prefs.get(recKey()) || []).map((x) => ({ hash: UI.undatedHash(x.hash), title: x.title })).filter((x) => !seen[x.hash + x.title] && (seen[x.hash + x.title] = 1));
+    OB.prefs.set(recKey(), r);
+  };
   routes.reports = (el, r) => {
     const b = UI.book, params = (r && r.params) || {}, entries = UI.reportEntries(), favs = UI.reportFavs();
     const cats = [{ id: 'fav', title: 'Favorites' }, { id: 'mine', title: 'My reports' }].concat(Cat.SECTIONS.map((s) => ({ id: s.id, title: s.title, desc: s.desc })));
@@ -165,16 +170,20 @@
     const years = [];
     for (let s = cur; s >= U.fiscalYearStart(first, fyM) && years.length < 30; s = U.addMonths(s, -12)) years.push(s);
     const fyLabel = (s) => { const e = U.addDays(U.addMonths(s, 12), -1); return 'FY ' + (s.slice(0, 4) === e.slice(0, 4) ? s.slice(0, 4) : s.slice(0, 4) + '–' + e.slice(2, 4)) + ' (' + U.fmtDate(s) + ' – ' + U.fmtDate(e) + ')'; };
+    // the current period (Alt+F2) is offered first: as its fiscal year when it is one, otherwise as custom dates
+    const per = UI.period(), from0 = per ? per.from : cur, to0 = per ? per.to : U.addDays(U.addMonths(cur, 12), -1);
+    if (per && U.fiscalYearStart(from0, fyM) === from0 && U.addDays(U.addMonths(from0, 12), -1) === to0 && !years.includes(from0)) { years.push(from0); years.sort().reverse(); }
+    const pick = years.find((y) => y === from0 && U.addDays(U.addMonths(y, 12), -1) === to0) || 'custom', off = pick === 'custom' ? '' : ' disabled';
     const prev = OB.prefs.get('workbookExport') || {};
     const sheetBoxes = W.SHEETS.map(([k, n]) => `<label class="check"><input type="checkbox" name="wb-sheet" value="${k}" ${W.REQUIRED[k] ? 'checked disabled' : (prev.sheets && prev.sheets[k] === false ? '' : 'checked')}> ${esc(n)}${W.REQUIRED[k] ? ' <span class="muted small">(always)</span>' : ''}</label>`).join('');
     return UI.modal({
       title: 'Export financial workbook', wide: true,
       html: `<p>One Excel workbook for <strong>${esc(b.company.name)}</strong>: statements, ledgers, journal, aging and an account index, all linked and driven by dates you can change in Excel.</p>
         <div class="form-grid">
-          <label class="field"><span>Reporting period</span><select id="wb-period">${years.map((y, i) => `<option value="${y}"${i === 0 ? ' selected' : ''}>${esc(fyLabel(y))}${i === 0 ? ' — current' : ''}</option>`).join('')}<option value="custom">Custom dates</option></select></label>
+          <label class="field"><span>Reporting period</span><select id="wb-period">${years.map((y) => `<option value="${y}"${y === pick ? ' selected' : ''}>${esc(fyLabel(y))}${y === cur ? ' — current' : ''}</option>`).join('')}<option value="custom"${pick === 'custom' ? ' selected' : ''}>Custom dates</option></select></label>
           <label class="field"><span>Accounting basis</span><select id="wb-basis"><option value="accrual"${b.company.basis !== 'cash' ? ' selected' : ''}>Accrual</option><option value="cash"${b.company.basis === 'cash' ? ' selected' : ''}>Cash</option></select></label>
-          <label class="field"><span>From</span><input type="date" id="wb-from" value="${esc(cur)}" disabled></label>
-          <label class="field"><span>To</span><input type="date" id="wb-to" value="${esc(U.addDays(U.addMonths(cur, 12), -1))}" disabled></label></div>
+          <label class="field"><span>From</span><input type="date" id="wb-from" value="${esc(from0)}"${off}></label>
+          <label class="field"><span>To</span><input type="date" id="wb-to" value="${esc(to0)}"${off}></label></div>
         <fieldset class="wb-sheets"><legend>Sheets</legend>${sheetBoxes}</fieldset>
         <label class="check"><input type="checkbox" id="wb-all"${prev.includeAllAccounts ? ' checked' : ''}> Include accounts with no activity</label>
         <label class="check"><input type="checkbox" id="wb-protect"${prev.protect ? ' checked' : ''}> Protect the original data sheets (no password; Excel’s Review › Unprotect Sheet removes it)</label>
@@ -217,11 +226,11 @@
     if (def.statement) return UI.renderStatementPage(el, key, r.params);
     const p = Object.assign({}, r.params);
     const ranges = UI.ranges();
-    p.range = p.range || (def.kind === 'range' ? (def.range || UI.defaultRange('fyToDate')) : '');
+    p.range = p.range || (def.kind === 'range' ? (U.isDate(p.from) && U.isDate(p.to) ? 'custom' : UI.defaultRange(def.range || 'fyToDate')) : '');
     if (def.kind === 'range' && p.range !== 'custom' && ranges[p.range]) { p.from = ranges[p.range][1]; p.to = ranges[p.range][2]; }
     if (def.kind === 'range' && (!p.from || !p.to)) { p.from = ranges.fyToDate[1]; p.to = ranges.fyToDate[2]; }
     if (def.kind === 'asof') p.asOf = p.asOf || (UI.period() ? UI.period().to : UI.workDate());
-    if (def.kind === 'year') p.year = /^\d{4}$/.test(p.year || '') ? p.year : String(+U.today().slice(0, 4) - (+U.today().slice(5, 7) <= 3 ? 1 : 0));
+    if (def.kind === 'year') p.year = /^\d{4}$/.test(p.year || '') ? p.year : UI.defaultYear(+U.today().slice(0, 4) - (+U.today().slice(5, 7) <= 3 ? 1 : 0));
     p.basis = p.basis || b.company.basis;
     const t0 = performance.now();
     let out;
@@ -382,7 +391,7 @@
   }
 
   /* drill-down helpers */
-  const glLink = (accountId, from, to, html, basis) => `<a href="#/report/gl?${UI.qs({ account: accountId, range: 'custom', from: from || '1900-01-01', to, basis })}">${html}</a>`;
+  const glLink = (accountId, from, to, html, basis) => `<a href="#/report/gl?${UI.qs({ account: accountId, range: 'custom', from: from || UI.ledgerFrom(accountId, to), to, basis })}">${html}</a>`;
   const cell = (c, opts) => `<td class="num">${UI.money(c, opts)}</td>`;
 
   const RENDER = {};

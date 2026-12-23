@@ -247,7 +247,7 @@
 
   /* ---------- dashboard ---------- */
   function dashboard(host, q) {
-    const b = UI.book, rg = UI.ranges(), key = rg[q.range] ? q.range : 'fyToDate', from = rg[key][1], to = rg[key][2], basis = q.basis || b.company.basis;
+    const b = UI.book, rg = UI.ranges(), key = rg[q.range] ? q.range : UI.defaultRange('fyToDate'), from = rg[key][1], to = rg[key][2], basis = q.basis || b.company.basis;
     const r = E.compute(b, { from, to, basis, columns: 'month' }), last = r.columns.length - 1, t = E.ttm(b, { asOf: to, basis });
     const tile = (label, v, href, id, isPct) => `<a class="eb-tile" href="${esc(href)}" data-testid="eb-tile-${id}"><span class="muted small">${esc(label)}</span><strong>${isPct ? pct(v) : UI.money(v)}</strong></a>`;
     const mo = r.columns.length > 1 ? r.columns.slice(0, -1) : r.columns;

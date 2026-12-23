@@ -79,7 +79,8 @@
     const t = U.today(), ms = U.monthStart(t), fy = b().company.fiscalYearStartMonth || 1;
     let ys = t.slice(0, 4) + '-' + String(fy).padStart(2, '0') + '-01'; if (ys > t) ys = U.addMonths(ys, -12);
     const lms = U.addMonths(ms, -1);
-    return { month: { label: 'This month', from: ms, to: t }, last: { label: 'Last month', from: lms, to: U.addDays(ms, -1) },
+    const per = UI.period();
+    return { ...(per ? { period: { label: 'Current period', from: per.from, to: per.to } } : {}), month: { label: 'This month', from: ms, to: t }, last: { label: 'Last month', from: lms, to: U.addDays(ms, -1) },
       year: { label: 'This year', from: ys, to: t }, lastyear: { label: 'Last year', from: U.addMonths(ys, -12), to: U.addDays(ys, -1) } };
   };
 
@@ -245,7 +246,7 @@
 
   /* ---------- Reports ---------- */
   function reports(el, r) {
-    const R = ranges(), key = R[r.params.p] ? r.params.p : 'month', P = R[key], book = b();
+    const R = ranges(), key = R[r.params.p] ? r.params.p : R.period ? 'period' : 'month', P = R[key], book = b();
     const rep = pnl(P.from, P.to), last = rep ? rep.columns.length - 1 : 0, tot = (k) => (rep ? rep.sections[k].totals[last] : 0);
     const income = tot('income') + tot('oi'), spend = tot('expense') + tot('cogs') + tot('oe');
     const sp = topRows(rep, ['expense', 'cogs', 'oe'], 12), inc = topRows(rep, ['income', 'oi'], 8);

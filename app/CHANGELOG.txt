@@ -1,6 +1,26 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.85.0  (2026-12-22)  Every report opens on the current period
+--------------------------------------------------------------
+  * Set the current period once (Alt+F2, or click the dates in the top bar),
+    for example 01/01/2026 to 12/31/2026, and every report opens on it.
+    Reports that used their own dates now follow it: the custom report
+    builder and its ready-made views, 1099 reports, book-to-tax, Schedules
+    M-1 and M-2, 12-month and month-over-month views, new statement designs,
+    the EBITDA dashboard, Snapshot panels, customer statements, the
+    financial workbook and the phone Reports screen.
+  * Alt+F2 on a report now changes the period for all reports. F2 still
+    changes the dates of that one report only.
+  * Reports already open in other tabs, and those under Recently opened,
+    move to the new period too.
+  * An account opened from the Balance Sheet or Trial Balance starts at the
+    period's first day with its beginning balance, so it ends on the same
+    amount as the report.
+  * Reports saved in My reports keep the dates they were saved with.
+  * Fixed: Profit and loss opened from the phone Reports screen ignored the
+    month chosen there. No data format change.
+
 1.84.0  (2026-12-21)  Thousands commas in every amount box
 ----------------------------------------------------------
   * Amount boxes now show amounts the way reports always have: 11,500.00,

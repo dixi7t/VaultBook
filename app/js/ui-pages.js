@@ -576,9 +576,9 @@
     const list = open.length ? `<table class="data"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Due</th><th class="num">Open</th></tr></thead><tbody>${open.map((t) => `<tr class="click" data-href="#/txn/${esc(t.id)}"><td>${UI.date(t.date)}</td><td>${esc(UI.typeLabel(t.type))}</td><td>${esc(t.number)}</td><td>${UI.date(t.dueDate || '')}${t.dueDate && t.dueDate < U.today() ? ' <span class="badge warn">Overdue</span>' : ''}</td><td class="num">${UI.money(b.openBalance(t))}</td></tr>`).join('')}</tbody></table>`
       : `<p class="muted">Nothing open with ${esc(c.name)}.</p>`;
     if (c.kind !== 'customer') return `<h2 class="h3">Open bills</h2>${list}<p><a href="#/report/apaging">A/P aging report</a></p>`;
-    const to = U.today(), from = U.addMonths(U.monthStart(to), -2);
+    const per = UI.period(), to = per ? per.to : U.today(), from = per ? per.from : U.addMonths(U.monthStart(to), -2);
     return `<form class="row gap wrap ct-stmt" id="ct-stmt" data-testid="ct-stmt"><label class="field"><span>From</span><input type="date" name="from" value="${esc(from)}"></label><label class="field"><span>To</span><input type="date" name="to" value="${esc(to)}"></label>
-      <button class="btn primary" type="submit">Create statement</button><a class="btn" href="#/statement/${esc(c.id)}">Last 3 months</a></form>
+      <button class="btn primary" type="submit">Create statement</button><a class="btn" href="#/statement/${esc(c.id)}">${per ? 'Current period' : 'Last 3 months'}</a></form>
       <p class="muted small">The statement opens ready to print or save as PDF.</p><h2 class="h3">Open invoices</h2>${list}`;
   }
   function hubDetails(b, c) {
@@ -593,7 +593,7 @@
   routes.statement = (el, r) => {
     const b = UI.book, c = b.contactById[r.id];
     if (!c) return;
-    const to = r.params.to || U.today(), from = r.params.from || U.addMonths(U.monthStart(to), -2);
+    const per = UI.period(), to = r.params.to || (per ? per.to : U.today()), from = r.params.from || (per && per.from <= to ? per.from : U.addMonths(U.monthStart(to), -2));
     const ar = b.sys('AR').id;
     const opening = b.contactBalance(c.id, U.addDays(from, -1));
     let bal = opening;

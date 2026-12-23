@@ -281,7 +281,7 @@
   routes.taxlines = (el) => {
     const b = UI.book, Book = OB.Book, co = b.company, form = co.taxForm || '', def = Book.TAX_FORMS[form], map = co.taxLines || {};
     const accs = b.sortedAccounts((a) => ['income', 'oi', 'cogs', 'expense', 'oe'].indexOf(a.type) >= 0 && (a.active || map[a.id]));
-    const year = U.today().slice(0, 4);
+    const year = UI.defaultYear(U.today().slice(0, 4));
     el.innerHTML = UI.page('Tax lines', def ? `<a class="btn" href="#/report/taxsum?from=${year}-01-01&to=${year}-12-31">Income Tax Summary</a><button class="btn" id="tl-csv" data-testid="tl-csv">Tax export (CSV)</button>` : '', `
       <form id="tl" class="card" autocomplete="off" data-testid="taxlines">
         <label class="field"><span>Income tax return</span><select name="taxForm" id="tl-form"><option value="">Choose…</option>${Object.keys(Book.TAX_FORMS).map((k) => `<option value="${k}"${k === form ? ' selected' : ''}>${esc(Book.TAX_FORMS[k].label)}</option>`).join('')}</select></label>

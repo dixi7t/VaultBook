@@ -37,7 +37,7 @@
     if (key === 'bs' && p.asOf && !p.to) { p.range = 'custom'; p.to = p.asOf; p.from = U.fiscalYearStart(p.asOf, b.company.fiscalYearStartMonth); }
     if (key === 'bs' && p.compare && !p.cmp) p.cmp = p.compare === 'm12' ? '' : p.compare === 'pm' ? 'pp' : p.compare;   // old links
     if (key === 'pnl' && p.columns && !p.by) { if (p.columns === 'py') p.cmp = 'py,chg,pchg'; else p.by = p.columns; }
-    p.range = p.range || UI.defaultRange(key === 'bva' ? 'thisFY' : 'fyToDate');
+    p.range = p.range || (U.isDate(p.from) && U.isDate(p.to) ? 'custom' : '') || UI.defaultRange(key === 'bva' ? 'thisFY' : 'fyToDate');
     if (p.range !== 'custom' && ranges[p.range]) { p.from = ranges[p.range][1]; p.to = ranges[p.range][2]; }
     if (!U.isDate(p.from) || !U.isDate(p.to)) { p.from = ranges.fyToDate[1]; p.to = ranges.fyToDate[2]; p.range = 'fyToDate'; }
     if (p.range === 'all' && key === 'bs') p.to = UI.workDate();
@@ -433,7 +433,9 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
         if (c.f && c.f.contactId !== undefined) q.contact = c.f.contactId || '__none';
         return `<a href="#/report/txdetail?${UI.qs(q)}" title="Show the transactions">${inner}</a>`;
       }
-      const from = st.kind === 'bs' ? '1900-01-01' : c.from;
+      // one class or name has no balance brought forward in the ledger, so those open from the first entry
+      const part = p.class || (c.f && (c.f.clsExact !== undefined || c.f.contactId !== undefined));
+      const from = st.kind === 'bs' ? (part ? '1900-01-01' : UI.ledgerFrom(n.accountId, c.to)) : c.from;
       const q = { account: n.accountId, range: 'custom', from, to: c.to, basis: p.basis };
       if (c.f && c.f.clsExact !== undefined) q.class = c.f.clsExact || '__none';
       else if (p.class) q.class = p.class;
@@ -441,7 +443,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       return `<a href="#/report/gl?${UI.qs(q)}">${inner}</a>`;
     };
     const ledger = (n) => n.accountId && !n.accGroup && /^(pnl|bs)$/.test(state.key || '')
-      ? `<a class="sb-ledger" href="#/report/gl?${UI.qs(Object.assign({ account: n.accountId, range: 'custom', from: st.kind === 'bs' ? '1900-01-01' : p.from, to: p.to, basis: p.basis }, p.class ? { class: p.class } : {}))}" title="Open this account's ledger">${esc(n.label)}</a>` : esc(n.label);
+      ? `<a class="sb-ledger" href="#/report/gl?${UI.qs(Object.assign({ account: n.accountId, range: 'custom', from: st.kind === 'bs' ? (p.class ? '1900-01-01' : UI.ledgerFrom(n.accountId, p.to)) : p.from, to: p.to, basis: p.basis }, p.class ? { class: p.class } : {}))}" title="Open this account's ledger">${esc(n.label)}</a>` : esc(n.label);
     const cellsHtml = (n, opts) => n.cells.map((v, i) => {
       const c = cols[i];
       const pct = c.pct || n.fmt === 'pct', ratio = n.fmt === 'ratio' && !c.pct;

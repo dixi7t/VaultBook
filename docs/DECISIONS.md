@@ -596,6 +596,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: entry forms and account registers; no schema change (DATA_VERSION 8).
 - Verification needed: user review.
 
+### DEC-064 — One current period for every report; Alt+F2 is company-wide, F2 is this report only
+- Date: 2026-12-22
+- Status: Accepted (user: after Alt+F2 "all reports ... are supposed to open in 2026 year only")
+- Context: the period was stored, but reports with a built-in range (builder, 1099, M-1/M-2, book-to-tax, rolling 12 months), recent links and open windows ignored it, and Alt+F2 on a report changed only that report.
+- Decision: `ui-tally.js` owns the rule: `UI.defaultRange`, `UI.defaultYear`, `UI.periodHref` (shortcuts with a relative range), `UI.undatedHash` (open windows, recent reports, the report on screen) and `UI.ledgerFrom` (drill-down from a balance). With no period set, every report keeps its earlier default.
+- Alternatives considered: rewriting the dates of saved reports (rejected: the user saved those dates on purpose); hiding other dates completely (rejected: comparisons, beginning balances and open invoices need them).
+- Risks: M-1/M-2 and book-to-tax no longer default to last year once a period is set. As-of reports show the last day of the period, which can be in the future.
+- Impact on requirements/tasks: reports only; no schema change (DATA_VERSION 8).
+- Verification needed: user review.
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded

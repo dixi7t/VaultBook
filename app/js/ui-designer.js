@@ -45,7 +45,7 @@
     if (!ds || ds.key !== key || ds.company !== b.company.id) {
       if (r.id === 'new') {
         const def = D.starter(r.params.tpl || 'blankpl') || D.starter('blankpl');
-        ds = fresh(key, def, null);
+        ds = fresh(key, def, null); ds.autoPer = true;   // follows the current period until its dates are chosen here
       } else {
         const saved = b.reports.find((x) => x.id === r.id && !x.deleted && x.report === 'designer');
         if (!saved) { el.innerHTML = UI.page('Statement designer', '', UI.empty('This design was deleted or does not exist.', '<a class="btn" href="#/designer">All designs</a>')); return; }
@@ -54,7 +54,8 @@
     }
     const def = ds.def, ranges = UI.ranges();
     const per = def.period || {};
-    if (!per.range) per.range = 'fyToDate';
+    if (ds.autoPer) per.range = UI.defaultRange('fyToDate');
+    if (!per.range || (per.range !== 'custom' && !ranges[per.range])) per.range = 'fyToDate';
     if (per.range !== 'custom' && ranges[per.range]) { per.from = ranges[per.range][1]; per.to = ranges[per.range][2]; }
     if (!U.isDate(per.from) || !U.isDate(per.to)) { per.range = 'fyToDate'; per.from = ranges.fyToDate[1]; per.to = ranges.fyToDate[2]; }
     if (per.range === 'all' && def.kind === 'bs') per.to = U.today();
@@ -280,7 +281,7 @@
         const n = D.starter(k === 'bs' ? 'blankbs' : 'blankpl'); n.name = def.name; ds.def = n; ds.sel = 0; ds.collapsed = {}; ds.seen = {}; ds.dirty = true; UI.render();
       });
     });
-    const setPer = (p) => { def.period = Object.assign({}, def.period, p); ds.dirty = true; UI.dirty = true; UI.render(); };
+    const setPer = (p) => { ds.autoPer = false; def.period = Object.assign({}, def.period, p); ds.dirty = true; UI.dirty = true; UI.render(); };
     el.querySelector('#dz-range').addEventListener('change', (e) => { if (e.target.value !== 'custom') setPer({ range: e.target.value }); });
     ['#dz-from', '#dz-to'].forEach((s) => { const x = el.querySelector(s); if (x) U.dateCommit(x, () => {}, () => {   // never mid-typing
       const from = el.querySelector('#dz-from') ? el.querySelector('#dz-from').value : U.fiscalYearStart(el.querySelector('#dz-to').value, UI.book.company.fiscalYearStartMonth);
