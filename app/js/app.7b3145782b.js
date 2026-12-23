@@ -420,7 +420,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.85.0';
+  S.APP_VERSION = '1.86.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -4235,6 +4235,412 @@
   G.signOut = function () {
     var t = tok.value; G.dropToken();
     try { if (t && root.google && root.google.accounts && root.google.accounts.oauth2) root.google.accounts.oauth2.revoke(t, function () {}); } catch (e) { /* ignore */ }
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+;
+/* == js/claude.js == */
+/* VaultBook — Claude connector engine (no DOM). Loaded by the app, by the Node tests and by the MCP server in
+ * tools/claude-mcp/, so a change Claude proposes is checked and posted by exactly the same code on both sides.
+ *
+ * How the two sides talk: files in one folder the user picks. No server, no port, no network.
+ *   books/<companyId>.json     written by VaultBook: a read copy of the company (shareCopy below)
+ *   proposals/<id>.json        written by the MCP server: changes Claude would like to make
+ *   results/<id>.json          written by VaultBook: what the user approved or rejected
+ * Each file has one writer. The MCP server never changes the books; only VaultBook posts, after the user approves.
+ *
+ *   C.shareCopy(book, extra)            → backup-format object without attachments, passwords or full tax IDs
+ *   C.apply(book, change, ctx)          → Promise<{ kind, ids, label }>: resolve names, validate, save through the ledger
+ *   C.preview(book, proposal, results)  → Promise<[{ ok, error, title, facts, entries, warnings }]> on a scratch copy
+ * A change is plain JSON with names and dollar amounts (see C.ACTIONS). Names must match exactly; nothing is guessed.
+ */
+(function (root) {
+  'use strict';
+  var OB = root.OB = root.OB || {};
+  var U = OB.util, S = OB.schema;
+  var C = OB.claude = {};
+  C.PROPOSAL_FORMAT = 'VaultBook-claude-proposal';
+  C.RESULT_FORMAT = 'VaultBook-claude-result';
+  C.ADDON_FORMAT = 'VaultBook-claude-addon';
+  C.MAX_CHANGES = 200;
+  C.ID = /^p-[0-9]{8}-[0-9a-f]{12}$/;
+  var AAD = 'claude';
+
+  function fail(m) { var e = new Error(m); e.name = 'ClaudeChangeError'; return e; }
+  function low(s) { return String(s === undefined || s === null ? '' : s).trim().toLowerCase(); }
+  function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k) && o[k] !== undefined && o[k] !== null; }
+  function money(c) { return U.fmt(c || 0, { symbol: true }); }
+
+  /* ---------------- the read copy ---------------- */
+  C.maskTaxId = function (v) { v = String(v || '').trim(); return v ? 'on file, ends ' + v.replace(/\D/g, '').slice(-4) : ''; };
+  /** The books as Claude may read them. Left out: attached files, the logo, the closing-date password hash and all but
+   *  the last four digits of customer and vendor tax IDs. The audit log keeps its entries but not its hash chain
+   *  (masking would break it), so the result of the real check travels in `audit`. */
+  C.shareCopy = function (book, extra) {
+    var data = { company: U.clone(book.company) };
+    OB.STORES.forEach(function (s) { data[s] = s === 'attachments' ? [] : U.clone(book[s]); });
+    ['logo', 'closingPasswordHash', 'closingPasswordSalt'].forEach(function (k) { delete data.company[k]; });
+    var mask = function (c) { if (c && c.taxId && (c.kind === 'vendor' || c.kind === 'customer')) c.taxId = C.maskTaxId(c.taxId); };
+    data.contacts.forEach(mask);
+    data.audit.forEach(function (a) {
+      mask(a.before); delete a.hash; delete a.prev;
+      if (a.before) ['logo', 'closingPasswordHash', 'closingPasswordSalt'].forEach(function (k) { delete a.before[k]; });
+    });
+    data.attachments = book.attachments.filter(function (a) { return !a.deleted; }).map(function (a) { return { id: a.id, ownerId: a.ownerId, name: a.name, type: a.type, size: a.size, addedAt: a.addedAt, data: '' }; });
+    var v = book.verifyAudit();
+    return Object.assign({
+      format: S.BACKUP_FORMAT, claudeCopy: 1, appVersion: S.APP_VERSION, dataVersion: data.company.dataVersion, createdAt: new Date().toISOString(),
+      companyName: data.company.name, checksum: OB.backup.checksum(data), audit: { chained: v.chained, legacy: v.legacy, problems: v.problems }, data: data
+    }, extra || {});
+  };
+  /** The copy as file text: encrypted with the company's own key when the company is password protected. */
+  C.sealCopy = function (book, extra) {
+    var copy = C.shareCopy(book, extra);
+    return (book.security ? OB.backup.createEncrypted(book, copy) : Promise.resolve(copy)).then(function (o) { o.claudeCopy = 1; o.companyId = book.company.id; return JSON.stringify(o); });
+  };
+  /** Proposals and results of a protected company are encrypted with the same key. key = null for an open company. */
+  C.seal = function (key, obj) {
+    if (!key) return Promise.resolve(JSON.stringify(obj, null, 1));
+    return OB.sec.encryptJson(key, obj, AAD).then(function (e) { return JSON.stringify({ format: obj.format, id: obj.id, companyId: obj.companyId, enc: { iv: OB.sec.b64(e.iv), ct: OB.sec.b64(e.ct) } }); });
+  };
+  C.unseal = function (key, text) {
+    return Promise.resolve().then(function () {
+      var o = JSON.parse(text);
+      if (!o || !o.enc) return o;
+      if (!key) throw fail('This file belongs to a password-protected company.');
+      return OB.sec.decryptJson(key, { iv: OB.sec.unb64(o.enc.iv), ct: OB.sec.unb64(o.enc.ct) }, AAD);
+    });
+  };
+
+  /* ---------------- names → records ---------------- */
+  function pick(list, what, value, hint) {
+    if (list.length === 1) return list[0];
+    if (!list.length) throw fail('There is no ' + what + ' "' + value + '".' + (hint || ''));
+    throw fail('"' + value + '" matches ' + list.length + ' ' + what + 's. Use the id.');
+  }
+  function near(names, value) {
+    var w = low(value).split(/[^a-z0-9]+/).filter(function (x) { return x.length > 2; });
+    var hit = names.filter(function (n) { var l = low(n); return w.some(function (x) { return l.indexOf(x) >= 0; }); }).slice(0, 5);
+    return hit.length ? ' Did you mean: ' + hit.join('; ') + '?' : '';
+  }
+  C.account = function (book, v) {
+    var k = low(v); if (!k) throw fail('An account is missing.');
+    if (book.accById[v]) return book.accById[v];
+    var full = book.accounts.filter(function (a) { return low(book.accountFullName(a)) === k || low(book.accountLabel(a.id)) === k || (a.number && low(a.number) === k); });
+    var list = full.length ? full : book.accounts.filter(function (a) { return low(a.name) === k; });
+    return pick(list, 'account', v, near(book.accounts.map(function (a) { return book.accountFullName(a); }), v) + ' Add it with create_account first if it is new.');
+  };
+  /** kind: 'customer' | 'vendor' | 'any'. "vendor: Name" or "customer: Name" says which one when both exist. */
+  C.contact = function (book, v, kind) {
+    if (book.contactById[v]) return book.contactById[v];
+    var m = /^\s*(vendor|customer)\s*:\s*(.+)$/i.exec(String(v)), name = m ? m[2] : v, want = m ? m[1].toLowerCase() : kind;
+    var ok = function (c) { return want === 'any' || !want || c.kind === want; }, k = low(name);
+    var list = book.contacts.filter(function (c) { return ok(c) && (low(c.name) === k || low(book.contactLabel(c.id)) === k); });
+    return pick(list, want === 'any' || !want ? 'name' : want, name, near(book.contacts.filter(ok).map(function (c) { return c.name; }), name) + ' Add it with create_contact first if it is new.');
+  };
+  function byName(list, what, nameOf) {
+    return function (book, v) {
+      var all = list(book), k = low(v), id = all.filter(function (x) { return x.id === v; });
+      if (id.length) return id[0];
+      return pick(all.filter(function (x) { return low(x.name) === k || (nameOf && low(nameOf(book, x)) === k); }), what, v, near(all.map(function (x) { return x.name; }), v));
+    };
+  }
+  C.klass = byName(function (b) { return b.classes; }, 'class', function (b, c) { return b.classFullName(c.id); });
+  C.item = byName(function (b) { return b.items; }, 'product or service');
+  C.salesTax = byName(function (b) { return b.company.salesTaxes || []; }, 'sales tax rate');
+  C.txn = function (book, v, refs) {
+    var m = /^ref:(.+)$/.exec(String(v || ''));
+    if (m) { v = (refs || {})[m[1]]; if (!v) throw fail('The change marked "' + m[1] + '" has not been approved yet.'); }
+    var t = book.txById[v]; if (!t) throw fail('There is no transaction with the id "' + v + '".');
+    return t;
+  };
+  function cents(v, what) { try { return U.toCents(typeof v === 'number' ? v : String(v)); } catch (e) { throw fail((what || 'Amount') + ' "' + v + '" is not an amount in dollars.'); } }
+  function dateOf(v, what) { if (!U.isDate(v)) throw fail((what || 'Date') + ' must be written YYYY-MM-DD.'); return v; }
+
+  /* ---------------- transactions ---------------- */
+  var SALES = { estimate: 1, salesOrder: 1, invoice: 1, salesReceipt: 1, creditMemo: 1 };
+  function lineOf(book, type, l, refs) {
+    var o = {}, it = has(l, 'item') ? C.item(book, l.item) : null;
+    if (has(l, 'deposit_of')) {
+      var src = C.txn(book, l.deposit_of, refs), uf = book.sys('UNDEP');
+      return { accountId: uf.id, amount: book.undepositedAmount(src), fromTxnId: src.id, contactId: src.contactId || '', description: l.description || S.TXN_TYPES[src.type].label + (src.number ? ' ' + src.number : '') };
+    }
+    if (it) {
+      o.itemId = it.id;
+      o.accountId = SALES[type] ? it.incomeAccountId : it.trackQty ? it.assetAccountId : it.expenseAccountId;
+      o.description = (SALES[type] ? it.description : it.purchaseDescription) || it.name;
+      if (SALES[type] && it.taxable) o.taxable = true;
+      var price = SALES[type] ? it.price : it.cost;
+      if (price !== null && price !== undefined && !has(l, 'amount') && !has(l, 'rate')) o.rate = price;
+    }
+    if (has(l, 'account')) o.accountId = C.account(book, l.account).id;
+    if (!o.accountId) throw fail('Each line needs an account.');
+    if (has(l, 'description')) o.description = String(l.description);
+    if (has(l, 'qty')) { o.qty = +l.qty; if (!isFinite(o.qty)) throw fail('A quantity must be a number.'); }
+    else if (o.rate !== undefined || has(l, 'rate')) o.qty = 1;
+    if (has(l, 'rate')) o.rate = cents(l.rate, 'Rate');
+    if (has(l, 'amount')) o.amount = cents(l.amount);
+    if (o.amount === undefined && o.rate === undefined) throw fail('Each line needs an amount.');
+    if (has(l, 'class')) o.classId = C.klass(book, l.class).id;
+    if (has(l, 'customer')) o.contactId = C.contact(book, l.customer, 'customer').id;
+    if (has(l, 'billable')) o.billable = !!l.billable;
+    if (has(l, 'taxable')) { if (l.taxable) o.taxable = true; else o.taxable = false; }
+    return o;
+  }
+  function journalLine(book, l) {
+    var a = C.account(book, l.account), o = { accountId: a.id, debit: has(l, 'debit') ? cents(l.debit, 'Debit') : 0, credit: has(l, 'credit') ? cents(l.credit, 'Credit') : 0, memo: String(l.memo || '') };
+    if (has(l, 'name')) o.contactId = C.contact(book, l.name, a.type === 'ar' ? 'customer' : a.type === 'ap' ? 'vendor' : 'any').id;
+    if (has(l, 'class')) o.classId = C.klass(book, l.class).id;
+    return o;
+  }
+  /** Lay the given fields over a draft (empty for a new entry, a copy of the saved one for an edit). */
+  function fill(book, d, x, refs) {
+    var def = S.TXN_TYPES[d.type], isNew = !d.id;
+    if (has(x, 'date')) d.date = dateOf(x.date);
+    if (!d.date) throw fail('A date is missing.');
+    if (has(x, 'name')) {
+      if (!def.contact) throw fail('A ' + def.label.toLowerCase() + ' has no customer or vendor of its own.' + (d.type === 'journal' ? ' Put the name on the journal line.' : ''));
+      d.contactId = x.name === '' ? '' : C.contact(book, x.name, def.contact).id;
+    }
+    if (has(x, 'number')) d.number = String(x.number);
+    if (has(x, 'memo')) d.memo = String(x.memo);
+    if (has(x, 'message')) d.message = String(x.message);
+    if (has(x, 'account')) {
+      if (def.head === 'AR' || def.head === 'AP' || d.type === 'journal') throw fail('A ' + def.label.toLowerCase() + ' has no account of its own. Put accounts on the lines.');
+      d.accountId = C.account(book, x.account).id;
+    }
+    if (has(x, 'to_account')) { if (d.type !== 'transfer') throw fail('Only a transfer has to_account.'); d.toAccountId = C.account(book, x.to_account).id; }
+    if (has(x, 'class')) d.classId = x.class === '' ? '' : C.klass(book, x.class).id;
+    if (has(x, 'amount')) {
+      if (!def.special || d.type === 'journal' || d.type === 'invAdjust') throw fail('Put the amount of a ' + def.label.toLowerCase() + ' on its lines.');
+      d.amount = cents(x.amount);
+    }
+    if (has(x, 'lines')) { if (def.special) throw fail('A ' + def.label.toLowerCase() + ' has no lines.' + (d.type === 'journal' ? ' Use journal_lines.' : '')); d.lines = x.lines.map(function (l) { return lineOf(book, d.type, l, refs); }); }
+    if (has(x, 'journal_lines')) { if (d.type !== 'journal') throw fail('Only a journal entry has journal_lines.'); d.jlines = x.journal_lines.map(function (l) { return journalLine(book, l); }); }
+    if (has(x, 'sales_tax')) { if (!def.taxable) throw fail('A ' + def.label.toLowerCase() + ' has no sales tax.'); d.taxId = x.sales_tax === '' ? '' : C.salesTax(book, x.sales_tax).id; }
+    if (has(x, 'apply_to')) {
+      if (!def.applies) throw fail('A ' + def.label.toLowerCase() + ' cannot be applied to other entries.');
+      d.applications = x.apply_to.map(function (a) { var t = C.txn(book, a.transaction, refs); return { txnId: t.id, amount: has(a, 'amount') ? cents(a.amount) : book.openBalance(t, d.id) }; });
+    }
+    if (def.head === 'AR' || def.head === 'AP') {
+      var c = book.contactById[d.contactId];
+      if (has(x, 'due_date')) d.dueDate = dateOf(x.due_date, 'Due date');
+      else if (isNew && (d.type === 'invoice' || d.type === 'bill')) {
+        d.terms = c && c.terms !== '' && c.terms !== undefined ? +c.terms || 0 : +book.company.defaultTerms || 0;
+        d.dueDate = U.addDays(d.date, d.terms);
+      }
+    } else if (has(x, 'due_date')) throw fail('A ' + def.label.toLowerCase() + ' has no due date.');
+    return d;
+  }
+  function unchanged(t, ch) {
+    if (has(ch, 'expect_version') && (t.version || 1) !== ch.expect_version) throw fail(C.txnLabel(t) + ' was changed in VaultBook after Claude read it. Ask Claude to look again.');
+    return t;
+  }
+  C.txnLabel = function (t) { return S.TXN_TYPES[t.type].label + (t.number ? ' ' + t.number : '') + ' of ' + U.fmtDate(t.date); };
+  var txnResult = function (t) { return { kind: 'transaction', ids: [t.id], label: C.txnLabel(t) + ', ' + money(t.total) }; };
+
+  /* ---------------- lists: an edit keeps every field it does not name ---------------- */
+  var ACC = { name: 'name', type: 'type', number: 'number', description: 'description', active: 'active', cash_flow: 'cashFlow' };
+  var CON = { name: 'name', company: 'company', email: 'email', phone: 'phone', address: 'address', notes: 'notes', tax_id: 'taxId', terms_days: 'terms', is_1099: 'is1099', active: 'active', w9_on_file: 'w9OnFile', tax_exempt: 'taxExempt' };
+  var ITEM = { name: 'name', type: 'type', sku: 'sku', description: 'description', purchase_description: 'purchaseDescription', price: 'price', cost: 'cost', taxable: 'taxable', track_quantity: 'trackQty', reorder_point: 'reorderPoint', active: 'active' };
+  function lay(base, x, map) { Object.keys(map).forEach(function (k) { if (has(x, k)) base[map[k]] = x[k]; }); return base; }
+  function acctType(v) {
+    var k = low(v), t = S.ACCOUNT_TYPES.filter(function (x) { return x.id === k || low(x.label) === k; })[0];
+    if (!t) throw fail('"' + v + '" is not an account type. Use one of: ' + S.ACCOUNT_TYPES.map(function (x) { return x.id + ' (' + x.label + ')'; }).join(', ') + '.');
+    return t.id;
+  }
+  function accountInput(book, base, x) {
+    lay(base, x, ACC); if (has(x, 'type')) base.type = acctType(x.type);
+    if (has(x, 'parent')) base.parentId = x.parent === '' ? '' : C.account(book, x.parent).id;
+    return base;
+  }
+  function contactInput(book, base, x) {
+    lay(base, x, CON);
+    if (has(x, 'tax_id') && /^on file/i.test(x.tax_id)) throw fail('Type the full tax ID, or leave it out.');
+    if (has(x, 'job_of')) base.parentId = C.contact(book, x.job_of, 'customer').id;
+    return base;
+  }
+  function itemInput(book, base, x) {
+    lay(base, x, ITEM);
+    ['price', 'cost'].forEach(function (k) { if (has(x, k)) base[k] = x[k] === '' ? null : cents(x[k], k); });
+    [['income_account', 'incomeAccountId'], ['expense_account', 'expenseAccountId'], ['asset_account', 'assetAccountId']].forEach(function (p) { if (has(x, p[0])) base[p[1]] = C.account(book, x[p[0]]).id; });
+    return base;
+  }
+  function bankLine(book, id) { var l = book.bankLineById[id]; if (!l) throw fail('There is no bank feed line with the id "' + id + '".'); return l; }
+  var bankLabel = function (l) { return 'Bank line ' + U.fmtDate(l.date) + ' ' + l.description + ', ' + money(l.amount); };
+
+  /* ---------------- the actions ---------------- */
+  var ACT = {
+    create_transaction: function (book, x, ctx) {
+      if (!S.TXN_TYPES[x.type]) throw fail('"' + x.type + '" is not a transaction type. Use one of: ' + Object.keys(S.TXN_TYPES).join(', ') + '.');
+      if (x.type === 'invAdjust') throw fail('Inventory adjustments are entered in VaultBook.');
+      var d = fill(book, { type: x.type }, x, ctx.refs);
+      if (ctx.token) d.clientToken = ctx.token;   // the ledger saves one entry per token, so a retry never posts twice
+      if (ctx.source) d.importRef = ctx.source;
+      return book.saveTransaction(d).then(txnResult);
+    },
+    edit_transaction: function (book, x, ctx) {
+      var t = unchanged(C.txn(book, x.transaction, ctx.refs), x);
+      if (t.status === 'void') throw fail(C.txnLabel(t) + ' is void.');
+      if (t.type === 'invAdjust') throw fail('Inventory adjustments are changed in VaultBook.');
+      var d = U.clone(t); ['splits', 'total', 'status'].forEach(function (k) { delete d[k]; });
+      return book.saveTransaction(fill(book, d, x.set || {}, ctx.refs)).then(txnResult);
+    },
+    void_transaction: function (book, x, ctx) {
+      var t = unchanged(C.txn(book, x.transaction, ctx.refs), x);
+      return book.voidTransaction(t.id, x.reason || '').then(function () { return { kind: 'transaction', ids: [t.id], label: 'Voided ' + C.txnLabel(t) }; });
+    },
+    apply_credit: function (book, x, ctx) {
+      var a = C.txn(book, x.from, ctx.refs), b = C.txn(book, x.to, ctx.refs);
+      var amt = has(x, 'amount') ? cents(x.amount) : Math.min(book.openBalance(a), book.openBalance(b));
+      return book.applyCredit(a.id, b.id, amt, has(x, 'date') ? dateOf(x.date) : undefined).then(function () { return { kind: 'transaction', ids: [a.id], label: 'Applied ' + money(amt) + ' of ' + C.txnLabel(a) + ' to ' + C.txnLabel(b) }; });
+    },
+    reclassify: function (book, x, ctx) {
+      var from = C.account(book, x.from_account), to = C.account(book, x.to_account), keys = [], ids = [];
+      (x.transactions || []).forEach(function (id) {
+        var t = C.txn(book, id, ctx.refs), rows = book.reclassRows({ accountId: from.id, from: t.date, to: t.date, show: 'all', types: [] }).filter(function (r) { return r.txnId === t.id; });
+        if (!rows.length) throw fail(C.txnLabel(t) + ' has no line on ' + book.accountLabel(from.id) + '.');
+        rows.forEach(function (r) { if (!r.canAccount) throw fail(C.txnLabel(t) + ' cannot be moved: ' + (r.why || 'that line is locked') + '.'); keys.push(r.key); });
+        ids.push(t.id);
+      });
+      if (!keys.length) throw fail('Name the transactions to reclassify.');
+      return book.reclassify(keys, { accountId: to.id }, x.note || '', { source: 'Claude' }).then(function (r) { return { kind: 'transaction', ids: ids, label: 'Moved ' + r.lines + ' line' + (r.lines === 1 ? '' : 's') + ' from ' + book.accountLabel(from.id) + ' to ' + book.accountLabel(to.id) }; });
+    },
+    categorize_bank_line: function (book, x) {
+      var l = bankLine(book, x.bank_line), d = { kind: 'add' };
+      if (has(x, 'account')) { d.categoryId = C.account(book, x.account).id; if (has(x, 'class')) d.classId = C.klass(book, x.class).id; }
+      else if (has(x, 'transfer_account')) d = { kind: 'transfer', accountId: C.account(book, x.transfer_account).id };
+      else if (has(x, 'split')) d = { kind: 'split', lines: x.split.map(function (s) { var o = { accountId: C.account(book, s.account).id, amount: cents(s.amount), memo: s.memo || '' }; if (has(s, 'class')) o.classId = C.klass(book, s.class).id; return o; }) };
+      else if (has(x, 'pays')) d = { kind: 'open', txnIds: x.pays.map(function (id) { return C.txn(book, id).id; }) };
+      else if (has(x, 'match')) {
+        var t = C.txn(book, x.match), i = t.splits.findIndex(function (s) { return s.accountId === l.accountId && s.amount === l.amount; });
+        if (i < 0) throw fail(C.txnLabel(t) + ' has no ' + money(l.amount) + ' line in ' + book.accountLabel(l.accountId) + '.');
+        d = { kind: 'match', txnId: t.id, splitIndex: i };
+      } else throw fail('Say what the bank line is: account, transfer_account, split, pays or match.');
+      if (has(x, 'name') && x.name !== '') d.contactId = C.contact(book, x.name, 'any').id;
+      if (has(x, 'memo')) d.memo = String(x.memo);
+      return book.postBankLine(l.id, d).then(function (t) { return { kind: 'transaction', ids: [t.id], label: bankLabel(l) }; });
+    },
+    exclude_bank_line: function (book, x) {
+      var l = bankLine(book, x.bank_line);
+      return book.excludeBankLines([l.id], x.reason || '').then(function () { return { kind: 'bankLine', ids: [l.id], label: 'Excluded ' + bankLabel(l) }; });
+    },
+    create_account: function (book, x) { return book.saveAccount(accountInput(book, {}, x)).then(function (a) { return { kind: 'account', ids: [a.id], label: 'Account ' + book.accountLabel(a.id) }; }); },
+    edit_account: function (book, x) { var a = C.account(book, x.account); return book.saveAccount(accountInput(book, U.clone(a), x.set || {})).then(function (n) { return { kind: 'account', ids: [n.id], label: 'Account ' + book.accountLabel(n.id) }; }); },
+    create_contact: function (book, x) {
+      if (x.kind !== 'customer' && x.kind !== 'vendor') throw fail('Say whether the new name is a customer or a vendor.');
+      return book.saveContact(contactInput(book, { kind: x.kind }, x)).then(function (c) { return { kind: 'contact', ids: [c.id], label: (c.kind === 'vendor' ? 'Vendor ' : 'Customer ') + c.name }; });
+    },
+    edit_contact: function (book, x) { var c = C.contact(book, x.name, x.kind || 'any'); return book.saveContact(contactInput(book, U.clone(c), x.set || {})).then(function (n) { return { kind: 'contact', ids: [n.id], label: (n.kind === 'vendor' ? 'Vendor ' : 'Customer ') + n.name }; }); },
+    create_item: function (book, x) { return book.saveItem(itemInput(book, {}, x)).then(function (i) { return { kind: 'item', ids: [i.id], label: 'Product/service ' + i.name }; }); },
+    edit_item: function (book, x) { var i = C.item(book, x.item); return book.saveItem(itemInput(book, U.clone(i), x.set || {})).then(function (n) { return { kind: 'item', ids: [n.id], label: 'Product/service ' + n.name }; }); },
+    create_class: function (book, x) { return book.saveClass({ name: x.name, description: x.description || '', parentId: has(x, 'parent') ? C.klass(book, x.parent).id : '' }).then(function (c) { return { kind: 'class', ids: [c.id], label: 'Class ' + book.classFullName(c.id) }; }); },
+    create_bank_rule: function (book, x) {
+      return book.saveRule({ name: x.name || x.contains, conditions: [{ field: 'desc', op: 'contains', value: x.contains }], direction: x.direction || 'any', accountId: C.account(book, x.account).id,
+        contactId: has(x, 'contact') ? C.contact(book, x.contact, 'any').id : '', classId: has(x, 'class') ? C.klass(book, x.class).id : '', memo: x.memo || '', autoAdd: false }).then(function (r) { return { kind: 'rule', ids: [r.id], label: 'Bank rule ' + r.name }; });
+    },
+    create_recurring: function (book, x) {
+      var tpl = x.transaction || {}; if (!S.TXN_TYPES[tpl.type]) throw fail('A recurring schedule needs a transaction with a type.');
+      return book.saveRecurring({ name: x.name, frequency: x.frequency, nextDate: dateOf(x.next_date, 'Next date'), endDate: x.end_date || '', template: fill(book, { type: tpl.type }, Object.assign({ date: x.next_date }, tpl)) })
+        .then(function (r) { return { kind: 'recurring', ids: [r.id], label: 'Recurring ' + r.name + ', ' + r.frequency + ' from ' + U.fmtDate(r.nextDate) }; });
+    },
+    save_budget: function (book, x) {
+      var old = book.activeBudgets().filter(function (b) { return low(b.name) === low(x.name); })[0], amounts = old ? U.clone(old.amounts) : {};
+      (x.amounts || []).forEach(function (r) {
+        var a = C.account(book, r.account), m = r.monthly;
+        if (!S.isPL(a.type)) throw fail('Budgets use income and expense accounts; "' + a.name + '" is not one.');
+        amounts[a.id] = Array.isArray(m) ? m.map(function (v) { return cents(v); }) : has(r, 'yearly') ? U.allocate(cents(r.yearly), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]) : Array(12).fill(cents(m));
+        if (amounts[a.id].length !== 12) throw fail('Give 12 monthly amounts for "' + a.name + '".');
+      });
+      return book.saveBudget({ id: old ? old.id : '', name: x.name, fyStart: has(x, 'year_start') ? dateOf(x.year_start, 'Year start') : old ? old.fyStart : '', classId: old ? old.classId : '', amounts: amounts })
+        .then(function (b) { return { kind: 'budget', ids: [b.id], label: 'Budget ' + b.name }; });
+    }
+  };
+  C.ACTIONS = Object.keys(ACT);
+
+  /** Post one change. ctx: { token, source, refs }. Rejects with a plain-English message; a failed change writes nothing. */
+  C.apply = function (book, change, ctx) {
+    return Promise.resolve().then(function () {
+      var f = change && Object.prototype.hasOwnProperty.call(ACT, change.action) ? ACT[change.action] : null;
+      if (!f) throw fail('"' + (change && change.action) + '" is not something Claude can propose. Actions: ' + C.ACTIONS.join(', ') + '.');
+      return f(book, change, Object.assign({ refs: {} }, ctx || {}));
+    });
+  };
+  C.token = function (proposalId, i) { return 'claude:' + proposalId + ':' + i; };
+  C.context = function (proposal, i, refs) { return { token: C.token(proposal.id, i), source: 'Claude proposal ' + proposal.id, refs: refs || {} }; };
+  /** { mark: transaction id } for the changes already posted, so later ones can point at them with "ref:mark". */
+  C.refs = function (proposal, results) {
+    var out = {};
+    proposal.changes.forEach(function (c, i) { var r = (results || {})[i]; if (c.ref && r && r.status === 'posted' && r.ids) out[c.ref] = r.ids[0]; });
+    return out;
+  };
+  /** Shape check for a file read from the folder. Throws; returns the proposal. */
+  C.checkProposal = function (p, companyId) {
+    if (!p || p.format !== C.PROPOSAL_FORMAT || !C.ID.test(p.id || '')) throw fail('This is not a VaultBook proposal.');
+    if (companyId && p.companyId !== companyId) throw fail('This proposal is for another company.');
+    if (!Array.isArray(p.changes) || !p.changes.length || p.changes.length > C.MAX_CHANGES || p.changes.some(function (c) { return !c || typeof c !== 'object' || Array.isArray(c); })) throw fail('This proposal has no usable changes.');
+    return p;
+  };
+
+  /* ---------------- preview on a scratch copy ---------------- */
+  C.scratch = function (book) {
+    var d = { company: U.clone(book.company) };
+    OB.STORES.forEach(function (s) { d[s] = s === 'attachments' ? [] : U.clone(book[s]); });
+    return new OB.Book(new OB.MemoryAdapter(), d);
+  };
+  function entry(book, t) {
+    if (!t) return null;
+    return { date: t.date, type: S.TXN_TYPES[t.type].label, number: t.number || '', name: t.contactId ? book.contactLabel(t.contactId) : '', memo: t.memo || '', status: t.status, total: t.total,
+      lines: (t.splits || []).map(function (s) { return { account: book.accountLabel(s.accountId), name: s.contactId && s.contactId !== t.contactId ? book.contactLabel(s.contactId) : '', memo: s.memo || '', debit: s.amount > 0 ? s.amount : 0, credit: s.amount < 0 ? -s.amount : 0, klass: s.classId ? book.classFullName(s.classId) : '' }; }) };
+  }
+  C.entry = entry;
+  C.TITLES = { create_transaction: 'New', edit_transaction: 'Change', void_transaction: 'Void', apply_credit: 'Apply credit', reclassify: 'Reclassify', categorize_bank_line: 'Bank feed', exclude_bank_line: 'Exclude from bank feed', create_account: 'New account', edit_account: 'Change account', create_contact: 'New name', edit_contact: 'Change name', create_item: 'New product/service', edit_item: 'Change product/service', create_class: 'New class', create_bank_rule: 'New bank rule', create_recurring: 'New recurring schedule', save_budget: 'Budget' };
+  var SHOWN = { transaction: 0, bankLine: 0, account: 'accById', contact: 'contactById', item: 'itemById' };
+  var LABEL = { name: 'Name', kind: 'Kind', type: 'Type', number: 'Number', description: 'Description', active: 'Active', parentId: 'Under', cashFlow: 'Cash flow section', company: 'Company', email: 'Email', phone: 'Phone', address: 'Address', notes: 'Notes', taxId: 'Tax ID', terms: 'Terms (days)', is1099: '1099 vendor',
+    w9OnFile: 'W-9 on file', taxExempt: 'Tax exempt', sku: 'SKU', purchaseDescription: 'Purchase description', price: 'Price', cost: 'Cost', taxable: 'Taxable', trackQty: 'Track quantity', reorderPoint: 'Reorder point', incomeAccountId: 'Income account', expenseAccountId: 'Expense account', assetAccountId: 'Asset account' };
+  function show(book, k, v) {
+    if (v === undefined || v === null || v === '') return '';
+    if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+    if (/AccountId$/.test(k)) return book.accountLabel(v);
+    if (k === 'parentId') return book.accById[v] ? book.accountLabel(v) : book.contactById[v] ? book.contactById[v].name : v;
+    if (k === 'type' && S.TYPE[v]) return S.TYPE[v].label;
+    return k === 'price' || k === 'cost' ? money(v) : String(v);
+  }
+  function flat(o, pre, out) {   // the change's own fields as "label: value" rows, for kinds without an entry to show
+    Object.keys(o).forEach(function (k) {
+      if (!pre && (k === 'action' || k === 'ref' || k === 'why' || k === 'expect_version')) return;
+      var v = o[k], n = (pre ? pre + ' ' : '') + k.replace(/_/g, ' ');
+      if (v && typeof v === 'object') { if (Array.isArray(v) && v.every(function (x) { return typeof x !== 'object'; })) out.push([n, '', v.join(', ')]); else flat(v, Array.isArray(o) ? pre + ' ' + (+k + 1) : n, out); } else out.push([n, '', String(v)]);
+    });
+    return out;
+  }
+  /**
+   * Run a proposal's open changes, in order, on a copy of the books and report what each would do.
+   * results: { index: { status, ids } } of the changes already decided; those are skipped.
+   */
+  C.preview = function (book, proposal, results) {
+    results = results || {};
+    var sb = C.scratch(book), out = [], refs = C.refs(proposal, results);
+    return proposal.changes.reduce(function (p, ch, i) {
+      return p.then(function () {
+        var o = { index: i, action: ch.action, title: C.TITLES[ch.action] || String(ch.action), why: String(ch.why || ''), ok: false, error: '', facts: [], entries: [], warnings: [] };
+        out.push(o);
+        if (results[i]) { o.done = results[i]; return null; }
+        var txBefore = sb.txById, rec = {}; ['accById', 'contactById', 'itemById'].forEach(function (k) { rec[k] = sb[k]; });
+        return C.apply(sb, ch, C.context(proposal, i, refs)).then(function (r) {
+          o.ok = true; o.label = r.label; if (ch.ref) refs[ch.ref] = r.ids[0];
+          if (r.kind === 'transaction') r.ids.forEach(function (id) {
+            var a = sb.txById[id], b = txBefore[id];
+            o.entries.push({ id: id, before: entry(sb, b), after: entry(sb, a) });
+            if (a.status !== 'void' && ch.action !== 'apply_credit') sb.warnings(a, a).forEach(function (w) { o.warnings.push(w.message); });
+          });
+          else if (SHOWN[r.kind]) {
+            var n = sb[SHOWN[r.kind]][r.ids[0]], was = rec[SHOWN[r.kind]][r.ids[0]] || {};
+            Object.keys(LABEL).forEach(function (k) { var x = show(sb, k, was[k]), y = show(sb, k, n[k]); if (x !== y && !(was.id === undefined && y === 'No')) o.facts.push([LABEL[k], x, y]); });
+          } else o.facts = flat(ch, '', []);
+        }, function (e) { o.error = e.message; if (!o.facts.length) o.facts = flat(ch, '', []); });
+      });
+    }, Promise.resolve()).then(function () { return out; });
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -27267,6 +27673,336 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 })();
 
 ;
+/* == js/ui-claude.js == */
+/* global OB */
+/* VaultBook — Company > Claude: share a company with the Claude desktop app and approve what Claude prepares.
+ * The two programs meet in one folder the user picks (the add-on is tools/claude-mcp). VaultBook writes books/ and
+ * results/, the add-on writes proposals/ and reports/. Nothing here uses the network, and nothing is posted until the
+ * user presses Approve. The rules for changes are in js/claude.js. */
+(function () {
+  'use strict';
+  const U = OB.util, UI = OB.ui, C = OB.claude, esc = U.esc;
+  const P = UI.claude = {};
+  const KEY = 'OfflineBooksUS.claude.v1', KDB = 'OfflineBooksUS-claude', TICK_MS = 5000, QUIET_MS = 4000;
+  const ADDON = 'tools/VaultBook-Claude.mcpb', FOLDER = 'VaultBook Claude';
+  const run = { dir: undefined, access: '', busy: false, dirtyAt: 0, sig: '', error: '', addon: null, list: [], looks: {}, off: {}, files: new Map(), told: '' };
+
+  /* ---------------- what this browser remembers ---------------- */
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
+  const co = (id) => ((load().companies || {})[id]) || {};
+  const saveCo = (id, patch) => { const s = load(); s.companies = s.companies || {}; if (patch) s.companies[id] = Object.assign({}, s.companies[id], patch); else delete s.companies[id]; localStorage.setItem(KEY, JSON.stringify(s)); };
+  function store(mode, fn) {   // folder handles can only be kept in IndexedDB
+    return new Promise((res, rej) => {
+      const r = indexedDB.open(KDB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('handles');
+      r.onerror = () => rej(r.error);
+      r.onsuccess = () => {
+        const db = r.result, tx = db.transaction('handles', mode), q = fn(tx.objectStore('handles'));
+        tx.oncomplete = () => { db.close(); res(q.result); };
+        tx.onerror = tx.onabort = () => { db.close(); rej(tx.error); };
+      };
+    });
+  }
+  const supported = () => typeof window.showDirectoryPicker === 'function';
+  const sharing = () => !!(UI.book && co(UI.book.company.id).on);
+
+  /* ---------------- the folder ---------------- */
+  async function folder() {
+    if (run.dir === undefined) run.dir = await store('readonly', (s) => s.get('folder')).catch(() => null) || null;
+    run.access = !run.dir ? 'none' : await run.dir.queryPermission({ mode: 'readwrite' }).catch(() => 'prompt');
+    return run.access === 'granted' ? run.dir : null;
+  }
+  const sub = (name, create) => run.dir.getDirectoryHandle(name, { create: !!create }).catch((e) => { if (e.name === 'NotFoundError' && !create) return null; throw e; });
+  async function write(dir, name, text) {
+    const w = await (await (await sub(dir, true)).getFileHandle(name, { create: true })).createWritable();
+    try { await w.write(text); } catch (e) { await w.abort().catch(() => {}); throw e; }
+    await w.close();
+  }
+  async function readFile(dir, name) {
+    const d = dir ? await sub(dir) : run.dir;
+    if (!d) return null;
+    try { return await (await (await d.getFileHandle(name)).getFile()).text(); } catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
+  }
+  async function remove(dir, name) { const d = await sub(dir); if (d) await d.removeEntry(name).catch((e) => { if (e.name !== 'NotFoundError') throw e; }); }
+
+  /* ---------------- books out ---------------- */
+  const signature = (b) => JSON.stringify([b.company.id, b.security || null, UI.period ? UI.period() : null]);   // things that matter to the copy but are not saved through the adapter
+  function watch(b) {   // every save of the open company marks the shared copy as out of date
+    if (b.adapter._claudeWatched) return;
+    const put = b.adapter.putMany;
+    b.adapter.putMany = function () { return put.apply(this, arguments).then((r) => { run.dirtyAt = Date.now(); return r; }); };
+    b.adapter._claudeWatched = true; run.dirtyAt = 1; run.sig = '';
+  }
+  P.update = async () => {
+    const b = UI.book;
+    if (!b || !await folder()) throw new Error('VaultBook cannot reach the Claude folder. Press "Allow access" on the Claude page.');
+    const started = Date.now(), sig = signature(b), per = UI.period && UI.period();
+    const text = await C.sealCopy(b, per ? { period: { from: per.from, to: per.to } } : {});
+    if (UI.book !== b || !co(b.company.id).on) return;
+    await write('books', b.company.id + '.json', text);
+    if (run.dirtyAt <= started) run.dirtyAt = 0;
+    run.sig = sig; run.error = '';
+    saveCo(b.company.id, { lastAt: new Date().toISOString() });
+  };
+
+  /* ---------------- proposals in ---------------- */
+  /** The open company's proposals, newest first: [{ p, results, open }]. Files are read again only when they changed. */
+  async function scan() {
+    const b = UI.book, d = await sub('proposals'), out = [], seen = new Set();
+    if (d) for await (const [name, h] of d.entries()) {
+      if (h.kind !== 'file' || !name.endsWith('.json') || !C.ID.test(name.slice(0, -5))) continue;
+      seen.add(name);
+      try {
+        const f = await h.getFile(), stamp = f.lastModified + ':' + f.size + ':' + b.company.id;
+        let hit = run.files.get(name);
+        if (!hit || hit.stamp !== stamp) {
+          hit = { stamp, p: null };
+          const text = await f.text();
+          if (JSON.parse(text).companyId === b.company.id) { const p = C.checkProposal(await C.unseal(b.dek || null, text), b.company.id); if (p.id === name.slice(0, -5)) hit.p = p; }
+          run.files.set(name, hit);
+        }
+        if (hit.p) { const results = await resultsOf(hit.p.id); out.push({ p: hit.p, results, open: openOf(hit.p, results) }); }
+      } catch (e) { /* half written, or not for this company: looked at again on the next round */ run.files.delete(name); }
+    }
+    run.files.forEach((v, k) => { if (!seen.has(k)) run.files.delete(k); });
+    return out.sort((x, y) => String(y.p.createdAt).localeCompare(String(x.p.createdAt)));
+  }
+  async function resultsOf(id) {
+    const text = await readFile('results', id + '.json');
+    if (!text) return {};
+    const r = await C.unseal(UI.book.dek || null, text);
+    return r && r.id === id && r.changes ? r.changes : {};
+  }
+  const decided = (r) => !!r && (r.status === 'posted' || r.status === 'rejected');
+  const openOf = (p, results) => p.changes.map((_, i) => i).filter((i) => !decided(results[i]));
+  const only = (results) => { const o = {}; Object.keys(results).forEach((i) => { if (decided(results[i])) o[i] = results[i]; }); return o; };
+  const saveResults = async (p, changes) => write('results', p.id + '.json', await C.seal(UI.book.dek || null, { format: C.RESULT_FORMAT, v: 1, id: p.id, companyId: p.companyId, updatedAt: new Date().toISOString(), changes }));
+
+  /** One decision at a time, across tabs too: the result file is read again inside the lock, so nothing is decided twice. */
+  const locked = (fn) => (navigator.locks ? navigator.locks.request('vaultbook-claude', fn) : fn());
+  P.decide = (id, picks, approve) => locked(async () => {
+    const b = UI.book, text = await readFile('proposals', id + '.json');
+    if (!text) throw new Error('Claude has withdrawn this proposal.');
+    const p = C.checkProposal(await C.unseal(b.dek || null, text), b.company.id), shown = run.list.find((x) => x.p.id === id);
+    if (!shown || JSON.stringify(shown.p) !== JSON.stringify(p)) { run.files.clear(); throw new Error('This proposal changed since it was shown. Look at it again.'); }
+    const results = await resultsOf(id), n = { posted: 0, rejected: 0, failed: 0 }, errors = [];
+    for (const i of picks) {
+      if (decided(results[i])) continue;
+      const at = new Date().toISOString();
+      if (!approve) results[i] = { status: 'rejected', at };
+      else try {
+        const r = await C.apply(b, p.changes[i], C.context(p, i, C.refs(p, results)));
+        results[i] = { status: 'posted', at, kind: r.kind, ids: r.ids, label: r.label };
+      } catch (e) { results[i] = { status: 'failed', at, message: e.message }; errors.push('Change ' + (i + 1) + ': ' + e.message); }
+      n[results[i].status]++;
+      await saveResults(p, results);   // after every change: if the browser stops half way, the next look is still right
+    }
+    return { n, errors };
+  });
+
+  /* ---------------- the round every few seconds ---------------- */
+  let round = null, pruned = false;
+  /** A company deleted from VaultBook must not stay readable in the folder. */
+  async function prune() {
+    pruned = true;
+    const have = new Set((await OB.db.listCompanies()).map((c) => c.id));
+    for (const id of Object.keys(load().companies || {})) if (!have.has(id)) { await remove('books', id + '.json'); saveCo(id, null); }
+  }
+  P.refresh = () => round || (round = turn().catch((e) => { run.error = e.message; }).finally(() => { round = null; paint(); }));
+  async function turn() {
+    const b = UI.book;
+    if (!b || !supported()) { run.list = []; return; }
+    if (!sharing()) { run.list = []; run.files.clear(); if (UI.current && UI.current.name === 'claude') await folder(); return; }
+    watch(b);
+    if (!await folder()) { run.list = []; return; }
+    if (!pruned) await prune();
+    if (run.sig !== signature(b)) run.dirtyAt = run.dirtyAt || 1;
+    if (run.dirtyAt && Date.now() - run.dirtyAt > QUIET_MS) await P.update();
+    const a = await readFile('', 'addon.json').then((t) => (t ? JSON.parse(t) : null)).catch(() => null);
+    run.addon = a && a.format === C.ADDON_FORMAT ? a : null;
+    const list = await scan();
+    if (UI.book !== b) return;
+    run.list = list; run.error = '';
+    const newest = list.find((x) => x.open.length);
+    if (newest && run.told !== newest.p.id && !(UI.current && UI.current.name === 'claude')) UI.toast('Claude prepared changes for you to review: Company > Claude.');
+    run.told = newest ? newest.p.id : run.told;
+  }
+
+  /* ---------------- topbar chip ---------------- */
+  const waiting = () => run.list.reduce((n, x) => n + x.open.length, 0);
+  function chipState() {
+    if (!sharing() || !supported()) return null;
+    if (run.access === 'none' || run.access === 'prompt' || run.access === 'denied') return { cls: 'warn', text: 'Reconnect Claude', title: 'VaultBook needs permission to use the Claude folder again.' };
+    if (run.error) return { cls: 'warn', text: 'Claude: problem', title: run.error };
+    const n = waiting();
+    return n ? { cls: 'wait', text: n + ' to approve', title: n + ' change' + (n === 1 ? '' : 's') + ' prepared by Claude, waiting for you' } : null;
+  }
+  function paint() {
+    let el = document.getElementById('cld-chip');
+    const anchor = document.getElementById('gd-chip') || document.getElementById('save-status');
+    if (!el && anchor) {
+      el = document.createElement('button');
+      el.type = 'button'; el.id = 'cld-chip'; el.className = 'gd-chip'; el.hidden = true; el.dataset.testid = 'topbar-claude';
+      el.addEventListener('click', () => { location.hash = '#/claude'; });
+      anchor.insertAdjacentElement('afterend', el);
+    }
+    if (el) {
+      const s = chipState();
+      el.hidden = !s;
+      if (s) { el.className = 'gd-chip ' + s.cls; el.title = s.title; el.setAttribute('aria-label', 'Claude: ' + s.text); el.textContent = s.text; }
+    }
+    const page = document.getElementById('cld-page');
+    if (page && !run.busy && page.dataset.sig !== pageSig()) draw(page);
+  }
+  const pageSig = () => { const b = UI.book; return JSON.stringify([b && b.company.id, sharing(), run.access, run.error, run.addon && run.addon.version, run.list.map((x) => [x.p.id, x.results]), b && b.audit.length]); };
+
+  /* ---------------- the page ---------------- */
+  UI.routes.claude = (el) => {
+    el.innerHTML = UI.page('Claude', '', '<div id="cld-page"></div>');
+    draw(el.querySelector('#cld-page'));
+    P.refresh();
+  };
+  const badge = (r) => (r.status === 'posted' ? '<span class="badge ok">Posted</span>' : r.status === 'rejected' ? '<span class="badge">Rejected</span>' : '<span class="badge danger">Failed</span>');
+  const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString(); };
+
+  async function draw(page) {
+    const b = UI.book, sig = pageSig();
+    page.dataset.sig = sig;
+    if (!supported()) {
+      page.innerHTML = '<div class="banner info">Connecting to Claude needs Chrome or Edge on a Windows or Mac computer, because this browser cannot share a folder with another program. Your books are not affected.</div>';
+      return;
+    }
+    const open = run.list.filter((x) => x.open.length), done = run.list.filter((x) => !x.open.length).slice(0, 20);
+    for (const x of open) {   // try each proposal on a copy of the books, so what is shown is what would be posted
+      const k = x.p.id + '|' + JSON.stringify(x.results) + '|' + b.audit.length;
+      if (!run.looks[x.p.id] || run.looks[x.p.id].k !== k) run.looks[x.p.id] = { k, look: await C.preview(b, x.p, only(x.results)) };
+    }
+    if (!page.isConnected || page.dataset.sig !== sig || UI.book !== b) return;
+    const focus = document.activeElement && page.contains(document.activeElement) ? document.activeElement.dataset.f : '', openDetails = new Set([...page.querySelectorAll('details[open]')].map((d) => d.dataset.d));
+    page.innerHTML = (run.error ? `<div class="banner warn" role="alert">${esc(run.error)}</div>` : '') +
+      open.map((x) => proposal(x, run.looks[x.p.id].look)).join('') +
+      (ready() && !open.length ? '<section class="card" data-testid="cld-none"><h2>Nothing waiting</h2><p>Changes Claude prepares appear here. Nothing is posted until you approve it.</p></section>' : '') +
+      setup(b) + (done.length ? history(done) : '');
+    page.querySelectorAll('details').forEach((d) => { if (openDetails.has(d.dataset.d)) d.open = true; });
+    if (focus) { const f = page.querySelector(`[data-f="${CSS.escape(focus)}"]`); if (f) f.focus({ preventScroll: true }); }
+    page.querySelectorAll('.cld-prop').forEach(count);
+    bind(page);
+  }
+  const ready = () => sharing() && run.access === 'granted';
+
+  function setup(b) {
+    const on = sharing(), got = run.dir, ok = run.access === 'granted', last = co(b.company.id).lastAt;
+    const step = (n, done, title, body) => `<li class="${done ? 'done' : ''}"><span class="cld-n" aria-hidden="true">${done ? '✓' : n}</span><div><h3>${title}${done ? '<span class="sr-only"> (done)</span>' : ''}</h3>${body}</div></li>`;
+    const steps = `<ol class="cld-steps">` +
+      step(1, !!run.addon, 'Add VaultBook to the Claude desktop app', `<p>${run.addon ? 'The add-on is using this folder (version ' + esc(run.addon.version) + ').' : 'Download the add-on, then in Claude open Settings &gt; Extensions &gt; Advanced settings &gt; Install Extension and choose the file. Leave its folder as it is: “' + FOLDER + '” in your user folder. The add-on creates that folder.'}</p>
+        <a class="btn" href="${ADDON}" download data-testid="cld-addon">Download the add-on</a>`) +
+      step(2, !!got && ok, 'Choose the same folder here', `<p>${got ? 'Folder: <strong>' + esc(got.name) + '</strong>.' : 'Pick the “' + FOLDER + '” folder in your user folder (the one with your name).'}${got && !ok ? ' The browser needs your permission again.' : ''}${got && ok && on && !run.addon ? ' <span class="warn-text">The add-on has not used this folder yet. If it is installed, check that it is set to this folder, then restart Claude.</span>' : ''}</p>
+        ${got && !ok ? '<button type="button" class="btn primary" id="cld-allow" data-f="allow" data-testid="cld-allow">Allow access</button> ' : ''}<button type="button" class="btn${got ? '' : ' primary'}" id="cld-pick" data-f="pick" data-testid="cld-pick">${got ? 'Choose another folder' : 'Choose folder'}</button>`) +
+      step(3, on, 'Share this company', `<label class="check"><input type="checkbox" id="cld-on" data-f="on" data-testid="cld-on"${on ? ' checked' : ''}${ok || on ? '' : ' disabled'}> Let Claude read <strong>${esc(b.company.name)}</strong></label>
+        <p class="muted small">${on ? 'Last copy: ' + (last ? esc(when(last)) : 'not yet') + '. VaultBook saves a new copy a few seconds after each change while it is open. ' : ''}${b.security ? 'The copy is encrypted with this company’s password. Enter the same password in the add-on’s settings.' : 'The copy in the folder is not encrypted, because this company has no password.'}</p>
+        ${on ? '<button type="button" class="btn" id="cld-now" data-f="now" data-testid="cld-now">Update now</button>' : ''}`) + '</ol>';
+    const privacy = `<p class="muted small">What Claude reads to answer you is sent to Anthropic, like anything else you give Claude. Attached files, your logo and full tax IDs of customers and vendors are left out. Get your client’s agreement before you share their books.</p>`;
+    const body = '<p>Ask the Claude desktop app about your books, have it run any report or save it to Excel, and let it prepare entries for you to approve here.</p>' + steps + privacy;
+    return on && ok && run.addon ? `<section class="card"><details data-d="setup" data-testid="cld-setup"><summary><h2>Connected to Claude</h2><span class="muted small">${last ? 'Last copy ' + esc(when(last)) : ''}</span></summary>${body}</details></section>` : `<section class="card" data-testid="cld-setup"><h2>Connect Claude</h2>${body}</section>`;
+  }
+
+  function entryTable(e, old) {
+    return `<table class="data compact cld-entry"><thead><tr><th>${old ? 'Now' : 'Account'}</th><th>Name / memo</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody>${e.lines.map((l) => `<tr><td>${esc(l.account)}</td><td class="memo">${esc([l.name, l.memo].filter(Boolean).join(' · '))}</td><td class="num">${l.debit ? UI.money(l.debit) : ''}</td><td class="num">${l.credit ? UI.money(l.credit) : ''}</td></tr>`).join('')}</tbody></table>`;
+  }
+  const head = (e) => [e.type + (e.number ? ' ' + e.number : ''), U.fmtDate(e.date), e.name, e.memo].filter(Boolean).join(' · ');
+  function change(x, o) {
+    const i = o.index, r = x.results[i];
+    if (o.done) return `<li class="cld-ch"><span></span><div><p>${badge(o.done)} ${esc(o.title)}${o.done.label ? ': ' + esc(o.done.label) : ''}</p></div></li>`;
+    const show = o.entries.slice(0, 25).map((e) => {
+      const same = e.before && JSON.stringify(e.before.lines) === JSON.stringify(e.after.lines), void_ = e.after.status === 'void';
+      return `<div class="cld-e"><p>${void_ ? 'Void ' : ''}<a href="#/txn/${esc(e.id)}"${e.before ? '' : ' hidden'}>${esc(head(e.before || e.after))}</a>${e.before ? '' : esc(head(e.after))}${e.before && !void_ && head(e.before) !== head(e.after) ? ' → <strong>' + esc(head(e.after)) + '</strong>' : ''}</p>
+        ${e.before && !same && !void_ ? entryTable(e.before, true) + '<p class="small">Becomes</p>' : ''}${entryTable(void_ ? e.before : e.after)}</div>`;
+    }).join('') + (o.entries.length > 25 ? `<p class="muted small">and ${o.entries.length - 25} more entries.</p>` : '');
+    const facts = o.facts.length ? `<dl class="cld-facts">${o.facts.map(([k, was, now]) => `<div><dt>${esc(k)}</dt><dd>${was ? '<s>' + esc(was) + '</s> → ' : ''}${esc(now) || '(blank)'}</dd></div>`).join('')}</dl>` : '';
+    return `<li class="cld-ch"><input type="checkbox" data-i="${i}" data-f="${esc(x.p.id)}:${i}" aria-label="Change ${i + 1}: ${esc(o.title)} ${esc(o.label || '')}"${run.off[x.p.id + ':' + i] ? '' : ' checked'}><div>
+      <p><strong>${esc(o.title)}</strong>${o.label ? ': ' + esc(o.label) : ''}</p>${o.why ? `<p class="muted small">${esc(o.why)}</p>` : ''}
+      ${o.ok ? '' : `<p class="warn-text" role="note">Cannot be posted: ${esc(o.error)}</p>`}${r && r.status === 'failed' && r.message !== o.error ? `<p class="warn-text small">Last try: ${esc(r.message)}</p>` : ''}
+      ${o.warnings.map((w) => `<p class="warn-text small">Check: ${esc(w)}</p>`).join('')}${show}${facts}</div></li>`;
+  }
+  function proposal(x, look) {
+    return `<section class="card cld-prop" data-id="${esc(x.p.id)}" data-testid="cld-prop"><h2>${esc(x.p.summary || 'Changes from Claude')}</h2>
+      <p class="muted small">Prepared by Claude ${esc(when(x.p.createdAt))} · ${x.p.changes.length} change${x.p.changes.length === 1 ? '' : 's'}</p>
+      <ol class="cld-list">${look.map((o) => change(x, o)).join('')}</ol>
+      <div class="row gap wrap cld-act"><button type="button" class="btn primary" data-act="approve" data-f="${esc(x.p.id)}:a" data-testid="cld-approve">Approve and post</button>
+        <button type="button" class="btn" data-act="reject" data-f="${esc(x.p.id)}:r" data-testid="cld-reject">Reject</button>${x.open.length > 1 ? `<label class="check"><input type="checkbox" data-all data-f="${esc(x.p.id)}:all"> All</label>` : ''}</div></section>`;
+  }
+  function history(done) {
+    return `<section class="card"><details data-d="past" data-testid="cld-past"><summary><h2>Decided</h2><span class="muted small">${done.length} recent</span></summary>${done.map((x) => `<div class="cld-e"><p><strong>${esc(x.p.summary)}</strong> <span class="muted small">${esc(when(x.p.createdAt))}</span></p>
+      <ul class="cld-past">${x.p.changes.map((ch, i) => { const r = x.results[i], t = r.kind === 'transaction' && r.ids && UI.book.txById[r.ids[0]]; return `<li>${badge(r)} ${t ? `<a href="#/txn/${esc(t.id)}">${esc(r.label)}</a>` : esc(r.label || C.TITLES[ch.action] || ch.action)}</li>`; }).join('')}</ul></div>`).join('')}</details></section>`;
+  }
+
+  const boxes = (s) => [...s.querySelectorAll('input[data-i]')];
+  function count(s) {
+    const all = boxes(s), n = all.filter((c) => c.checked).length, a = s.querySelector('[data-act=approve]'), r = s.querySelector('[data-act=reject]'), box = s.querySelector('[data-all]');
+    a.disabled = r.disabled = !n;
+    a.textContent = `Approve and post (${n})`; r.textContent = `Reject (${n})`;
+    if (box) { box.checked = n === all.length; box.indeterminate = n > 0 && n < all.length; }
+  }
+  const settle = async (page) => { run.busy = false; await P.refresh(); if (page.isConnected) await draw(page); };
+
+  function bind(page) {
+    const on = (id, ev, fn) => { const x = page.querySelector(id); if (x) x.addEventListener(ev, fn); };
+    const act = (btn, fn) => { run.busy = true; return UI.busy(btn, fn).catch((e) => { if (e.name !== 'AbortError') UI.error(e); }).then(() => settle(page)); };
+    on('#cld-pick', 'click', (e) => act(e.currentTarget, async () => {
+      const d = await window.showDirectoryPicker({ id: 'vaultbook-claude', mode: 'readwrite' });
+      await store('readwrite', (s) => s.put(d, 'folder'));
+      run.dir = d; run.files.clear(); run.dirtyAt = 1;
+    }));
+    on('#cld-allow', 'click', (e) => act(e.currentTarget, async () => {
+      if (await run.dir.requestPermission({ mode: 'readwrite' }) !== 'granted') UI.toast('The browser did not get access to the folder.', 'error');
+    }));
+    on('#cld-now', 'click', (e) => act(e.currentTarget, () => P.update().then(() => UI.toast('Claude has the latest books.'))));
+    on('#cld-on', 'change', (e) => {
+      const box = e.currentTarget, b = UI.book, id = b.company.id;
+      if (box.checked) { saveCo(id, { on: true }); watch(b); return act(null, () => P.update().then(() => UI.toast('Claude can now read ' + b.company.name + '.'))); }
+      return UI.confirm('Stop sharing this company with Claude?', `<p>VaultBook deletes its copy from the folder, together with ${waiting() ? '<strong>' + waiting() + ' change(s) still waiting for you</strong> and ' : ''}Claude’s earlier proposals for this company. Posted entries stay in your books. Excel reports Claude saved stay in the folder.</p>`, { ok: 'Stop sharing' }).then((yes) => {
+        if (!yes) { box.checked = true; return; }
+        return act(null, () => P.stop(b));
+      });
+    });
+    page.querySelectorAll('.cld-prop').forEach((s) => {
+      const id = s.dataset.id;
+      s.addEventListener('change', (e) => {
+        if (e.target.matches('[data-all]')) boxes(s).forEach((c) => { c.checked = e.target.checked; });
+        boxes(s).forEach((c) => { run.off[id + ':' + c.dataset.i] = !c.checked; });
+        count(s);
+      });
+      s.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-act]');
+        if (!btn) return;
+        const picks = boxes(s).filter((c) => c.checked).map((c) => +c.dataset.i), yes = btn.dataset.act === 'approve';
+        act(btn, () => P.decide(id, picks, yes).then(({ n, errors }) => {
+          if (n.posted) UI.toast(n.posted + ' change' + (n.posted === 1 ? '' : 's') + ' posted.');
+          if (n.rejected) UI.toast(n.rejected + ' change' + (n.rejected === 1 ? '' : 's') + ' rejected. Claude can see that.');
+          if (errors.length) UI.toast((errors.length > 1 ? errors.length + ' changes were not posted. ' : 'Not posted. ') + errors[0], 'error');
+        }));
+      });
+    });
+  }
+  /** Turn sharing off: VaultBook's copy and this company's proposals and results leave the folder. */
+  P.stop = async (b) => {
+    if (!await folder()) throw new Error('Press "Allow access" first, so VaultBook can delete its copy from the folder.');
+    saveCo(b.company.id, null);
+    if (round) await round;   // a copy being written right now is finished first, then deleted
+    await remove('books', b.company.id + '.json');
+    for (const x of await scan()) { await remove('proposals', x.p.id + '.json'); await remove('results', x.p.id + '.json'); }
+    run.list = []; run.files.clear();
+    UI.toast('Claude can no longer read ' + b.company.name + '.');
+  };
+
+  /* ---------------- start ---------------- */
+  setInterval(() => { if (document.visibilityState === 'visible' || run.dirtyAt) P.refresh(); }, TICK_MS);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') P.refresh(); });
+  window.addEventListener('hashchange', () => setTimeout(paint, 0));
+  setTimeout(P.refresh, 2000);
+})();
+
+;
 /* == js/ui-security.js == */
 /* global OB */
 /* OfflineBooks US — company password: unlock screen, lock / auto-lock, Security settings. */
@@ -27569,7 +28305,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       ['1099 contractor summary', '#/report/t1099', 'contractor nec misc irs report'],
       ['Create transaction…', () => UI.newMenu(), 'new menu all types', 'Alt N'],
       ['Import bank statement (PDF)', '#/pdfimport', 'upload statement pdf ocr qbo ofx excel extract'],
-      ['Bank feed', '#/bankfeed', 'bank feed review match categorize transactions'], ['Calendar', '#/calendar', 'calendar due dates deadlines bills invoices payroll tax 941 1099 sales tax reminders to-do todo cash forecast schedule ics outlook google'], ['Doc Center', '#/docs', 'documents receipts bills attachments inbox scan missing receipts clean up package zip cpa audit'], ['Delete transactions in bulk', '#/transactions?bulk=1', 'bulk delete void many multiple entries remove batch select all by filter date range vendor customer account'], ['Paste entries', '#/paste', 'paste copy excel bulk entries batch multiple journal checks deposits ledger grid repeat monthly'], ['Close the books', '#/close', 'close month year end checklist prepare review sign off autopilot flux reconcile client questions'], ['Import bank file', '#/bankfeed?import=1', 'upload csv ofx qbo statement transactions'], ['Send to QuickBooks Desktop', '#/qbsend', 'quickbooks export invoices payments connector batch sync'], ['Payroll from paystubs', '#/payroll', 'payroll paystub pay stub paycheck journal entry gross up wages withholding'], ['Payroll settings', '#/payroll?tab=settings', 'payroll accounts employer taxes futa suta'], ['QuickBooks Desktop', '#/qbd', 'quickbooks desktop connector import everything export read snapshot months send tie out'], ['Export whole company to QuickBooks Desktop', '#/qbd/export', 'quickbooks desktop export whole company all data iif qbw new company file convert move migrate'], ['QuickBooks tie-out report', '#/qbd/tieout', 'quickbooks tie out balances compare import'],
+      ['Bank feed', '#/bankfeed', 'bank feed review match categorize transactions'], ['Calendar', '#/calendar', 'calendar due dates deadlines bills invoices payroll tax 941 1099 sales tax reminders to-do todo cash forecast schedule ics outlook google'], ['Claude', '#/claude', 'claude ai assistant mcp connect approve proposals review share folder'], ['Doc Center', '#/docs', 'documents receipts bills attachments inbox scan missing receipts clean up package zip cpa audit'], ['Delete transactions in bulk', '#/transactions?bulk=1', 'bulk delete void many multiple entries remove batch select all by filter date range vendor customer account'], ['Paste entries', '#/paste', 'paste copy excel bulk entries batch multiple journal checks deposits ledger grid repeat monthly'], ['Close the books', '#/close', 'close month year end checklist prepare review sign off autopilot flux reconcile client questions'], ['Import bank file', '#/bankfeed?import=1', 'upload csv ofx qbo statement transactions'], ['Send to QuickBooks Desktop', '#/qbsend', 'quickbooks export invoices payments connector batch sync'], ['Payroll from paystubs', '#/payroll', 'payroll paystub pay stub paycheck journal entry gross up wages withholding'], ['Payroll settings', '#/payroll?tab=settings', 'payroll accounts employer taxes futa suta'], ['QuickBooks Desktop', '#/qbd', 'quickbooks desktop connector import everything export read snapshot months send tie out'], ['Export whole company to QuickBooks Desktop', '#/qbd/export', 'quickbooks desktop export whole company all data iif qbw new company file convert move migrate'], ['QuickBooks tie-out report', '#/qbd/tieout', 'quickbooks tie out balances compare import'],
       ['Post due recurring transactions', '#/recurring', 'schedule repeat'],
       ['Reconcile an account', '#/reconcile', 'bank statement'],
       ['Download backup', () => UI.downloadBackup(), 'save export json'],
@@ -28190,6 +28926,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
           { label: 'Recurring', hot: 'u', run: go('#/recurring') },
           { label: 'Paste entries from Excel', run: go('#/paste') },
           { label: 'Doc Center', run: go('#/docs') },
+          { label: 'Claude (review and approve)', run: go('#/claude') },
           { label: 'Calendar', run: go('#/calendar') },
           { label: 'Reclassify transactions', hot: 'l', run: go('#/reclassify') }] }] },
       banking: { title: 'Banking', sections: [
@@ -30660,7 +31397,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     View: () => [['Home', '#/dashboard'], ['Gateway', '#/gateway'], ['Calendar', '#/calendar'], ['Company Snapshot', '#/snapshot'], SEP,
       [sideOff() ? 'Show the side menu' : 'Hide the side menu', click('nav-toggle'), 'Ctrl+\\'], tabsItem(), tbItem(), ['Customize the toolbar…', () => customizeTools()], fkItem(), [$('theme-toggle').getAttribute('aria-label'), click('theme-toggle')]],
     Lists: () => [['Chart of accounts', '#/accounts'], ['Products & services', '#/items'], ['Customers', '#/customers'], ['Vendors', '#/vendors'], ['Classes', '#/classes'], SEP, ['Recurring', '#/recurring'], ['Bank rules', '#/rules']],
-    Company: () => [['Calendar', '#/calendar'], ['Doc Center', '#/docs'], ['Budgets', '#/budgets'], SEP, ['Company Snapshot', '#/snapshot'], ['Lists and settings', () => UI.gearMenu && UI.gearMenu(), 'Ctrl+Alt+L']],
+    Company: () => [['Calendar', '#/calendar'], ['Doc Center', '#/docs'], ['Budgets', '#/budgets'], SEP, ['Company Snapshot', '#/snapshot'], ['Claude', '#/claude'], ['Lists and settings', () => UI.gearMenu && UI.gearMenu(), 'Ctrl+Alt+L']],
     Customers: () => [['Customers', '#/customers'], ['Invoices', '#/transactions?type=invoice'], SEP, ['Create invoice', '#/txn/new?type=invoice', 'F8'], ['Receive payment', '#/txn/new?type=payment'],
       ['Sales receipt', '#/txn/new?type=salesReceipt'], ['Estimate', '#/txn/new?type=estimate'], ['Credit memo', '#/txn/new?type=creditMemo'], SEP, ['A/R aging', '#/report/araging']],
     Vendors: () => [['Vendors', '#/vendors'], ['Bills', '#/transactions?type=bill'], SEP, ['Enter bill', '#/txn/new?type=bill'], ['Pay bills', '#/txn/new?type=billPayment', 'Alt+F9'], ['Write check', '#/txn/new?type=check'],
@@ -30734,7 +31471,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     ['Chart of accounts', '#/accounts'], ['Products', '#/items'], ['Classes', '#/classes'], ['Recurring', '#/recurring'], ['Budgets', '#/budgets'],
     ['Reports', '#/reports'], ['Profit and loss', '#/report/pnl', '<path d="M4 16.5V9M8.5 16.5V4M13 16.5v-6M17 16.5H3"/>'], ['Balance sheet', '#/report/bs', '<path d="M10 3v14M4 6h12M5 6l-2 5h4zM15 6l-2 5h4zM7 17h6"/>'],
     ['Close books', '#/close'], ['Journal entry', '#/txn/new?type=journal', PLUS], ['Reclassify', '#/reclassify'], ['Paste entries', '#/paste'], ['Find', '#/find', '<circle cx="9" cy="9" r="5.5"/><path d="M13 13l4 4"/>'],
-    ['Docs', '#/docs'], ['Send to QBD', '#/qbsend?tab=date'], ['QuickBooks Desktop', '#/qbd'], ['Import from QuickBooks', '#/migrate'], ['Backup', '#/settings?tab=backup'], ['Settings', '#/settings']];
+    ['Docs', '#/docs'], ['Claude', '#/claude', '<path d="M4 4.5h12v8.5H9.5L6 16v-3H4z"/><path d="M7 7.7h6M7 10h4"/>'], ['Send to QBD', '#/qbsend?tab=date'], ['QuickBooks Desktop', '#/qbd'], ['Import from QuickBooks', '#/migrate'], ['Backup', '#/settings?tab=backup'], ['Settings', '#/settings']];
   const DIV = '|';
   const DEFAULT_TOOLS = ['#/dashboard', '#/calendar', DIV, '#/customers', '#/vendors', '#/payroll', DIV, '#/bankfeed', '#/reports', '#/reconcile', '#/close', DIV,
     '#/paste', '#/docs', '#/snapshot', DIV, '#/qbsend?tab=date', '#/settings?tab=backup'];
@@ -31317,7 +32054,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     return [
       ['Your company', [['#/settings', 'Company settings and backup'], ['@features', 'Features (F11)'], ['@configure', 'Configure (F12)'], ['#/snapshot', 'Company Snapshot'], ['@switch', 'Switch company']]],
       ['Lists', [['#/accounts', 'Chart of accounts'], ['#/items', 'Products and services'], ['#/customers', 'Customers'], ['#/vendors', 'Vendors'], f('classes') && ['#/classes', 'Classes'], ['#/recurring', 'Recurring transactions'], ['#/rules', 'Bank rules'], ['#/pricelevels', 'Price levels'], ['#/taxlines', 'Tax lines']].filter(Boolean)],
-      ['Tools', [['#/find', 'Find (Ctrl+F)'], ['#/migrate', 'Import from QuickBooks'], ['#/bankfeed', 'Bank feed'], ['#/qbd', 'QuickBooks Desktop'], ['#/reconcile', 'Reconcile'], ['#/reclassify', 'Reclassify transactions'], ['#/builder', 'Custom report builder'], f('budgets') && ['#/budgets', 'Budgets']].filter(Boolean)],
+      ['Tools', [['#/find', 'Find (Ctrl+F)'], ['#/migrate', 'Import from QuickBooks'], ['#/bankfeed', 'Bank feed'], ['#/qbd', 'QuickBooks Desktop'], ['#/claude', 'Claude'], ['#/reconcile', 'Reconcile'], ['#/reclassify', 'Reclassify transactions'], ['#/builder', 'Custom report builder'], f('budgets') && ['#/budgets', 'Budgets']].filter(Boolean)],
       ['Profile', [['@compact', OB.prefs.get('navCompact') ? 'Full side menu (labels)' : 'Compact side menu (icons only)'], ['@bookmarks', 'Edit bookmarks'], ['@keys', 'Keyboard shortcuts (Ctrl+Alt+/)']]]
     ];
   };

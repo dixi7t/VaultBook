@@ -1,6 +1,23 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.86.0  (2026-12-23)  Connect Claude to your books
+--------------------------------------------------
+  * New page Company > Claude. It connects VaultBook to the Claude desktop
+    app (Windows or Mac) through a small add-on you download there.
+  * Ask Claude anything about a company you share, have it run any VaultBook
+    report or build a custom one, and save reports to Excel.
+  * Claude can prepare entries, corrections, voids, reclassifications, bank
+    feed categories, accounts, customers, vendors, items, classes, bank
+    rules, recurring schedules and budgets. Nothing is posted until you
+    approve it on the Claude page, which shows the debits and credits first.
+  * Sharing is off until you turn it on, one company at a time. The add-on
+    and VaultBook meet in one folder on your computer; no server is
+    involved. What Claude reads to answer you is sent to Anthropic.
+  * Attached files, the logo and full customer and vendor tax IDs are left
+    out of the shared copy. Password-protected companies stay encrypted.
+  * Needs Chrome or Edge on a computer. No data format change.
+
 1.85.0  (2026-12-22)  Every report opens on the current period
 --------------------------------------------------------------
   * Set the current period once (Alt+F2, or click the dates in the top bar),

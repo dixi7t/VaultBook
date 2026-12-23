@@ -2893,6 +2893,21 @@ table.dc-inbox td.dc-name { width: 13rem; } table.dc-inbox td.dc-name a { displa
 #gd-card .gd-adv summary { cursor: pointer; color: var(--text-3, #667085); }
 .gd-list select { max-width: 100%; }
 @media (max-width: 760px) { .gd-chip span + span { display: none; } }
+/* Claude (ui-claude.js): connect steps, and the list of prepared changes to approve */
+.gd-chip.wait { color: var(--accent); border-color: currentColor; font-weight: 600; }
+.cld-steps, .cld-list, .cld-past { list-style: none; margin: 0; padding: 0; }
+.cld-steps li { display: grid; grid-template-columns: 1.7rem 1fr; gap: .7rem; padding: .7rem 0; border-top: 1px solid var(--line); }
+.cld-steps h3 { margin: 0; font-size: .95rem; } .cld-steps p { margin: .25rem 0 .5rem; max-width: 72ch; }
+.cld-n { width: 1.6rem; height: 1.6rem; border: 1px solid var(--line); border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: .8rem; }
+.cld-steps .done .cld-n { color: var(--success); border-color: currentColor; }
+.cld-ch { display: grid; grid-template-columns: 1.2rem minmax(0, 1fr); gap: .6rem; padding: .65rem 0; border-top: 1px solid var(--line); }
+.cld-ch > input { margin-top: .2rem; } .cld-ch p { margin: 0 0 .25rem; }
+.cld-e { margin: .35rem 0 .6rem; } .cld-e p { margin: 0 0 .25rem; } .cld-entry { max-width: 52rem; margin: 0 0 .3rem; }
+.cld-entry .num { width: 7.5rem; }
+.cld-facts { margin: .3rem 0; display: grid; gap: .15rem; } .cld-facts div { display: flex; gap: .6rem; } .cld-facts dt { min-width: 9rem; color: var(--text-3); } .cld-facts dd { margin: 0; overflow-wrap: anywhere; }
+.cld-act { align-items: center; padding-top: .7rem; border-top: 1px solid var(--line); }
+#cld-page summary { cursor: pointer; } #cld-page summary h2 { display: inline; margin-right: .6rem; }
+.cld-past li { padding: .15rem 0; }
 
 /* == css/studio.css == */
 /* VaultBook "Studio" look (1.25), made a dense ledger in 1.36: light chrome, white side menu with icons, white top bar
