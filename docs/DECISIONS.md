@@ -606,6 +606,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: reports only; no schema change (DATA_VERSION 8).
 - Verification needed: user review.
 
+### DEC-065 — Claude connects through a shared folder and can only propose
+- Date: 2026-12-23
+- Status: Accepted (user asked for an MCP server; chose "Read, plus entries I approve", then asked for every report, answer and task)
+- Context: the books live in the browser's IndexedDB, so no outside program can read them. AGENTS.md forbids required cloud services.
+- Decision: a dependency-free MCP server (`app/tools/claude-mcp`, packed as `app/tools/VaultBook-Claude.mcpb`) and VaultBook exchange files in one folder. Each file has one writer: VaultBook writes `books/` and `results/`; the server writes `proposals/`, `reports/` and `addon.json`. The server runs VaultBook's own engine and report code, so figures match. `js/claude.js` holds the change rules for both sides; the server tries every change on a copy, and only the user's Approve posts it, through the normal Book methods. Client tokens stop double posting; edits and voids carry the version Claude saw.
+- Alternatives considered: a local web server or browser extension (rejected: open port, extra install); direct posting by Claude (rejected: the user chose approval); a hosted server (rejected: client books would leave the computer all the time).
+- Risks: what Claude reads goes to Anthropic (stated on the page); the shared copy of a company without a password is plain text on disk; needs Chrome or Edge; the add-on must be rebuilt and reinstalled when the data format changes (it says so).
+- Impact on requirements/tasks: new page; no schema change (DATA_VERSION 8). Release steps now include `python3 app/tools/build-mcpb.py` before `build-site.py`.
+- Verification needed: install in the real Claude desktop app on Windows; choose the folder in real Chrome.
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded

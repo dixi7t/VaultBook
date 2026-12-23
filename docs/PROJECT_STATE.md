@@ -712,3 +712,11 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Status: PASS in automation.
 - Known limits: saved reports keep their saved dates. Doc Center, Close the books and Send to QuickBooks are work screens and keep their own dates.
 - Next action: none for this feature; user review.
+
+## 1.86.0 checkpoint (2026-12-23) — Connect Claude (MCP server and approval page)
+- Branch `claude/project-thread-yjy9je` on main 1.85.0. User asked for an MCP server that answers everything, makes every report and does bookkeeping tasks; changes need approval (DEC-065).
+- Files: `app/js/claude.js`, `app/js/ui-claude.js`, `app/tools/claude-mcp/` (manifest, server), `app/tools/build-mcpb.py`, `app/tools/VaultBook-Claude.mcpb` (new); menus (menubar, gateway, palette, gear), vault.css, index.src.html, schema.js (1.86.0), CHANGELOG, USER_GUIDE, README; tests `app/tests/claude.tests.js` (AI-01..07), `app/tests/dev/claude_ui.js`.
+- Tests: Node 369/369 (AI-07 runs all reports through the server); claude_ui 31/31 with axe; e2e 191/191 (same as main in this environment); vaultbook 45/45; tally 32/32; menubar 17/17; toolbar 17/17; gdrive 24/24; bankfeed 43/43; period 18/18; panels 13/13; ctxmenu 26/26; tabtitle 7/7; both builds --check OK. The server also answered the official MCP client libraries (sdk 1.32.3, client 2.6.0 on 2026-07-28), and the manifest passes `mcpb validate`.
+- Known failing before this change: reclass_pick_ui times out waiting for its row; it fails the same way on main 1.85.0 in this environment.
+- Status: PASS in automation; NEEDS VERIFICATION in the real Claude desktop app and with Chrome's real folder picker.
+- Next action: user installs the add-on on Windows and tries it on the demo company first.

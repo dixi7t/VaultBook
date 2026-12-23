@@ -74,6 +74,7 @@
           { label: 'Recurring', hot: 'u', run: go('#/recurring') },
           { label: 'Paste entries from Excel', run: go('#/paste') },
           { label: 'Doc Center', run: go('#/docs') },
+          { label: 'Claude (review and approve)', run: go('#/claude') },
           { label: 'Calendar', run: go('#/calendar') },
           { label: 'Reclassify transactions', hot: 'l', run: go('#/reclassify') }] }] },
       banking: { title: 'Banking', sections: [

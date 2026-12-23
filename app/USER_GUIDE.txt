@@ -1467,3 +1467,37 @@ registrant profile and write management's statement of why EBITDA is
 useful. VaultBook does not write that statement or decide close calls
 (for example, state margin taxes); ask your CPA.
 
+18. CLAUDE (COMPANY > CLAUDE)
+------------------------------------------------------------
+Connects VaultBook to the Claude desktop app on Windows or Mac. You need
+Chrome or Edge for VaultBook. It does not work on phones or on claude.ai.
+
+Setup (once)
+1. Company > Claude > Download the add-on. In Claude: Settings >
+   Extensions > Advanced settings > Install Extension, choose the file and
+   turn it on. Leave its folder as it is ("VaultBook Claude" in your user
+   folder). For a password-protected company also enter its password there.
+2. Back in VaultBook press Choose folder and pick that same folder.
+3. Tick "Let Claude read" for the open company. Repeat step 3 for each
+   company you want to share.
+
+Then ask Claude, for example: "Run the 2026 profit and loss by month for
+Smith LLC and save it to Excel", "Which invoices are more than 60 days
+late?" or "Categorize the bank feed". Excel files land in the reports
+folder inside "VaultBook Claude"; they are not encrypted.
+
+Approving
+Claude cannot post. What it prepares waits on Company > Claude, and the top
+bar shows how many changes wait. Look at the debits and credits, untick
+what you do not want, then press Approve and post, or Reject. VaultBook
+checks each change again when you approve. An entry you edited after Claude
+looked at it is not overwritten.
+
+Claude reads a copy that VaultBook saves a few seconds after each change
+while it is open. If the top bar says "Reconnect Claude", open the page and
+press Allow access.
+
+Privacy: what Claude reads to answer you is sent to Anthropic. The copy in
+the folder is encrypted only if the company has a password. Untick "Let
+Claude read" to delete the copy. Reconciling, closing the books, payroll,
+deleting and company settings stay with you in VaultBook.

@@ -1,0 +1,34 @@
+{
+  "manifest_version": "0.3",
+  "name": "vaultbook",
+  "display_name": "VaultBook",
+  "version": "0.0.0",
+  "description": "Ask Claude about your VaultBook companies, run any report, and prepare entries that you approve in VaultBook.",
+  "long_description": "Reads the copy of your books that VaultBook keeps in a folder you choose on this computer. Claude can look up anything, run VaultBook's own reports, save them to Excel, and prepare new entries, corrections, bank feed categories, accounts, customers and vendors. Nothing is posted until you approve it on the Claude page inside VaultBook. The connector has no network access code: what Claude reads becomes part of your Claude conversation, the rest stays on this computer.",
+  "author": { "name": "VaultBook", "url": "https://github.com/dixi7t/VaultBook" },
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.js"],
+      "env": {
+        "VAULTBOOK_FOLDER": "${user_config.folder}",
+        "VAULTBOOK_PASSWORD": "${user_config.password}",
+        "VAULTBOOK_PASSWORD_2": "${user_config.password_2}",
+        "VAULTBOOK_PASSWORD_3": "${user_config.password_3}"
+      }
+    }
+  },
+  "user_config": {
+    "folder": { "type": "directory", "title": "VaultBook Claude folder", "description": "The same folder you choose on the Claude page in VaultBook.", "required": true, "default": "${HOME}/VaultBook Claude" },
+    "password": { "type": "string", "title": "Company password (only for password-protected companies)", "description": "Leave empty if your companies have no password.", "sensitive": true, "required": false, "default": "" },
+    "password_2": { "type": "string", "title": "Second company password", "description": "If another company uses a different password.", "sensitive": true, "required": false, "default": "" },
+    "password_3": { "type": "string", "title": "Third company password", "description": "If another company uses a different password.", "sensitive": true, "required": false, "default": "" }
+  },
+  "tools": [],
+  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=18.0.0" } },
+  "keywords": ["accounting", "bookkeeping", "vaultbook"],
+  "license": "UNLICENSED"
+}
