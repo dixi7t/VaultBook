@@ -20,6 +20,10 @@
     8  Remove what VaultBook sent  (Remove, 1.63) for dates you choose, deletes from QuickBooks only entries that carry
                                 [VB:...] in the memo (recorded by this tool). Lists them, asks you to type DELETE, saves
                                 a .result.json; loaded in VaultBook, those entries count as not sent again.
+    9  Match with VaultBook     (Match, 1.87) VaultBook compares every entry of both books: what QuickBooks is missing, what
+                                sits in another account, what differs in amount or date, what only QuickBooks has. The
+                                differences also show in this window. You choose what to fix in VaultBook; this tool asks
+                                Y/N, records, changes or voids it, and VaultBook checks again.
     -Mode Cycle                 (not on the menu) snapshot, send the file, snapshot again.
     Update files (1.47)         a VaultBook file made under Update QuickBooks holds only what changed in VaultBook:
                                 line accounts, amounts, memos, dates, numbers, payees, and voids. Each edit carries
@@ -34,7 +38,7 @@
   recognizes it exactly; hand-typed entries are matched by type, date, number and amount.
 #>
 param(
-  [ValidateSet('', 'Read', 'Send', 'Cycle', 'Check', 'Export', 'Reports', 'Link', 'InstallLink', 'Remove')][string]$Mode = '',
+  [ValidateSet('', 'Read', 'Send', 'Cycle', 'Check', 'Export', 'Reports', 'Link', 'InstallLink', 'Remove', 'Match')][string]$Mode = '',
   [int]$Port = 47321,
   [string]$Batch = '',
   [string]$SnapshotTo = '',
@@ -235,13 +239,24 @@ function LinkRead($stream) {
   while ($got -lt $len) { $n = $stream.Read($body, $got, $len - $got); if ($n -le 0) { break }; $got += $n }
   [pscustomobject]@{ method = $first[0]; path = $(if ($first.Count -gt 1) { $first[1] } else { '' }); headers = $hdr; body = [Text.Encoding]::UTF8.GetString($body, 0, $got) }
 }
+function ShowMatch($m) {
+  # 1.87: what VaultBook found, shown here too. Nothing is written.
+  Section ('MATCH WITH VAULTBOOK  ' + $m.period)
+  $lines = @(('{0,-28} {1,7}' -f 'Entries that match', [int]$m.matched))
+  foreach ($c in @($m.counts)) { if ($c) { $lines += ('{0,-28} {1,7}' -f "$($c.name)", [int]$c.n) } }
+  $n = @($m.rows).Count
+  Box $lines 'White' $(if ([int]$m.total) { 'DarkBlue' } else { 'DarkGreen' }) $(if ([int]$m.total) { 'DIFFERENCES' } else { 'QUICKBOOKS MATCHES VAULTBOOK' })
+  foreach ($r in @($m.rows)) { if ($r) { Say ('  ' + (Pad "$($r.kind)" 22) + ' ' + $r.label) White; if ($r.what) { Say ('      ' + $r.what) DarkGray } } }
+  if ([int]$m.total -gt $n) { Say ('  ... and ' + ([int]$m.total - $n) + ' more in VaultBook') DarkGray }
+  if ([int]$m.total) { Say '  Choose what to fix in VaultBook (Match QuickBooks) and press Make QuickBooks the same.' Cyan }
+}
 function RunLink() {
   $code = '{0:D6}' -f (Get-Random -Minimum 0 -Maximum 1000000)
   $dir = Join-Path $env:LOCALAPPDATA 'VaultBook\link'; New-Item -ItemType Directory -Force -Path $dir | Out-Null
   $l = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, $Port)
   try { $l.Start() } catch { Box @("Port $Port is in use. Is the VaultBook link already open in another window?") 'White' 'DarkRed' 'PROBLEM'; return }
   Box @('VaultBook can now talk to this window (this computer only).', '', "LINK CODE:  $code", '',
-        'In VaultBook, type this code on Send to QuickBooks > By date', 'or on Update QuickBooks.',
+        'In VaultBook, open QuickBooks Desktop > Match QuickBooks,', 'type this code and press Check everything.', '(The same code works on Send to QuickBooks and Update QuickBooks.)',
         'Keep QuickBooks open with the company file. Close this window to stop the link.') 'Black' 'Cyan' 'VAULTBOOK LINK'
   $me = $PSCommandPath; $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
   while ($true) {
@@ -252,7 +267,7 @@ function RunLink() {
       $hostH = "$($rq.headers['Host'])"
       if ($hostH -ne "127.0.0.1:$Port" -and $hostH -ne "localhost:$Port") { LinkReply $st 403 '{"ok":false,"error":"wrong host"}'; continue }
       if ($rq.method -eq 'OPTIONS') { LinkReply $st 204 ''; continue }
-      if ($rq.method -eq 'GET' -and $rq.path -eq '/hello') { LinkReply $st 200 ('{"ok":true,"app":"VaultBook QuickBooks","version":"1.61","port":' + $Port + '}'); continue }
+      if ($rq.method -eq 'GET' -and $rq.path -eq '/hello') { LinkReply $st 200 ('{"ok":true,"app":"VaultBook QuickBooks","version":"1.87","port":' + $Port + '}'); continue }
       if ($rq.method -ne 'POST' -or $rq.path -ne '/run') { LinkReply $st 404 '{"ok":false,"error":"not found"}'; continue }
       $j = $null; try { $j = $rq.body | ConvertFrom-Json } catch { }
       if (-not $j -or "$($j.code)" -ne $code) { Say '  A request came with the wrong link code: refused.' Yellow; LinkReply $st 403 '{"ok":false,"error":"wrong link code"}'; continue }
@@ -274,6 +289,7 @@ function RunLink() {
         $rf = Join-Path $dir "VaultBook-QB-update-$stamp.result.json"
         if (Test-Path -LiteralPath $rf) { LinkReply $st 200 ([IO.File]::ReadAllText($rf)) } else { LinkReply $st 500 '{"ok":false,"error":"nothing was recorded (no result file)"}' }
       }
+      elseif ("$($j.action)" -eq 'show') { ShowMatch $j.match; LinkReply $st 200 '{"ok":true}' }
       else { LinkReply $st 400 '{"ok":false,"error":"unknown action"}' }
       Say '  Done. Waiting for VaultBook... (close this window to stop the link)' DarkGray
     } catch { Say "  Link problem: $($_.Exception.Message)" Red; try { LinkReply $st 500 '{"ok":false,"error":"link problem"}' } catch { } }
@@ -310,9 +326,11 @@ if (-not $Mode) {
     @('5', 'What QuickBooks has', 'Snapshot by month, to compare. Nothing is written'),
     @('6', 'Reports to Excel', 'Ledgers, P&L, balance sheet as Excel files'),
     @('7', 'Set up one-click open', 'One time: VaultBook can open this tool by itself'),
-    @('8', 'Remove what VaultBook sent', 'Delete from QuickBooks what this tool recorded, for dates you choose'))
-  switch ("$pick") { '1' { $Mode = 'Link' } '2' { $Mode = 'Export' } '3' { $Mode = 'Send' } '4' { $Mode = 'Check' } '5' { $Mode = 'Read' } '6' { $Mode = 'Reports' } '7' { $Mode = 'InstallLink' } '8' { $Mode = 'Remove' } default { Say ''; Say '  Goodbye.' DarkGray; exit 0 } }
+    @('8', 'Remove what VaultBook sent', 'Delete from QuickBooks what this tool recorded, for dates you choose'),
+    @('9', 'Match with VaultBook', 'Find what is missing, moved or different, and fix it'))
+  switch ("$pick") { '1' { $Mode = 'Link' } '2' { $Mode = 'Export' } '3' { $Mode = 'Send' } '4' { $Mode = 'Check' } '5' { $Mode = 'Read' } '6' { $Mode = 'Reports' } '7' { $Mode = 'InstallLink' } '8' { $Mode = 'Remove' } '9' { $Mode = 'Match' } default { Say ''; Say '  Goodbye.' DarkGray; exit 0 } }
 }
+if ($Mode -eq 'Match') { $Mode = 'Link' }   # the check runs in VaultBook over the same link
 $ModeName = @{ Remove = 'Removing what VaultBook sent'; Read = 'Reading QuickBooks'; Send = 'Sending to QuickBooks'; Cycle = 'Read - send - read'; Check = 'Checking a file (nothing written)'; Export = 'Exporting everything from QuickBooks'; Reports = 'Reports and ledgers from QuickBooks'; Link = 'Connected to VaultBook'; InstallLink = 'Installing the VaultBook link' }[$Mode]
 Banner $ModeName
 if ($Mode -eq 'InstallLink') { InstallLink; exit 0 }
@@ -332,7 +350,7 @@ if ($doSend) {
   if (-not (Test-Path -LiteralPath $Batch)) { Say "File not found: $Batch" Red; exit 2 }
   $Batch = (Resolve-Path -LiteralPath $Batch).Path; SaveDir $Batch
   $data = Get-Content -LiteralPath $Batch -Raw -Encoding UTF8 | ConvertFrom-Json
-  if ($data.format -ne 'vaultbook-qb-batch') { Say 'This is not a VaultBook batch file.' Red; exit 2 }
+  if ($data.format -ne 'vaultbook-qb-batch' -and $data.format -ne 'vaultbook-qb-match') { Say 'This is not a VaultBook batch file.' Red; exit 2 }
   if ($data.invoices) { $invoices = @($data.invoices) }
   if ($data.payments) { $payments = @($data.payments) }
   if ($data.bank) { $bank = @($data.bank) }
@@ -460,10 +478,11 @@ function JW([System.Text.StringBuilder]$sb, $v) {
   if ($v -is [System.Collections.IEnumerable]) { [void]$sb.Append('['); $first = $true; foreach ($x in $v) { if (-not $first) { [void]$sb.Append(',') }; $first = $false; JW $sb $x }; [void]$sb.Append(']'); return }
   [void]$sb.Append((JStr ([string]$v)))
 }
+$script:unread = New-Object System.Collections.ArrayList   # 1.87: what QuickBooks did not answer for; VaultBook must not take it for "not there"
 function QueryAll([string]$rq, [string]$inner) {
   $out = New-Object System.Collections.ArrayList
   $rs = $null; try { $rs = (Send "<$rq>$inner</$rq>").ChildNodes | Select-Object -First 1 } catch { }
-  if (-not $rs -or -not (Ok $rs)) { return ,$out }
+  if (-not $rs -or -not (Ok $rs)) { [void]$script:unread.Add(($rq -replace 'QueryRq$', '')); return ,$out }
   foreach ($r in $rs.ChildNodes) { if ($r.NodeType -eq 'Element') { $o = XObj $r; $o['_type'] = $r.LocalName; [void]$out.Add($o) } }
   return ,$out
 }
@@ -487,7 +506,7 @@ function DoExport() {
     $first = $null
     $range = if ($From) { "<TxnDateRangeFilter><FromTxnDate>$From</FromTxnDate><ToTxnDate>$To</ToTxnDate></TxnDateRangeFilter>" } else { '' }
     $rs = $null; try { $rs = (Send "<${t}QueryRq>$range<IncludeRetElement>TxnDate</IncludeRetElement></${t}QueryRq>").ChildNodes | Select-Object -First 1 } catch { }
-    if (-not $rs -or -not (Ok $rs)) { Done $t ('skipped: ' + $(if ($rs) { $rs.statusMessage } else { 'no answer' })) DarkYellow; $txns[$t] = $all; continue }
+    if (-not $rs -or -not (Ok $rs)) { Done $t ('skipped: ' + $(if ($rs) { $rs.statusMessage } else { 'no answer' })) DarkYellow; [void]$script:unread.Add($t); $txns[$t] = $all; continue }
     foreach ($r in $rs.ChildNodes) { if ($r.TxnDate) { $d = "$($r.TxnDate)".Substring(0, 10); if (-not $first -or $d -lt $first) { $first = $d } } }
     if ($first) {
       $y0 = [int]$first.Substring(0, 4); $y1 = [int]$To.Substring(0, 4)
@@ -503,7 +522,7 @@ function DoExport() {
     $txns[$t] = $all; $total += $all.Count
   }
   $co = @{}; try { $c = (Send '<CompanyQueryRq/>').CompanyQueryRs; if ($c -and $c.CompanyRet) { $co = XObj $c.CompanyRet } } catch { }
-  $doc = [ordered]@{ format = 'vaultbook-qb-full'; version = 1; at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); from = "$From"; to = $To; company = $co; lists = $lists; txns = $txns }
+  $doc = [ordered]@{ format = 'vaultbook-qb-full'; version = 1; at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); from = "$From"; to = $To; company = $co; unread = @($script:unread | Select-Object -Unique); lists = $lists; txns = $txns }
   $name = "$($co['CompanyName'])"; $safe = ($name -replace '[^\w\- ]+', '').Trim() -replace '\s+', '-'; if (-not $safe) { $safe = 'company' }
   $out = Join-Path $snapDir ("VaultBook-QB-full-$safe-" + (Get-Date).ToString('yyyy-MM-dd-HHmm') + '.json')
   Say 'Writing the file...' DarkGray
@@ -749,6 +768,10 @@ try {
   if ($doRemove) { DoRemove }
   if ($doRead) { Say 'Reading QuickBooks...' Cyan; $snapBefore = DoRead ''; Say '' }
   if ($doSend) {
+    if ($data.qbCompany) {   # 1.87: the comparison was made with one company file; never apply it to another
+      $coNow = ''; try { $cq = (Send '<CompanyQueryRq/>').CompanyQueryRs; if ($cq -and $cq.CompanyRet) { $coNow = "$($cq.CompanyRet.CompanyName)" } } catch { }
+      if ($coNow -ne "$($data.qbCompany)") { throw "QuickBooks has '$coNow' open, but this file was made for '$($data.qbCompany)'. Open that company and check again. Nothing was written." }
+    }
   # ---- lists from QuickBooks ----
     $accounts = @{}; $rs = (Send '<AccountQueryRq><ActiveStatus>All</ActiveStatus></AccountQueryRq>').AccountQueryRs
     foreach ($a in @($rs.AccountRet)) { if ($a) { $accounts[$a.FullName] = $a } }
@@ -786,7 +809,7 @@ try {
       $wantAcc = { param($a) if ($a -and -not $accounts.ContainsKey("$a") -and -not $needAcc.Contains("$a")) { [void]$needAcc.Add("$a") } }
       $wantName = { param($n) if ($n -and -not $allNames.ContainsKey("$n".ToLowerInvariant()) -and -not $needName.Contains("$n")) { [void]$needName.Add("$n") } }
       foreach ($u in $updates) {
-        if ($u.header) { & $wantName $u.header.payee }
+        if ($u.header) { & $wantName $u.header.payee; foreach ($a in @($u.header.account, $u.header.from, $u.header.to)) { & $wantAcc $a } }
         foreach ($l in @($u.lines)) { if ($l) { & $wantAcc $l.account; & $wantName $l.name } }
       }
       foreach ($x in $bank) {
@@ -877,14 +900,16 @@ try {
       $plan += [pscustomobject]@{ i = $i; label = $label; status = $status; txn = $txn; msgs = $msgs; lines = $lines }
     }
     # ---- check payments ----
-    $depCache = @{}; $depUsed = @{}
+    $depCache = @{}; $depUsed = @{}; $pairedIds = @{}
+    # 1.87: QuickBooks entries that belong to other VaultBook entries: two equal amounts on one day are two entries, not a duplicate
+    foreach ($id in @($data.paired)) { if ($id) { $pairedIds["$id"] = $true; $depUsed["$id"] = $true } }
     foreach ($p in $payments) {
       $label = "Payment $($p.date) $($p.customer) $($p.amount)"; $msgs = @(); $status = 'Ready'; $txn = ''; $apps = @()
       if (-not $customers.ContainsKey($p.customer.ToLowerInvariant())) { $status = 'Problem'; $msgs += "customer '$($p.customer)' not in QuickBooks" }
       if (-not $accounts.ContainsKey("$($p.depositTo)")) { $status = 'Problem'; $msgs += "no account named '$($p.depositTo)' in QuickBooks" }
       $total = Cents $p.amount
       $rs = (Send "<ReceivePaymentQueryRq><TxnDateRangeFilter><FromTxnDate>$($p.date)</FromTxnDate><ToTxnDate>$($p.date)</ToTxnDate></TxnDateRangeFilter><EntityFilter><FullName>$(X $p.customer)</FullName></EntityFilter></ReceivePaymentQueryRq>").ReceivePaymentQueryRs
-      $dup = @($rs.ReceivePaymentRet) | Where-Object { $_ -and (Cents $_.TotalAmount) -eq $total -and (-not $p.ref -or "$($_.RefNumber)" -eq "$($p.ref)") } | Select-Object -First 1
+      $dup = @($rs.ReceivePaymentRet) | Where-Object { $_ -and -not $pairedIds.ContainsKey("$($_.TxnID)") -and (Cents $_.TotalAmount) -eq $total -and (-not $p.ref -or "$($_.RefNumber)" -eq "$($p.ref)") } | Select-Object -First 1
       if ($dup) { $status = 'Already in QuickBooks'; $txn = $dup.TxnID }
       if (-not $dup) {
         # the same money may be in QuickBooks as a bank Deposit (posted to Accounts Receivable, not applied to an invoice)
@@ -917,7 +942,7 @@ try {
   
     # ---- check bank transactions (1.38) ----
     $bq = @{ check = @('CheckQueryRq', 'Amount'); cardCharge = @('CreditCardChargeQueryRq', 'Amount'); cardCredit = @('CreditCardCreditQueryRq', 'Amount'); transfer = @('TransferQueryRq', 'Amount'); journal = @('JournalEntryQueryRq', '') }
-    $bCache = @{}; $bUsed = @{}
+    $bCache = @{}; $bUsed = @{}; foreach ($id in $pairedIds.Keys) { $bUsed[$id] = $true }
     $ref = { param($n) "<FullName>$(X $n)</FullName>" }
     foreach ($x in $bank) {
       $kindLabel = @{ check = 'Check'; cardCharge = 'Card charge'; cardCredit = 'Card credit'; deposit = 'Deposit'; transfer = 'Transfer'; journal = 'Journal' }["$($x.kind)"]
@@ -993,11 +1018,12 @@ try {
 
     # ---- edits and voids worked out by VaultBook (1.47): only what changed; QuickBooks checks EditSequence ----
     foreach ($u in $updates) {
-      $kindLabel = @{ check = 'Check'; deposit = 'Deposit'; journal = 'Journal' }["$($u.kind)"]
+      $kindLabel = @{ check = 'Check'; deposit = 'Deposit'; journal = 'Journal'; cardCharge = 'Card charge'; cardCredit = 'Card credit'; transfer = 'Transfer' }["$($u.kind)"]
       $label = "Edit $kindLabel $($u.label)"; $msgs = @($u.what); $status = 'Ready'
       if (-not $kindLabel) { $plan += [pscustomobject]@{ u = $u; label = $label; status = 'Problem'; txn = "$($u.txnId)"; msgs = @("kind '$($u.kind)' is not known to this script"); xml = '' }; continue }
       foreach ($l in @($u.lines)) { if ($l -and $l.account -and -not $accounts.ContainsKey("$($l.account)")) { $status = 'Problem'; $msgs += "no account named '$($l.account)' in QuickBooks" } }
       $hd = $u.header; $hx = ''
+      if ($hd) { foreach ($a in @($hd.account, $hd.from, $hd.to)) { if ($a -and -not $accounts.ContainsKey("$a")) { $status = 'Problem'; $msgs += "no account named '$a' in QuickBooks" } } }
       $lx = ''
       foreach ($l in @($u.lines)) {
         if (-not $l) { continue }
@@ -1005,12 +1031,28 @@ try {
         $amt = $(if ($l.amount) { "<Amount>$($l.amount)</Amount>" } else { '' })
         $mem = $(if ($null -ne $l.memo) { "<Memo>$(X $l.memo)</Memo>" } else { '' })
         $ent = $(if ($l.name) { "<EntityRef>$(& $ref $l.name)</EntityRef>" } else { '' })
-        if ($u.kind -eq 'check') { $lx += "<ExpenseLineMod><TxnLineID>$($l.lineId)</TxnLineID>$acc$amt$mem</ExpenseLineMod>" }
+        if ($u.kind -eq 'check' -or $u.kind -eq 'cardCharge' -or $u.kind -eq 'cardCredit') { $lx += "<ExpenseLineMod><TxnLineID>$($l.lineId)</TxnLineID>$acc$amt$mem</ExpenseLineMod>" }
         elseif ($u.kind -eq 'deposit') { $lx += "<DepositLineMod><TxnLineID>$($l.lineId)</TxnLineID>$ent$acc$mem$amt</DepositLineMod>" }
         else { $lx += "<JournalLineMod><TxnLineID>$($l.lineId)</TxnLineID>$(if ($l.side) { "<JournalLineType>$($l.side)</JournalLineType>" })$acc$amt$mem$ent</JournalLineMod>" }
       }
       $head = "<TxnID>$($u.txnId)</TxnID><EditSequence>$($u.editSeq)</EditSequence>"
-      if ($u.kind -eq 'check') {
+      if ($u.kind -eq 'cardCharge' -or $u.kind -eq 'cardCredit') {
+        if ($hd -and $hd.account) { $hx += "<AccountRef>$(& $ref $hd.account)</AccountRef>" }
+        if ($hd -and $hd.payee) { $hx += "<PayeeEntityRef>$(& $ref $hd.payee)</PayeeEntityRef>" }
+        if ($hd -and $hd.date) { $hx += "<TxnDate>$($hd.date)</TxnDate>" }
+        if ($hd -and $null -ne $hd.ref) { $hx += "<RefNumber>$(X $hd.ref)</RefNumber>" }
+        if ($hd -and $null -ne $hd.memo) { $hx += "<Memo>$(X $hd.memo)</Memo>" }
+        $tagU = $(if ($u.kind -eq 'cardCharge') { 'CreditCardCharge' } else { 'CreditCardCredit' })
+        $xml = "<${tagU}ModRq><${tagU}Mod>$head$hx$lx</${tagU}Mod></${tagU}ModRq>"
+      } elseif ($u.kind -eq 'transfer') {
+        if ($hd -and $hd.date) { $hx += "<TxnDate>$($hd.date)</TxnDate>" }
+        if ($hd -and $hd.from) { $hx += "<TransferFromAccountRef>$(& $ref $hd.from)</TransferFromAccountRef>" }
+        if ($hd -and $hd.to) { $hx += "<TransferToAccountRef>$(& $ref $hd.to)</TransferToAccountRef>" }
+        if ($hd -and $hd.amount) { $hx += "<Amount>$($hd.amount)</Amount>" }
+        if ($hd -and $null -ne $hd.memo) { $hx += "<Memo>$(X $hd.memo)</Memo>" }
+        $xml = "<TransferModRq><TransferMod>$head$hx</TransferMod></TransferModRq>"
+      } elseif ($u.kind -eq 'check') {
+        if ($hd -and $hd.account) { $hx += "<AccountRef>$(& $ref $hd.account)</AccountRef>" }
         if ($hd -and $hd.payee) { $hx += "<PayeeEntityRef>$(& $ref $hd.payee)</PayeeEntityRef>" }
         if ($hd -and $null -ne $hd.ref) { $hx += "<RefNumber>$(X $hd.ref)</RefNumber>" }
         if ($hd -and $hd.date) { $hx += "<TxnDate>$($hd.date)</TxnDate>" }
@@ -1018,6 +1060,7 @@ try {
         $xml = "<CheckModRq><CheckMod>$head$hx$lx</CheckMod></CheckModRq>"
       } elseif ($u.kind -eq 'deposit') {
         if ($hd -and $hd.date) { $hx += "<TxnDate>$($hd.date)</TxnDate>" }
+        if ($hd -and $hd.account) { $hx += "<DepositToAccountRef>$(& $ref $hd.account)</DepositToAccountRef>" }
         if ($hd -and $null -ne $hd.memo) { $hx += "<Memo>$(X $hd.memo)</Memo>" }
         $xml = "<DepositModRq><DepositMod>$head$hx$lx</DepositMod></DepositModRq>"
       } else {
@@ -1029,7 +1072,9 @@ try {
     }
     foreach ($v in $voids) {
       $tv = @{ check = 'Check'; deposit = 'Deposit'; journal = 'JournalEntry' }["$($v.kind)"]
-      $plan += [pscustomobject]@{ v = $v; label = "Void $($v.label)"; status = $(if ($tv) { 'Ready' } else { 'Problem' }); txn = "$($v.txnId)"; msgs = @('voided in VaultBook'); xml = "<TxnVoidRq><TxnVoidType>$tv</TxnVoidType><TxnID>$($v.txnId)</TxnID></TxnVoidRq>" }
+      # the types QuickBooks' SDK can void
+      if ($v.qbType) { $tv = $(if (@('Check', 'CreditCardCharge', 'CreditCardCredit', 'Deposit', 'JournalEntry', 'Invoice', 'SalesReceipt', 'CreditMemo', 'Bill', 'VendorCredit', 'BillPaymentCheck', 'BillPaymentCreditCard', 'ARRefundCreditCard') -contains "$($v.qbType)") { "$($v.qbType)" } else { '' }) }
+      $plan += [pscustomobject]@{ v = $v; label = "Void $($v.label)"; status = $(if ($tv) { 'Ready' } else { 'Problem' }); txn = "$($v.txnId)"; msgs = @($(if ($v.why) { "$($v.why)" } else { 'voided in VaultBook' })); xml = "<TxnVoidRq><TxnVoidType>$tv</TxnVoidType><TxnID>$($v.txnId)</TxnID></TxnVoidRq>" }
     }
 
     # ---- show the plan ----
@@ -1046,7 +1091,7 @@ try {
   
     if ($CheckOnly) { Say 'Check only: nothing was written.' Yellow; foreach ($x in $ready) { Note (KeyOf $x) (KindOf $x) $x.label 'Ready' '' ($x.msgs -join '; ') } }
     elseif (-not $ready.Count) { Say 'Nothing to record.' Yellow }
-    elseif (Ask "Record $(@($ready | Where-Object { -not $_.v }).Count) item(s) in QuickBooks now$(if (@($ready | Where-Object { $_.v }).Count) { ' (voids are asked separately)' })?") {
+    elseif (-not @($ready | Where-Object { -not $_.v }).Count -or (Ask "Record $(@($ready | Where-Object { -not $_.v }).Count) item(s) in QuickBooks now$(if (@($ready | Where-Object { $_.v }).Count) { ' (voids are asked separately)' })$(if ([int]$data.parts -gt 1) { " (part 1 of $($data.parts); Y also covers the other parts of the list in VaultBook, voids are asked separately)" })?")) {
       Say ''
       $recordedInv = @{}; $stopped = ''
       foreach ($x in $ready) {
