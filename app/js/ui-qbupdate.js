@@ -32,7 +32,7 @@
     const n = p ? { edits: p.updates.length, voids: p.voids.length, acc: Object.keys(p.accounts).length, skip: p.skipped.length } : null;
     const q = (up.q || '').toLowerCase(), shown = p ? p.updates.filter((u) => !q || (u.label + ' ' + u.what.join(' ')).toLowerCase().indexOf(q) >= 0) : [];
     const res = up.result, resItems = res ? (res.items || []) : [], cnt = (s) => resItems.filter((x) => x.status === s).length;
-    el.innerHTML = UI.page('Update QuickBooks', `<a class="btn" href="vaultbook-qb://link" data-testid="qu-open">Open the QuickBooks tool</a>
+    el.innerHTML = UI.page('Update QuickBooks', `<a class="btn" href="vaultbook-qb://link" data-testid="qu-open">Open the QuickBooks tool</a>${OB.qbtool.button()}
         <label class="btn" for="qu-file">Load a QuickBooks export…</label><input type="file" id="qu-file" accept=".json,.JSON" hidden data-testid="qu-file">`,
       `<section class="card qu-step" data-testid="qu-step1"><h2>1. What QuickBooks has now</h2>
         ${up.full ? `<p data-testid="qu-source">QuickBooks export of <strong>${esc(when(up.full.at))}</strong> (${esc(up.source)}), ${U.sum(Object.keys(up.full.txns || {}), (k) => (up.full.txns[k] || []).length)} transactions.</p>` : '<p class="muted">Nothing loaded yet.</p>'}

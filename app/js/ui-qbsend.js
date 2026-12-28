@@ -43,7 +43,7 @@
         <label>Amount from <input type="text" id="qs-min" inputmode="decimal" size="9" value="${esc(p.min || '')}"></label><label>to <input type="text" id="qs-max" inputmode="decimal" size="9" value="${esc(p.max || '')}"></label>
         <button class="btn" type="submit">Show</button>
       </form>
-      <p class="muted small">Tick what to send, then <strong>Download for QuickBooks</strong>. On the PC with QuickBooks Desktop open, double-click <strong>VaultBook QuickBooks.cmd</strong> (in VaultBook's <code>tools</code> folder), choose <strong>Send</strong> and pick this file: it checks every item, asks before creating any missing customer or item, records invoices first, then the payments against their invoices, then bank transactions, and saves a result file. Load that file here so each item shows as sent.${sentCount ? ` ${sentCount} item${sentCount === 1 ? '' : 's'} sent so far.` : ''}</p>
+      <p class="muted small">Tick what to send, then <strong>Download for QuickBooks</strong>. On the PC with QuickBooks Desktop open, double-click <strong>VaultBook QuickBooks.cmd</strong> (Download the latest tool), choose <strong>Send</strong> and pick this file: it checks every item, asks before creating any missing customer or item, records invoices first, then the payments against their invoices, then bank transactions, and saves a result file. Load that file here so each item shows as sent.${sentCount ? ` ${sentCount} item${sentCount === 1 ? '' : 's'} sent so far.` : ''}</p>
       ${list.length ? `<div class="scroll-area table-wrap"><table class="data compact qs-table" data-testid="qs-table"><thead><tr>
           <th><input type="checkbox" id="qs-all" aria-label="Select all" ${chosen.length === list.length ? 'checked' : ''}></th><th>Type</th><th>Date</th><th>No.</th><th>Name</th><th>Pays / account</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
         ${list.map((x) => `<tr class="${picked.has(x.key) ? '' : 'inactive'}"><td><input type="checkbox" data-k="${esc(x.key)}" ${picked.has(x.key) ? 'checked' : ''} aria-label="Send ${esc(x.kind)} ${esc(x.number)}"></td>
@@ -151,14 +151,14 @@
     const typed = per === 'since' || per === 'day' || per === 'custom', run = st.run && st.run.co === b.company.id ? st.run : null, busy = !!run && run.state === 'running';
     const tally = run ? `<strong>${run.recorded}</strong> recorded, <strong>${run.dup}</strong> already there and skipped, <strong>${run.prob}</strong> with problems${run.prob ? ` (<a href="#/qbsend?tab=items&amp;status=problem&amp;range=all">see them</a>)` : ''}` : '';
     const runLine = !run ? '' : `<div class="banner ${{ running: 'info', done: 'ok', halted: 'info' }[run.state] || 'warn'} qs-run" role="status" data-testid="qs-run"><span>${{
-      running: `Sending to QuickBooks: ${run.done} of ${run.total} handed over. ${tally}.${run.old ? ' This copy of the QuickBooks tool is older and asks before every part; the tools folder of this version asks once.' : ''}`,
+      running: `Sending to QuickBooks: ${run.done} of ${run.total} handed over. ${tally}.${run.old ? ' This copy of the QuickBooks tool is older and asks before every part; Download the latest tool gives you one that asks once.' : ''}`,
       done: `Finished ${esc(new Date(run.at).toLocaleString())}: ${tally}.`,
       halted: `Stopped at your request: ${tally}. Send again to go on.`,
       declined: `Nothing more was recorded: the question in the QuickBooks tool was answered No. So far: ${tally}.`,
       stopped: `QuickBooks stopped answering. So far: ${tally}. Reopen QuickBooks and the company file, choose Window › Close All, then press Send again: what is already recorded is skipped.`,
       error: `${esc(run.msg || 'The send did not finish.')} So far: ${tally}. If QuickBooks closed, reopen it and the company file, then press Send again.` }[run.state]}</span>${busy ? '<button class="btn small" id="qs-halt" data-testid="qs-halt">Stop after this part</button>' : ''}</div>`;
     el.innerHTML = UI.page('Send to QuickBooks Desktop',
-      `<a class="btn" href="vaultbook-qb://link" data-testid="qs-open">Open the QuickBooks tool</a>
+      `<a class="btn" href="vaultbook-qb://link" data-testid="qs-open">Open the QuickBooks tool</a>${OB.qbtool.button()}
        <label class="btn" for="qs-result">Load snapshot or result file</label><input type="file" id="qs-result" accept=".json" hidden data-testid="qs-result">`,
       tabs(p, 'date') + `<div class="toolbar wrap">
         <label>Send <select id="qs-per" data-testid="qs-per">${PERIODS.map(([k, t]) => `<option value="${k}"${k === per ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
@@ -207,10 +207,10 @@
     const snap = OB.prefs.get(snapKey(b));
     let cmp = null, err = '';
     if (snap) { try { cmp = OB.qbsync.compare(b, snap); } catch (e) { err = e.message; } }
-    const head = `<label class="btn" for="qs-result">Load snapshot or result file</label><input type="file" id="qs-result" accept=".json" hidden data-testid="qs-result">`;
+    const head = `${OB.qbtool.button()}<label class="btn" for="qs-result">Load snapshot or result file</label><input type="file" id="qs-result" accept=".json" hidden data-testid="qs-result">`;
     if (!cmp) {
       el.innerHTML = UI.page('Send to QuickBooks Desktop', head, tabs(p, 'months') + `<div class="empty"><p><strong>Start by reading QuickBooks.</strong></p>
-        <p>On the PC with QuickBooks Desktop open, double-click <strong>VaultBook QuickBooks.cmd</strong> (in VaultBook's <code>tools</code> folder) and choose <strong>5 What QuickBooks has</strong>. It saves a snapshot file (nothing is written to QuickBooks). Then click <strong>Load snapshot or result file</strong> here and choose it.</p>
+        <p>On the PC with QuickBooks Desktop open, double-click <strong>VaultBook QuickBooks.cmd</strong> (Download the latest tool) and choose <strong>5 What QuickBooks has</strong>. It saves a snapshot file (nothing is written to QuickBooks). Then click <strong>Load snapshot or result file</strong> here and choose it.</p>
         <p class="muted small">The Months tab then shows, month by month, what QuickBooks already has and what is still only in VaultBook, so you send only the gap, in any order. ${err ? `<br><span class="warn-text">${esc(err)}</span>` : ''}Prefer to pick items yourself? Use the <a href="#/qbsend?tab=items">Items</a> tab.</p></div>`,
         'Records VaultBook transactions in QuickBooks Desktop. Nothing is written until you run the script and confirm.');
       bindResult(el, b); return;

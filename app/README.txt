@@ -100,6 +100,7 @@ js\                 Application code (plain JavaScript, no external libraries):
   close.js           Close the books: prepare, review, checklist, sign-off (1.46)
   qbupdate.js        Update QuickBooks to match VaultBook: edits, voids (1.47)
   qbmatch.js         Match QuickBooks: pair every entry of both books, list and fix the differences (1.87)
+  qbtool.js          The QuickBooks tool as one download; qbtool-src.js is generated from tools/VaultBook-QB.ps1 (1.89)
   paste.js           Paste entries: rows from Excel to transactions (1.48)
   ui-paste.js        Paste entries page: grid, repeat monthly, post (1.48)
   doccenter.js       Doc Center: inbox, reading, matching, missing, clean up, package (1.49)

@@ -45,10 +45,12 @@ param(
   [string]$From = '',
   [string]$To = '',
   [switch]$Yes,                         # answer Y to every question (unattended)
+  [switch]$Quiet,                       # InstallLink without the message (the downloaded tool does it by itself)
   [switch]$Linked,                      # started by the VaultBook link: the result goes back to VaultBook
   [string]$AppName = 'VaultBook Connector'
 )
 $ErrorActionPreference = 'Stop'
+$ToolVersion = '1.89'   # VaultBook reads this line too (js/qbtool.js); raise it with every change to this file
 if ($From -eq 'all') { $From = '' }   # the 32-bit relaunch passes "all" because empty arguments are dropped
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $lastDirFile = Join-Path $env:LOCALAPPDATA 'VaultBook\qb-last-folder.txt'
@@ -74,7 +76,7 @@ function Banner([string]$sub = '') {
   $w = W; $title = 'V A U L T B O O K   ' + $B.Dot + '   Q U I C K B O O K S   D E S K T O P   C O N N E C T O R'
   Line $B.TL ('' ) $B.TR $B.H
   if ($title.Length -gt $w - 4) { $title = 'VAULTBOOK ' + $B.Dot + ' QUICKBOOKS DESKTOP CONNECTOR' }
-  $t2 = 'Offline bridge between VaultBook and QuickBooks'
+  $t2 = 'Offline bridge between VaultBook and QuickBooks  -  version ' + $ToolVersion
   Row ((' ' * [Math]::Max(0, [int](($w - 2 - $title.Length) / 2) - 1)) + $title) 'Yellow'
   Row ((' ' * [Math]::Max(0, [int](($w - 2 - $t2.Length) / 2) - 1)) + $t2) 'Gray'
   Line $B.LT '' $B.RT $B.H
@@ -254,7 +256,7 @@ function RunLink() {
   $code = '{0:D6}' -f (Get-Random -Minimum 0 -Maximum 1000000)
   $dir = Join-Path $env:LOCALAPPDATA 'VaultBook\link'; New-Item -ItemType Directory -Force -Path $dir | Out-Null
   $l = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, $Port)
-  try { $l.Start() } catch { Box @("Port $Port is in use. Is the VaultBook link already open in another window?") 'White' 'DarkRed' 'PROBLEM'; return }
+  try { $l.Start() } catch { Box @("Port $Port is in use. The QuickBooks tool is already open in another window, maybe an older copy.", 'Close that window, then open this tool again.') 'White' 'DarkRed' 'PROBLEM'; return }
   Box @('VaultBook can now talk to this window (this computer only).', '', "LINK CODE:  $code", '',
         'In VaultBook, open QuickBooks Desktop > Match QuickBooks,', 'type this code and press Check everything.', '(The same code works on Send to QuickBooks and Update QuickBooks.)',
         'Keep QuickBooks open with the company file. Close this window to stop the link.') 'Black' 'Cyan' 'VAULTBOOK LINK'
@@ -267,7 +269,7 @@ function RunLink() {
       $hostH = "$($rq.headers['Host'])"
       if ($hostH -ne "127.0.0.1:$Port" -and $hostH -ne "localhost:$Port") { LinkReply $st 403 '{"ok":false,"error":"wrong host"}'; continue }
       if ($rq.method -eq 'OPTIONS') { LinkReply $st 204 ''; continue }
-      if ($rq.method -eq 'GET' -and $rq.path -eq '/hello') { LinkReply $st 200 ('{"ok":true,"app":"VaultBook QuickBooks","version":"1.87","port":' + $Port + '}'); continue }
+      if ($rq.method -eq 'GET' -and $rq.path -eq '/hello') { LinkReply $st 200 ('{"ok":true,"app":"VaultBook QuickBooks","version":"' + $ToolVersion + '","port":' + $Port + '}'); continue }
       if ($rq.method -ne 'POST' -or $rq.path -ne '/run') { LinkReply $st 404 '{"ok":false,"error":"not found"}'; continue }
       $j = $null; try { $j = $rq.body | ConvertFrom-Json } catch { }
       if (-not $j -or "$($j.code)" -ne $code) { Say '  A request came with the wrong link code: refused.' Yellow; LinkReply $st 403 '{"ok":false,"error":"wrong link code"}'; continue }
@@ -305,6 +307,7 @@ function InstallLink() {
   Set-ItemProperty -Path $k -Name 'URL Protocol' -Value ''
   New-Item -Path "$k\shell\open\command" -Force | Out-Null
   Set-ItemProperty -Path "$k\shell\open\command" -Name '(default)' -Value $cmd
+  if ($Quiet) { return }
   Box @('Installed for this Windows user (no admin rights used).', '', 'In VaultBook, "Open the QuickBooks tool" now opens this tool', 'in link mode; the browser asks once whether to open it.', '', 'If you move this folder, run 7 again.') 'White' 'DarkGreen' 'LINK INSTALLED'
 }
 
@@ -332,7 +335,7 @@ if (-not $Mode) {
 }
 if ($Mode -eq 'Match') { $Mode = 'Link' }   # the check runs in VaultBook over the same link
 $ModeName = @{ Remove = 'Removing what VaultBook sent'; Read = 'Reading QuickBooks'; Send = 'Sending to QuickBooks'; Cycle = 'Read - send - read'; Check = 'Checking a file (nothing written)'; Export = 'Exporting everything from QuickBooks'; Reports = 'Reports and ledgers from QuickBooks'; Link = 'Connected to VaultBook'; InstallLink = 'Installing the VaultBook link' }[$Mode]
-Banner $ModeName
+if (-not $Quiet) { Banner $ModeName }
 if ($Mode -eq 'InstallLink') { InstallLink; exit 0 }
 if ($Mode -eq 'Link') { RunLink; exit 0 }
 $CheckOnly = $Mode -eq 'Check'

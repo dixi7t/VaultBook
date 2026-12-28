@@ -728,3 +728,10 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Known failing before this change: reclass_pick_ui times out waiting for its row; it fails the same way on main 1.85.0 in this environment.
 - Status: PASS in automation; NEEDS VERIFICATION in the real Claude desktop app and with Chrome's real folder picker.
 - Next action: user installs the add-on on Windows and tries it on the demo company first.
+
+## 1.89.0 checkpoint (2026-12-28) — Download the QuickBooks tool from VaultBook
+- Branch `claude/project-thread-l79hj7` on main 1.88.0. User: "give option to download latest tool always"; they use the GitHub page and have no zip (DEC-067).
+- Files: `app/js/qbtool.js`, `app/js/qbtool-src.js` (generated) new; `app/tools/VaultBook-QB.ps1` (`$ToolVersion`, `-Quiet`), `app/tools/build-site.py`, ui-qbmatch, ui-qbupdate, ui-qbsend, ui-qbd, ui-palette, schema.js (1.89.0), index.src.html, rebuilt bundle and Claude add-on, CHANGELOG, USER_GUIDE.
+- Tests: Node 376/376 (new QT-01, QT-02); new `tests/dev/qbtool_ui.py` 13/13 (over http and offline; the save step run by PowerShell 7); batch flow run in Wine's cmd with PowerShell stubbed; qbmatch_e2e 16, qbd_ui 13, qbsend_ui 26, qbupdate_ui 13, qbfrom_ui 19, menubar_ui 17, vaultbook_ui 45, e2e 191; build --check OK.
+- Status: PASS in automation; NEEDS VERIFICATION on Windows (browser and SmartScreen prompts, registry step, PowerShell 5.1).
+- Next action: user downloads the tool from Match QuickBooks and runs Check everything.

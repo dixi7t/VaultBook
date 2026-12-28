@@ -1,6 +1,18 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.89.0  (2026-12-28)  Download the QuickBooks tool from VaultBook
+----------------------------------------------------------------
+  * New button "Download the latest tool" on Match QuickBooks, Update
+    QuickBooks, Send to QuickBooks and the QuickBooks Desktop page. It
+    works on the website and offline; no zip or tools folder is needed.
+  * It is one file, VaultBook QuickBooks.cmd. Open it once on the
+    QuickBooks computer: it replaces an older copy, and "Open the
+    QuickBooks tool" uses it from then on (this Windows user only, no
+    administrator rights).
+  * When the open tool is an older copy, Match QuickBooks says so and
+    offers the download right there. The tool shows its version.
+
 1.88.0  (2026-12-28)  Connect Claude to your books
 --------------------------------------------------
   * New page Company > Claude. It connects VaultBook to the Claude desktop
