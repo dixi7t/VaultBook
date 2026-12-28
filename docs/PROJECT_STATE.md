@@ -712,3 +712,10 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Status: PASS in automation.
 - Known limits: saved reports keep their saved dates. Doc Center, Close the books and Send to QuickBooks are work screens and keep their own dates.
 - Next action: none for this feature; user review.
+
+## 1.87.0 checkpoint (2026-12-28) — Match QuickBooks: one check, one button
+- Branch `claude/project-thread-l79hj7` on main 1.85.0 (1.86.0 is PR 28, not merged). User asked for an option where the connector finds what is missing or sits in another account and makes QuickBooks the same as VaultBook.
+- Change (DEC-065): new `app/js/qbmatch.js` (pairing, differences, edits, parts for the tool) and `app/js/ui-qbmatch.js` (#/qbd/match). `qbupdate.js` shares its helpers and finds a renamed account by number and type. `qbsend.js`: fixed assets get the right QuickBooks type. `VaultBook-QB.ps1`: menu 9, link action `show`, format `vaultbook-qb-match`, `paired`, company check, card/transfer/bank-account edits, voids by QuickBooks type, `unread` in the export. No data format change.
+- Tests: Node 367/367 (new QM-01..05); new `tests/dev/qbmatch_e2e.py` 16/16: the real PowerShell script in link mode (PowerShell 7 on Linux) against a stand-in that answers qbXML, writes checked against Intuit's qbXML 13 element order; qbd_ui 13, qbsend_ui 26, menubar_ui 17, vaultbook_ui 45, qbupdate_ui 13; e2e 191, no failures; build --check OK.
+- Status: PASS in automation; NEEDS VERIFICATION with real QuickBooks Desktop on Windows (PowerShell 5.1, closing date password, A/R and A/P names, reconciled entries).
+- Next action: user backs up QuickBooks, runs Match QuickBooks on a copy of a company file, and reports any "problems" lines.

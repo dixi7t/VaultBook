@@ -29,7 +29,7 @@
   /* ---- 1.38: bank transactions (checks and expenses, deposits, transfers, card charges and credits, journal entries) ---- */
   Q.BANK_TYPES = { check: 1, expense: 1, deposit: 1, transfer: 1, journal: 1, ccCredit: 1 };
   Q.BANK_LABEL = { check: 'Check', cardCharge: 'Card charge', cardCredit: 'Card credit', deposit: 'Deposit', transfer: 'Transfer', journal: 'Journal entry' };
-  var QB_ACC = { bank: 'Bank', ar: 'AccountsReceivable', oca: 'OtherCurrentAsset', fa: 'FixedAsset', oa: 'OtherAsset', ap: 'AccountsPayable', cc: 'CreditCard', ocl: 'OtherCurrentLiability', ltl: 'LongTermLiability',
+  var QB_ACC = { bank: 'Bank', ar: 'AccountsReceivable', oca: 'OtherCurrentAsset', fixed: 'FixedAsset', oa: 'OtherAsset', ap: 'AccountsPayable', cc: 'CreditCard', ocl: 'OtherCurrentLiability', ltl: 'LongTermLiability',
     equity: 'Equity', income: 'Income', cogs: 'CostOfGoodsSold', expense: 'Expense', oi: 'OtherIncome', oe: 'OtherExpense' };
   /** How a posted transaction goes to QuickBooks, from its splits (debit +, credit −):
    *  money out of one bank account → check; into one → deposit; one card account → card charge / credit; a transfer → transfer;

@@ -11,6 +11,7 @@
   UI.routes.qbd = (el, r) => {
     const b = UI.book;
     if (r && r.id === 'tieout') return tieOut(el, b);
+    if (r && r.id === 'match') return UI.qbMatch(el, b);
     if (r && r.id === 'update') return UI.qbUpdate(el, b);
     if (r && r.id === 'export') return exportAll(el, b);
     const full = OB.prefs.get('qbFull:' + b.company.id), snap = UI.qbSnapshot ? UI.qbSnapshot(b) : null;
@@ -28,6 +29,9 @@
       ['Balances tie', tie ? (tie.ok ? 'Yes' : 'No — see tie-out') : '—']];
     el.innerHTML = UI.page('QuickBooks Desktop', `${fileInput('qbd-any', 'Load a connector file…')}`, `
       <dl class="rr-glance qbd-glance" data-testid="qbd-glance">${glance.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+      <section class="card qu-step" data-testid="qbd-match-card"><h2>Match QuickBooks with VaultBook</h2>
+        <p>One check of every entry in both books: what QuickBooks is missing, what sits in another account, what has another amount or date, and what only QuickBooks has. Tick what to fix and the tool brings QuickBooks in line with VaultBook, then checks again.</p>
+        <div class="form-actions"><a class="btn primary" href="#/qbd/match" data-testid="qbd-match">Match QuickBooks</a></div></section>
       <div class="qbd-steps">
       ${step(1, 'Import everything from QuickBooks', `<p>Bring a client's QuickBooks file into VaultBook: chart of accounts, customers, vendors, items, classes, terms and every transaction with its lines, payments applied to the right invoices, and each QuickBooks id kept.</p>
           <ol class="qbd-how"><li>On the QuickBooks PC run <strong>VaultBook QuickBooks.cmd</strong> › <strong>2 QuickBooks -> VaultBook</strong> and choose a folder.</li><li>Here, choose the <code>VaultBook-QB-full-….json</code> it saved. You get a preview first; nothing is posted until you press Import.</li></ol>
@@ -61,7 +65,8 @@
             <tr><td>5</td><td>What QuickBooks has</td><td>Snapshot for step 2. Writes nothing.</td></tr>
             <tr><td>6</td><td>Reports to Excel</td><td>A bank or any account's ledger, general ledger, transaction list, P&amp;L, Balance Sheet, Trial Balance, open invoices, unpaid bills, for any dates, as an Excel-ready .csv. Writes nothing; VaultBook is not needed.</td></tr>
             <tr><td>7</td><td>Set up one-click open</td><td>One time, no admin rights: lets <strong>Open the QuickBooks tool</strong> in VaultBook start the tool.</td></tr>
-            <tr><td>8</td><td>Remove what VaultBook sent</td><td>For the dates you choose, deletes from QuickBooks only the entries this tool recorded (they carry [VB:…] in the memo). Lists them first and asks you to type DELETE. Back up QuickBooks first. Load the record it saves here, and those entries can be sent again.</td></tr></tbody></table>
+            <tr><td>8</td><td>Remove what VaultBook sent</td><td>For the dates you choose, deletes from QuickBooks only the entries this tool recorded (they carry [VB:…] in the memo). Lists them first and asks you to type DELETE. Back up QuickBooks first. Load the record it saves here, and those entries can be sent again.</td></tr>
+            <tr><td>9</td><td>Match with VaultBook</td><td>Opens the link for <a href="#/qbd/match">Match QuickBooks</a> and shows the differences VaultBook finds in its window too. Writes only what you tick, after it asks.</td></tr></tbody></table>
           <p class="muted small">Before sending, choose <strong>Window › Close All</strong> in QuickBooks: open reports and registers recalculate after every entry and can make QuickBooks stop.</p>
           <p class="muted small">First time: open the company file as Admin in single-user mode; when QuickBooks asks, allow "VaultBook Connector" (Yes, always). Windows administrator rights are not needed. The connector never searches for files; it always asks.</p></section>
         <section class="card"><h2>Other ways</h2><ul class="report-links">

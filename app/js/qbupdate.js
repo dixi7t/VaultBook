@@ -26,14 +26,17 @@
 
   /** VaultBook account → QuickBooks full name; notes the accounts QuickBooks still needs. */
   function accountNamer(book, full, need) {
-    var qb = {}, leaf = {};
-    arr((full.lists || {}).Account).forEach(function (a) { var n = name(a); if (!n) return; qb[n.toLowerCase()] = n; var l = n.split(':').pop().toLowerCase(); (leaf[l] = leaf[l] || []).push(n); });
+    var qb = {}, leaf = {}, byNo = {}, taken = {};
+    arr((full.lists || {}).Account).forEach(function (a) { var n = name(a); if (!n) return; qb[n.toLowerCase()] = n; var l = n.split(':').pop().toLowerCase(); (leaf[l] = leaf[l] || []).push(n); var no = txt(a.AccountNumber); if (no) byNo[no + '|' + txt(a.AccountType)] = n; });
     var memo = {};
     function path(a) { var p = [], seen = {}; while (a && !seen[a.id]) { seen[a.id] = 1; p.unshift(a.name); a = a.parentId ? book.accById[a.parentId] : null; } return p.join(':'); }
+    book.accounts.forEach(function (a) { taken[path(a).toLowerCase()] = 1; });
     return function qbName(id) {
       if (memo[id] !== undefined) return memo[id];
       var a = book.accById[id]; if (!a) return (memo[id] = '');
       var p = path(a), hit = qb[p.toLowerCase()] || ((leaf[a.name.toLowerCase()] || []).length === 1 ? leaf[a.name.toLowerCase()][0] : '');
+      // renamed in VaultBook: the same number and type, unless another VaultBook account has that QuickBooks name (1.87)
+      if (!hit && a.number) { var nn = byNo[a.number + '|' + QBTYPE[a.type]]; if (nn && !taken[nn.toLowerCase()]) hit = nn; }
       if (!hit) { var par = a.parentId ? qbName(a.parentId) : ''; hit = par ? par + ':' + a.name : a.name; need[hit] = QBTYPE[a.type] || 'Expense'; }
       return (memo[id] = hit);
     };
@@ -41,7 +44,7 @@
 
   function qbLines(kind, q) {
     if (kind === 'check') return arr(q.ExpenseLineRet).map(function (l) { return { lineId: txt(l.TxnLineID), account: name(l.AccountRef), amount: cents(l.Amount), memo: clean(l.Memo), name: name(l.CustomerRef) }; });
-    if (kind === 'deposit') return arr(q.DepositLineRet).map(function (l) { return { lineId: txt(l.TxnLineID), account: name(l.AccountRef), amount: cents(l.Amount), memo: clean(l.Memo), name: name(l.EntityRef) }; });
+    if (kind === 'deposit') return arr(q.DepositLineRet).map(function (l) { return { lineId: txt(l.TxnLineID), account: name(l.AccountRef), amount: cents(l.Amount), memo: clean(l.Memo), name: name(l.EntityRef), payment: !!(txt(l.PaymentTxnID) || txt(l.TxnID)) }; });
     var out = [];
     arr(q.JournalDebitLine).forEach(function (l) { out.push({ lineId: txt(l.TxnLineID), side: 'Debit', account: name(l.AccountRef), amount: cents(l.Amount), memo: clean(l.Memo), name: name(l.EntityRef) }); });
     arr(q.JournalCreditLine).forEach(function (l) { out.push({ lineId: txt(l.TxnLineID), side: 'Credit', account: name(l.AccountRef), amount: cents(l.Amount), memo: clean(l.Memo), name: name(l.EntityRef) }); });
@@ -75,6 +78,9 @@
       return e;
     });
   }
+
+  // shared with js/qbmatch.js
+  QU.arr = arr; QU.txt = txt; QU.name = name; QU.cents = cents; QU.money = money; QU.clean = clean; QU.QBTYPE = QBTYPE; QU.accountNamer = accountNamer; QU.qbLines = qbLines;
 
   QU.plan = function (book, full) {
     if (!full || full.format !== 'vaultbook-qb-full') throw new Error('Choose the full QuickBooks export (connector: Export everything).');

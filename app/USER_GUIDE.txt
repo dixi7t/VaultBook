@@ -566,6 +566,19 @@ EXCEL AND CSV BANK FILES (1.47.1)
 - Card accounts: Reverse signs is on when charges show as positive.
 - Continue, then compare Money in and Money out with the statement.
 
+MATCH QUICKBOOKS WITH VAULTBOOK (1.87)
+- Back up the QuickBooks file (File > Back Up Company) and open it.
+- QuickBooks Desktop > Match QuickBooks > Open the QuickBooks tool (or run VaultBook QuickBooks.cmd > 9 Match with
+  VaultBook). Type its link code, choose the dates, press Check everything. Nothing is written while checking.
+- The tabs list what QuickBooks is missing, what sits in another account, other amounts or dates, voids, entries only
+  QuickBooks has, and differences in number, payee or memo. "Accounts that differ" shows each account in both books.
+- Make QuickBooks the same fixes all of it, including voiding entries VaultBook does not have. Fix only the ticked does
+  your choice. Answer Y/N in the tool's window. VaultBook then checks again and says what is left, if anything.
+- "Probably the same entry" means no number or payee confirms it: tick it, or press Not the same.
+- "By hand" entries cannot be changed from outside (item lines, received payments in a deposit, bills, QuickBooks-only
+  transfers and customer payments): change them in QuickBooks.
+- QuickBooks on another computer: load its full export, then Download the fix file and run 3 VaultBook -> QuickBooks.
+
 UPDATE QUICKBOOKS TO MATCH VAULTBOOK (1.47)
 - QuickBooks Desktop > Update QuickBooks. Back up the QuickBooks file.
 - On the QuickBooks PC open the tool (Open the QuickBooks tool, or
