@@ -625,6 +625,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: new page; no schema change (DATA_VERSION 8). Release steps now include `python3 app/tools/build-mcpb.py` before `build-site.py`.
 - Verification needed: install in the real Claude desktop app on Windows; choose the folder in real Chrome.
 
+### DEC-067 — VaultBook carries the QuickBooks tool and hands it out as one file
+- Date: 2026-12-28
+- Status: Accepted
+- Context: the user runs VaultBook from GitHub Pages, has no tools folder, and an old tool stayed registered for "Open the QuickBooks tool".
+- Decision: `build-site.py` writes `js/qbtool-src.js` from `tools/VaultBook-QB.ps1`; `js/qbtool.js` wraps it in one .cmd that installs to %LOCALAPPDATA%\VaultBook\tool, registers vaultbook-qb:// for the user, then shows the menu. `$ToolVersion` in the script is the only version number; raise it with every change to the script.
+- Alternatives considered: a link to the file in tools/ (rejected: two files, and does not work from a folder or offline); the page updating the tool over the link (rejected: a web page could then replace code on the computer).
+- Risks: browsers and Windows may warn about a downloaded .cmd; about 100 KB more in the bundle.
+- Impact on requirements/tasks: none on data or schema.
+- Verification needed: open the download on real Windows.
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded

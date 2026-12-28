@@ -38,7 +38,8 @@
   /** Ask the tool for everything QuickBooks has, then compare. */
   function check(b) {
     return UI.qbLink('/hello').then((h) => {
-      if (!(parseFloat(h.version) >= M.VERSION)) throw new Error('This copy of the QuickBooks tool is older than this version of VaultBook. Copy the tools folder of this version to the QuickBooks computer and open it again.');
+      mt.oldTool = !(parseFloat(h.version) >= parseFloat(OB.qbtool.VERSION));
+      if (!(parseFloat(h.version) >= M.VERSION)) throw new Error('The QuickBooks tool that is open is an older copy and cannot do this check.');
       return UI.qbLink('/run', { code: mt.code, action: 'export' });
     }).then((d) => {
       if (d.format !== 'vaultbook-qb-full') throw new Error(d.error || 'The tool did not send a QuickBooks export.');
@@ -98,7 +99,7 @@
     const sums = c ? [pl((a) => a.vb), pl((a) => a.qb), pl((a) => after[a.key])] : [];
     const accRow = (label, v, k, f, cls) => `<tr class="${cls || ''}"><td>${label}</td><td class="num">${UI.money(v)}</td><td class="num">${UI.money(k)}</td><td class="num">${UI.money(v - k)}</td><td class="num${v - f ? ' warn-text' : ''}">${UI.money(v - f)}</td></tr>`;
 
-    el.innerHTML = UI.page('Match QuickBooks', `<a class="btn" href="vaultbook-qb://link" data-testid="qm-open">Open the QuickBooks tool</a>
+    el.innerHTML = UI.page('Match QuickBooks', `<a class="btn" href="vaultbook-qb://link" data-testid="qm-open">Open the QuickBooks tool</a>${OB.qbtool.button()}
         <label class="btn" for="qm-file">Load a QuickBooks export…</label><input type="file" id="qm-file" accept=".json,.JSON" hidden data-testid="qm-file">`,
       `<section class="card qu-step"><div class="toolbar wrap">
           <label>From <input type="date" id="qm-from" data-testid="qm-from" value="${esc(mt.from)}"></label><label>To <input type="date" id="qm-to" data-testid="qm-to" value="${esc(mt.to)}"></label>
@@ -106,8 +107,10 @@
           <button class="btn primary" id="qm-check" data-testid="qm-check" ${busy ? 'disabled' : ''}>Check everything</button></div>
         ${mt.full ? `<p class="muted small" data-testid="qm-source">QuickBooks company <strong>${esc(c ? c.company : '')}</strong>, read ${esc(when(mt.full.at))} (${esc(mt.source)}).${c && c.outside ? ` ${n0(c.outside)} VaultBook entries are outside the dates of this export and were not checked.` : ''}</p>`
           : `<ol class="qbd-how"><li>Open the company file in QuickBooks Desktop, then <strong>Open the QuickBooks tool</strong> (or run VaultBook QuickBooks.cmd › <strong>9 Match with VaultBook</strong>).</li><li>Type the link code it shows and press <strong>Check everything</strong>. Nothing is written while checking.</li></ol>
+             <p class="muted small">First time on this computer, or the button does nothing? Press <strong>Download the latest tool</strong> and open the file once.</p>
              <p class="muted small">QuickBooks is on another computer? Run VaultBook QuickBooks.cmd › <strong>2 QuickBooks -> VaultBook</strong> there and load the file it saves.</p>`}
-        ${mt.err ? `<p class="warn-text" role="alert" data-testid="qm-err">${esc(mt.err)}</p>` : ''}</section>
+        ${mt.err ? `<p class="warn-text" role="alert" data-testid="qm-err">${esc(mt.err)}</p>` : ''}
+        ${mt.oldTool ? `<div class="banner warn" data-testid="qm-oldtool"><span>A newer QuickBooks tool is ready. ${OB.qbtool.HOW}</span><div class="form-actions">${OB.qbtool.button('primary')}</div></div>` : ''}</section>
       ${run ? `<div class="banner ${busy ? 'info' : run.state === 'done' && !run.prob.length ? 'ok' : 'warn'} qs-run" role="status" data-testid="qm-run"><span>${RUN[run.state](run)}</span>${run.state === 'running' ? '<button class="btn small" id="qm-halt">Stop after this part</button>' : ''}</div>
         ${run.prob.length ? `<ul class="small" data-testid="qm-problems">${run.prob.slice(0, 50).map((x) => `<li>${esc(x.label)}: ${esc(x.details)}</li>`).join('')}</ul>` : ''}` : ''}
       ${c && !c.sameCompany ? `<div class="banner danger" data-testid="qm-wrongco"><label class="check"><input type="checkbox" id="qm-okco" ${mt.okCo ? 'checked' : ''}> QuickBooks has “${esc(c.company)}” open, but this company is “${esc(b.company.name)}”. Tick only if they are the same business.</label></div>` : ''}

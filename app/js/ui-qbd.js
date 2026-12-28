@@ -27,7 +27,7 @@
       ['Only in VaultBook', cmp ? String(cmp.missing.length) : '—'],
       ['Problems to fix', String(nProb)],
       ['Balances tie', tie ? (tie.ok ? 'Yes' : 'No — see tie-out') : '—']];
-    el.innerHTML = UI.page('QuickBooks Desktop', `${fileInput('qbd-any', 'Load a connector file…')}`, `
+    el.innerHTML = UI.page('QuickBooks Desktop', `${OB.qbtool.button()}${fileInput('qbd-any', 'Load a connector file…')}`, `
       <dl class="rr-glance qbd-glance" data-testid="qbd-glance">${glance.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
       <section class="card qu-step" data-testid="qbd-match-card"><h2>Match QuickBooks with VaultBook</h2>
         <p>One check of every entry in both books: what QuickBooks is missing, what sits in another account, what has another amount or date, and what only QuickBooks has. Tick what to fix and the tool brings QuickBooks in line with VaultBook, then checks again.</p>
@@ -56,7 +56,8 @@
           <li><a href="#/qbsend?tab=items&status=sent"><strong>Sent to QuickBooks</strong><span>Every invoice and payment recorded or found in QuickBooks, with its QuickBooks id.</span></a></li>
           <li><a href="#/qbsend?tab=items&status=problem"><strong>Problems</strong><span>What the connector could not record, with the reason.</span></a></li></ul></section>
         <section class="card"><h2>The connector</h2>
-          <p>One file in VaultBook's <code>tools</code> folder: <strong>VaultBook QuickBooks.cmd</strong>. Copy the folder to the PC with QuickBooks Desktop once and double-click it there.</p>
+          <p>One file, version ${esc(OB.qbtool.VERSION)}: <strong>VaultBook QuickBooks.cmd</strong>. Download it here; it always belongs to this version of VaultBook. ${OB.qbtool.HOW}</p>
+          <div class="form-actions">${OB.qbtool.button('primary')}</div>
           <table class="data compact qbd-menu"><tbody>
             <tr><td>1</td><td>Connect to VaultBook</td><td>VaultBook talks to the tool directly on this computer (link code shown in its window): it sends entries and updates and reads QuickBooks without moving files.</td></tr>
             <tr><td>2</td><td>QuickBooks -> VaultBook</td><td>Full export for step 1. Writes nothing.</td></tr>
@@ -64,7 +65,7 @@
             <tr><td>4</td><td>Preview a VaultBook file</td><td>Shows the plan. Writes nothing.</td></tr>
             <tr><td>5</td><td>What QuickBooks has</td><td>Snapshot for step 2. Writes nothing.</td></tr>
             <tr><td>6</td><td>Reports to Excel</td><td>A bank or any account's ledger, general ledger, transaction list, P&amp;L, Balance Sheet, Trial Balance, open invoices, unpaid bills, for any dates, as an Excel-ready .csv. Writes nothing; VaultBook is not needed.</td></tr>
-            <tr><td>7</td><td>Set up one-click open</td><td>One time, no admin rights: lets <strong>Open the QuickBooks tool</strong> in VaultBook start the tool.</td></tr>
+            <tr><td>7</td><td>Set up one-click open</td><td>One time, no admin rights: lets <strong>Open the QuickBooks tool</strong> in VaultBook start the tool. The downloaded tool does this by itself.</td></tr>
             <tr><td>8</td><td>Remove what VaultBook sent</td><td>For the dates you choose, deletes from QuickBooks only the entries this tool recorded (they carry [VB:…] in the memo). Lists them first and asks you to type DELETE. Back up QuickBooks first. Load the record it saves here, and those entries can be sent again.</td></tr>
             <tr><td>9</td><td>Match with VaultBook</td><td>Opens the link for <a href="#/qbd/match">Match QuickBooks</a> and shows the differences VaultBook finds in its window too. Writes only what you tick, after it asks.</td></tr></tbody></table>
           <p class="muted small">Before sending, choose <strong>Window › Close All</strong> in QuickBooks: open reports and registers recalculate after every entry and can make QuickBooks stop.</p>
