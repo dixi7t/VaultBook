@@ -577,5 +577,8 @@ Next: the user loads the demo company from the start screen (Alt+L) and reviews 
 ### 2026-12-22 — PERIOD — Every report opens on the current period (1.85.0)
 - One rule in `ui-tally.js` (DEC-064): new reports or shortcuts must take their default dates from `UI.defaultRange` / `UI.defaultYear` / `UI.periodHref`. Alt+F2 is company-wide, F2 is one report. Regression check: `app/tests/dev/period_ui.py`. Details in `docs/PROJECT_STATE.md` "1.85.0 checkpoint".
 
-### 2026-12-23 — AI — Connect Claude (1.86.0)
-- `js/claude.js` (rules, shared by app and server), `ui-claude.js` (`#/claude`), `tools/claude-mcp` (server). After changing any engine or report file run `python3 app/tools/build-mcpb.py`, then `build-site.py`. New report files must be listed in `tools/claude-mcp/server/engine.js`. Regression checks: Node AI-01..07, `node app/tests/dev/claude_ui.js`. Details in `docs/PROJECT_STATE.md` "1.86.0 checkpoint".
+### 2026-12-28 — MATCH — Match QuickBooks: one check, one button (1.87.0)
+- `app/js/qbmatch.js` (DEC-065) pairs every entry of both books; `ui-qbmatch.js` shows and sends the fixes; the tool needs link version 1.87. PowerShell can be run here: PowerShell 7 from packages.microsoft.com and `app/tests/dev/qbmatch_e2e.py`, which runs the real script against a qbXML stand-in. Not yet run with real QuickBooks. Details in `docs/PROJECT_STATE.md` "1.87.0 checkpoint".
+
+### 2026-12-23 — AI — Connect Claude (1.88.0)
+- `js/claude.js` (rules, shared by app and server), `ui-claude.js` (`#/claude`), `tools/claude-mcp` (server). After changing any engine or report file run `python3 app/tools/build-mcpb.py`, then `build-site.py`. New report files must be listed in `tools/claude-mcp/server/engine.js`. Regression checks: Node AI-01..07, `node app/tests/dev/claude_ui.js`. Details in `docs/PROJECT_STATE.md` "1.88.0 checkpoint".

@@ -2530,6 +2530,9 @@ main#main, #main { background: var(--surface); }
 .qu-step { padding: .8rem 1rem; margin: 0 0 .75rem; }
 .qu-step h2 { margin: 0 0 .5rem; font-size: 1.05rem; }
 .qu-step h3 { margin: .2rem 0 .3rem; font-size: .95rem; }
+.qm-tabs { flex-wrap: wrap; margin: 0 0 .75rem; }
+.qm-tabs b { margin-left: .3rem; font-variant-numeric: tabular-nums; }
+.qm-hint { flex: 1 1 24rem; margin: 0; }
 .qu-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; }
 /* ---------- Close the books (1.46) ---------- */
 .cl-period { margin: 0 0 .5rem; }

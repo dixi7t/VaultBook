@@ -1,7 +1,7 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
-1.86.0  (2026-12-23)  Connect Claude to your books
+1.88.0  (2026-12-28)  Connect Claude to your books
 --------------------------------------------------
   * New page Company > Claude. It connects VaultBook to the Claude desktop
     app (Windows or Mac) through a small add-on you download there.
@@ -17,6 +17,29 @@ VaultBook (formerly OfflineBooks US) — Changelog
   * Attached files, the logo and full customer and vendor tax IDs are left
     out of the shared copy. Password-protected companies stay encrypted.
   * Needs Chrome or Edge on a computer. No data format change.
+
+1.87.0  (2026-12-28)  Match QuickBooks: one check, one button
+--------------------------------------------------------------
+  * New: QuickBooks Desktop > Match QuickBooks. Type the link code, press Check
+    everything, and VaultBook compares every entry in both books for the dates
+    you choose: missing in QuickBooks, in another account, different amount,
+    different date, voided in VaultBook, only in QuickBooks, and entries whose
+    number, payee or memo differs. Checking writes nothing.
+  * Accounts that differ: each account in VaultBook and in QuickBooks, the
+    difference, and what is left after the ticked fixes.
+  * Make QuickBooks the same fixes every difference in one go; Fix only the
+    ticked does the ones you choose. The tool asks Y/N before it writes and
+    separately before it voids; then VaultBook checks again by itself.
+  * Works for companies imported from a .qbw file, whose entries carry no id
+    QuickBooks knows: entries are paired by date, account and amount.
+  * QuickBooks tool: menu 9 Match with VaultBook; it shows the differences in
+    its window, can change card charges, card credits, transfers and the bank
+    account of an entry, refuses a file made for another company, and says
+    when QuickBooks did not answer instead of leaving entries out silently.
+    Copy the tools folder of this version to the QuickBooks computer.
+  * Fixed: two equal entries on one day could stop the second from being sent;
+    a fixed asset account was created in QuickBooks as an expense account.
+    No data format change.
 
 1.85.0  (2026-12-22)  Every report opens on the current period
 --------------------------------------------------------------

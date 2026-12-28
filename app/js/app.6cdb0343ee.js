@@ -420,7 +420,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.86.0';
+  S.APP_VERSION = '1.88.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -5854,7 +5854,7 @@
   /* ---- 1.38: bank transactions (checks and expenses, deposits, transfers, card charges and credits, journal entries) ---- */
   Q.BANK_TYPES = { check: 1, expense: 1, deposit: 1, transfer: 1, journal: 1, ccCredit: 1 };
   Q.BANK_LABEL = { check: 'Check', cardCharge: 'Card charge', cardCredit: 'Card credit', deposit: 'Deposit', transfer: 'Transfer', journal: 'Journal entry' };
-  var QB_ACC = { bank: 'Bank', ar: 'AccountsReceivable', oca: 'OtherCurrentAsset', fa: 'FixedAsset', oa: 'OtherAsset', ap: 'AccountsPayable', cc: 'CreditCard', ocl: 'OtherCurrentLiability', ltl: 'LongTermLiability',
+  var QB_ACC = { bank: 'Bank', ar: 'AccountsReceivable', oca: 'OtherCurrentAsset', fixed: 'FixedAsset', oa: 'OtherAsset', ap: 'AccountsPayable', cc: 'CreditCard', ocl: 'OtherCurrentLiability', ltl: 'LongTermLiability',
     equity: 'Equity', income: 'Income', cogs: 'CostOfGoodsSold', expense: 'Expense', oi: 'OtherIncome', oe: 'OtherExpense' };
   /** How a posted transaction goes to QuickBooks, from its splits (debit +, credit −):
    *  money out of one bank account → check; into one → deposit; one card account → card charge / credit; a transfer → transfer;
@@ -6689,14 +6689,17 @@
 
   /** VaultBook account → QuickBooks full name; notes the accounts QuickBooks still needs. */
   function accountNamer(book, full, need) {
-    var qb = {}, leaf = {};
-    arr((full.lists || {}).Account).forEach(function (a) { var n = name(a); if (!n) return; qb[n.toLowerCase()] = n; var l = n.split(':').pop().toLowerCase(); (leaf[l] = leaf[l] || []).push(n); });
+    var qb = {}, leaf = {}, byNo = {}, taken = {};
+    arr((full.lists || {}).Account).forEach(function (a) { var n = name(a); if (!n) return; qb[n.toLowerCase()] = n; var l = n.split(':').pop().toLowerCase(); (leaf[l] = leaf[l] || []).push(n); var no = txt(a.AccountNumber); if (no) byNo[no + '|' + txt(a.AccountType)] = n; });
     var memo = {};
     function path(a) { var p = [], seen = {}; while (a && !seen[a.id]) { seen[a.id] = 1; p.unshift(a.name); a = a.parentId ? book.accById[a.parentId] : null; } return p.join(':'); }
+    book.accounts.forEach(function (a) { taken[path(a).toLowerCase()] = 1; });
     return function qbName(id) {
       if (memo[id] !== undefined) return memo[id];
       var a = book.accById[id]; if (!a) return (memo[id] = '');
       var p = path(a), hit = qb[p.toLowerCase()] || ((leaf[a.name.toLowerCase()] || []).length === 1 ? leaf[a.name.toLowerCase()][0] : '');
+      // renamed in VaultBook: the same number and type, unless another VaultBook account has that QuickBooks name (1.87)
+      if (!hit && a.number) { var nn = byNo[a.number + '|' + QBTYPE[a.type]]; if (nn && !taken[nn.toLowerCase()]) hit = nn; }
       if (!hit) { var par = a.parentId ? qbName(a.parentId) : ''; hit = par ? par + ':' + a.name : a.name; need[hit] = QBTYPE[a.type] || 'Expense'; }
       return (memo[id] = hit);
     };
@@ -6704,7 +6707,7 @@
 
   function qbLines(kind, q) {
     if (kind === 'check') return arr(q.ExpenseLineRet).map(function (l) { return { lineId: txt(l.TxnLineID), account: name(l.AccountRef), amount: cents(l.Amount), memo: clean(l.Memo), name: name(l.CustomerRef) }; });
-    if (kind === 'deposit') return arr(q.DepositLineRet).map(function (l) { return { lineId: txt(l.TxnLineID), account: name(l.AccountRef), amount: cents(l.Amount), memo: clean(l.Memo), name: name(l.EntityRef) }; });
+    if (kind === 'deposit') return arr(q.DepositLineRet).map(function (l) { return { lineId: txt(l.TxnLineID), account: name(l.AccountRef), amount: cents(l.Amount), memo: clean(l.Memo), name: name(l.EntityRef), payment: !!(txt(l.PaymentTxnID) || txt(l.TxnID)) }; });
     var out = [];
     arr(q.JournalDebitLine).forEach(function (l) { out.push({ lineId: txt(l.TxnLineID), side: 'Debit', account: name(l.AccountRef), amount: cents(l.Amount), memo: clean(l.Memo), name: name(l.EntityRef) }); });
     arr(q.JournalCreditLine).forEach(function (l) { out.push({ lineId: txt(l.TxnLineID), side: 'Credit', account: name(l.AccountRef), amount: cents(l.Amount), memo: clean(l.Memo), name: name(l.EntityRef) }); });
@@ -6738,6 +6741,9 @@
       return e;
     });
   }
+
+  // shared with js/qbmatch.js
+  QU.arr = arr; QU.txt = txt; QU.name = name; QU.cents = cents; QU.money = money; QU.clean = clean; QU.QBTYPE = QBTYPE; QU.accountNamer = accountNamer; QU.qbLines = qbLines;
 
   QU.plan = function (book, full) {
     if (!full || full.format !== 'vaultbook-qb-full') throw new Error('Choose the full QuickBooks export (connector: Export everything).');
@@ -6783,6 +6789,295 @@
   /** JSON with every character outside plain ASCII escaped (\uXXXX). */
   QU.toText = function (batch) { return JSON.stringify(batch, null, 1).replace(/[\u007f-￿]/g, function (c) { return '\\u' + ('0000' + c.charCodeAt(0).toString(16)).slice(-4); }); };
 })(typeof window !== 'undefined' ? window : global);
+
+;
+/* == js/qbmatch.js == */
+/* VaultBook — Match QuickBooks Desktop with VaultBook (1.87).
+ * Compares every posted entry in VaultBook with every entry in a full QuickBooks export (connector link or file) and says
+ * which entries QuickBooks is missing, which sit in another account, which have another amount or date, and which only
+ * QuickBooks has. VaultBook is the side that is right; the fixes bring QuickBooks to it.
+ *
+ * Entries are paired one to one, the surest way first:
+ *   1 by id        the [VB:id] mark the connector writes, the QuickBooks id kept when it was sent or imported
+ *   2 identical    same date and the same accounts and amounts
+ *   3 same money   same date, same bank or card, same amount; the other side is in another account  (moved)
+ *   4 same total   same date and total, another bank or a journal entry with a line or number in common  (moved)
+ *   5 other date   same accounts and amounts within 10 days
+ *   6 other amount same date and bank, and the same check number or payee
+ * 4–6 are "sure" only when a number or payee agrees too and nothing else fits; otherwise the row waits for the user.
+ * A company imported from a .qbw keeps QuickBooks' record number ("QBW 4"), not the id QuickBooks answers with, so those
+ * companies are paired by content (2–6).
+ *
+ * OB.qbmatch.compare(book, full, { from, to, reject }) → { rows, accounts, counts, matched, outside, company, sameCompany, at }
+ *   row: { id, cat: missing|moved|amount|date|details|void|extra, t, q, sure, on (ticked at first), label, date, amount,
+ *          what: [text], fix: add|edit|void|'' , why (when there is no fix), edit, vbNet, qbNet }
+ *   accounts: [{ key, name, type, vb, qb }] activity in the period, debit +
+ * OB.qbmatch.after(cmp, picked) → { key: QuickBooks activity once the picked rows are fixed }
+ * OB.qbmatch.batches(book, cmp, picked) → the parts the connector applies (format vaultbook-qb-match), voids last
+ * Nothing here writes to VaultBook or QuickBooks. */
+(function (root) {
+  'use strict';
+  var OB = root.OB, U = OB.util, M = OB.qbmatch = {};
+  var QU = OB.qbupdate, arr = QU.arr, txt = QU.txt, name = QU.name, cents = QU.cents, money = QU.money, clean = QU.clean;
+  M.VERSION = 1.87;                 // the connector version that understands these files
+  M.CHUNK = 25;
+  M.CATS = [['missing', 'Missing in QuickBooks'], ['moved', 'In another account'], ['amount', 'Different amount'], ['date', 'Different date'],
+    ['void', 'Voided in VaultBook'], ['extra', 'Only in QuickBooks'], ['details', 'Number, payee or memo']];
+  var KIND = { Check: 'check', CreditCardCharge: 'cardCharge', CreditCardCredit: 'cardCredit', Deposit: 'deposit', Transfer: 'transfer', JournalEntry: 'journal' };
+  var LABEL = { Check: 'Check', CreditCardCharge: 'Card charge', CreditCardCredit: 'Card credit', Deposit: 'Deposit', Transfer: 'Transfer', JournalEntry: 'Journal entry', Invoice: 'Invoice', SalesReceipt: 'Sales receipt',
+    CreditMemo: 'Credit memo', ReceivePayment: 'Customer payment', ARRefundCreditCard: 'Customer refund', Bill: 'Bill', VendorCredit: 'Vendor credit', BillPaymentCheck: 'Bill payment', BillPaymentCreditCard: 'Bill payment (card)', SalesTaxPaymentCheck: 'Sales tax payment' };
+  // the types QuickBooks can void through its SDK (not customer payments, transfers or sales tax payments)
+  var VOIDABLE = { Check: 1, CreditCardCharge: 1, CreditCardCredit: 1, Deposit: 1, JournalEntry: 1, Invoice: 1, SalesReceipt: 1, CreditMemo: 1, Bill: 1, VendorCredit: 1, BillPaymentCheck: 1, BillPaymentCreditCard: 1, ARRefundCreditCard: 1 };
+  var low = function (s) { return String(s || '').trim().toLowerCase(); };
+  var bare = function (s) { return low(s).replace(/\(.*?\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim(); };
+  var netText = function (net) { return Object.keys(net).filter(function (k) { return net[k]; }).sort().map(function (k) { return k + '=' + net[k]; }).join('|'); };
+  var total = function (net) { var s = 0; Object.keys(net).forEach(function (k) { if (net[k] > 0) s += net[k]; }); return s; };
+
+  M.compare = function (book, full, opts) {
+    opts = opts || {};
+    // an export with a hole in it would make entries look missing, and they would be recorded twice
+    var hole = arr(full && full.unread).filter(function (k) { return k === 'Account' || KIND[k] || k === 'Invoice' || k === 'ReceivePayment' || k === 'Bill' || k === 'BillPaymentCheck'; });
+    if (full && full.format === 'vaultbook-qb-full' && !hole.length && !arr((full.lists || {}).Account).length) hole = ['Account'];
+    if (hole.length) throw new Error('The tool could not read everything from QuickBooks (' + hole.map(function (k) { return k === 'Account' ? 'accounts' : (LABEL[k] || k).toLowerCase() + 's'; }).join(', ') + '), so nothing was compared. Close other windows in QuickBooks (Window › Close All) and check again.');
+    var model = OB.qbfull.toModel(full), need = {}, qbName = QU.accountNamer(book, full, need), reject = opts.reject || {};
+    var from = opts.from || '0000-01-01', to = opts.to || '9999-12-31', first = full.from || '0000-01-01', last = full.to || '9999-12-31';
+    var inside = function (d) { return d >= from && d <= to; };
+    var names = {}, types = {}, isMoney = {};   // account key (QuickBooks name, lower case) → shown name, VaultBook type
+    var QBT = {}; Object.keys(QU.QBTYPE).forEach(function (k) { QBT[QU.QBTYPE[k]] = k; });
+    arr((full.lists || {}).Account).forEach(function (a) { var n = name(a), k = low(n); if (!k) return; names[k] = n; types[k] = QBT[txt(a.AccountType)] || ''; if (types[k] === 'bank' || types[k] === 'cc') isMoney[k] = 1; });
+    var keyOf = {};
+    var vbKey = function (id) { if (keyOf[id]) return keyOf[id]; var n = qbName(id), k = low(n), a = book.accById[id]; if (!names[k]) { names[k] = n; types[k] = a ? a.type : ''; if (a && (a.type === 'bank' || a.type === 'cc')) isMoney[k] = 1; } return (keyOf[id] = k); };
+
+    /* ---- both sides in one shape ---- */
+    var raw = {}; Object.keys(full.txns || {}).forEach(function (ty) { arr(full.txns[ty]).forEach(function (x) { raw[txt(x.TxnID)] = { type: ty, x: x }; }); });
+    var who = function (id) { return id && book.contactById[id] ? book.contactById[id].name : ''; };
+    var vside = function (t) {
+      var net = {}; (t.splits || []).forEach(function (s) { if (!s.amount) return; var k = vbKey(s.accountId); net[k] = (net[k] || 0) + s.amount; });
+      return { t: t, id: t.id, date: t.date, net: net, sig: netText(net), total: total(net), num: low(t.number || t.checkNo), payee: low(who(t.contactId)), memo: low(clean(t.memo)) };
+    };
+    var qs = model.txns.map(function (q) {
+      var net = {}, mark = ''; q.rows.forEach(function (r) { var k = low(r.account); if (!names[k]) names[k] = r.account; net[k] = (net[k] || 0) + r.amount; var m = /\[VB:([^\]]+)\]/.exec(r.memo || ''); if (m && !mark) mark = m[1]; });
+      var hm = /\[VB:([^\]]+)\]/.exec(q.memo || ''), r = raw[q.qbTxnId];
+      return { q: q, id: q.qbTxnId, type: r ? r.type : 'JournalEntry', raw: r ? r.x : null, date: q.date, net: net, sig: netText(net), total: total(net), num: low(q.num), payee: low(q.name), memo: low(clean(q.memo)), mark: hm ? hm[1] : mark,
+        rec: parseInt(String(q.qbTxnId).split('-')[0], 16) };
+    });
+    var outside = 0, vs = [], voided = [];
+    book.transactions.forEach(function (t) {
+      if (t.status !== 'posted' && t.status !== 'void') return;
+      if (t.date < first || t.date > last) { if (t.status === 'posted' && inside(t.date)) outside++; return; }
+      var v = vside(t); if (!v.sig) return;
+      (t.status === 'void' ? voided : vs).push(v);
+    });
+
+    /* ---- pairing ---- */
+    var pairs = [], byId = {}, byMark = {};
+    qs.forEach(function (q) { byId[q.id] = q; if (q.mark) byMark[q.mark] = q; });
+    var pair = function (v, q, how, sure) { v.q = q; q.v = v; pairs.push({ v: v, q: q, how: how, sure: sure }); };
+    var free = function (list) { return list.filter(function (x) { return list === vs ? !x.q : !x.v; }); };
+    var denied = function (v, q) { return !!reject[v.id + '|' + q.id]; };
+    var sent = (book.company || {}).qbSent || {};
+    var link = function (v) {
+      var m = /TxnID (\S+)/.exec(v.t.importRef || ''), s = sent[v.id];
+      return byMark[v.id] || (s && s.qbTxnId && byId[s.qbTxnId]) || (m && byId[m[1]]) || null;
+    };
+    vs.concat(voided).forEach(function (v) { var q = link(v); if (q && !q.v && !denied(v, q)) pair(v, q, 'id', true); });
+    // how alike two entries are, to choose between several that fit
+    var score = function (v, q) {
+      var s = 0, n = /TxnID QBW (\d+)/.exec(v.t.importRef || '');
+      if (n && +n[1] === q.rec) s += 5;
+      if (v.payee && v.payee === q.payee) s += 4;
+      if (v.num && v.num === q.num) s += 4;
+      if (v.memo && v.memo === q.memo) s += 3;
+      Object.keys(v.net).forEach(function (k) { if (q.net[k] === v.net[k]) s += 1; });
+      return s;
+    };
+    /** Pair what has the same key, best score first. test(v, q) may refuse; sure(v, q, alone) says whether the user must look. */
+    var pass = function (left, how, kv, kq, test, sure) {
+      var A = {}, B = {};
+      left.forEach(function (v) { if (v.q) return; kv(v).forEach(function (k) { (A[k] = A[k] || []).push(v); }); });
+      qs.forEach(function (q) { if (q.v) return; kq(q).forEach(function (k) { if (A[k]) (B[k] = B[k] || []).push(q); }); });
+      var c = [], nv = {}, nq = {};
+      Object.keys(B).forEach(function (k) { A[k].forEach(function (v) { B[k].forEach(function (q) { if (denied(v, q) || (test && !test(v, q))) return; nv[v.id] = (nv[v.id] || 0) + 1; nq[q.id] = (nq[q.id] || 0) + 1; c.push([score(v, q), v, q]); }); }); });
+      c.sort(function (a, b) { return b[0] - a[0] || (a[1].date < b[1].date ? -1 : a[1].date > b[1].date ? 1 : 0); });
+      c.forEach(function (x) { var v = x[1], q = x[2]; if (!v.q && !q.v) pair(v, q, how, sure ? sure(v, q, nv[v.id] === 1 && nq[q.id] === 1) : true); });
+    };
+    var one = function (f) { return function (x) { var k = f(x); return k ? [k] : []; }; };
+    var alike = function (v, q) { return (v.num && v.num === q.num) || (v.payee && v.payee === q.payee); };
+    var moneyOf = function (x) { return netText(Object.keys(x.net).reduce(function (o, k) { if (isMoney[k]) o[k] = x.net[k]; return o; }, {})); };
+    var same = one(function (x) { return x.date + '|' + x.sig; });
+    pass(vs, 'same', same, same);
+    var bank = one(function (x) { var m = moneyOf(x); return m && x.date + '|' + m; });
+    pass(vs, 'bank', bank, bank);
+    var tot = one(function (x) { return x.date + '|' + x.total; });
+    pass(vs, 'total', tot, tot, function (v, q) { return alike(v, q) || Object.keys(v.net).some(function (k) { return q.net[k] === v.net[k]; }); }, function (v, q, alone) { return !!(alone && alike(v, q)); });
+    var sig = one(function (x) { return x.sig; });
+    pass(vs, 'date', sig, sig, function (v, q) { return Math.abs(U.daysBetween(v.date, q.date)) <= 10; }, function (v, q, alone) { return !!(alone && alike(v, q)); });
+    var bankDay = function (x) { return Object.keys(x.net).filter(function (k) { return isMoney[k]; }).map(function (k) { return x.date + '|' + k + (x.net[k] > 0 ? '+' : '-'); }); };
+    pass(vs, 'amount', bankDay, bankDay, alike, function (v, q, alone) { return !!(alone && v.num && v.num === q.num); });
+    pass(voided, 'same', same, same);   // last: a voided entry must not take one an active entry fits
+
+    /* ---- what each pair differs by, and the fix ---- */
+    var rows = [], matched = 0;
+    var amount = function (x) { return x.total; };
+    var scoped = function (x) { return x && inside(x.date) ? x.net : {}; };
+    var vLabel = function (v) { return (OB.schema.TXN_TYPES[v.t.type] || { label: v.t.type }).label; };
+    var add = function (cat, v, q, o) {
+      var x = v || q, r = Object.assign({ id: (v ? v.id : '') + '|' + (q ? q.id : ''), cat: cat, t: v ? v.t : null, q: q || null, sure: true, date: x.date, amount: amount(x), num: v ? v.t.number || '' : q.q.num, payee: v ? who(v.t.contactId) : q.q.name,
+        label: v ? vLabel(v) : LABEL[q.type] || q.type, what: [], fix: '', why: '', edit: null, vbNet: cat === 'void' ? {} : scoped(v), qbNet: scoped(q) }, o);
+      r.on = !!r.fix && r.sure && cat !== 'extra';
+      rows.push(r); return r;
+    };
+    pairs.forEach(function (p) {
+      var v = p.v, q = p.q; if (!inside(v.date) && !inside(q.date)) return;
+      if (v.t.status === 'void') { add('void', v, q, VOIDABLE[q.type] ? { fix: 'void', what: ['voided in VaultBook, still active in QuickBooks'] } : { what: ['voided in VaultBook, still active in QuickBooks'], why: 'QuickBooks cannot void a ' + LABEL[q.type].toLowerCase() + ' from outside: delete it in QuickBooks' }); return; }
+      var what = [], cat = '';
+      if (v.sig !== q.sig) {
+        var keys = {}; Object.keys(v.net).concat(Object.keys(q.net)).forEach(function (k) { keys[k] = 1; });
+        var out = [], into = [];
+        Object.keys(keys).forEach(function (k) { var a = v.net[k] || 0, b = q.net[k] || 0; if (a !== b) { if (b && !a) out.push(k); else if (a && !b) into.push(k); else { out.push(k); into.push(k); } } });
+        cat = v.total !== q.total ? 'amount' : 'moved';
+        var side = function (ks, net) { return ks.map(function (k) { return names[k] + (ks.length > 1 || cat === 'amount' ? ' ' + U.fmt(net[k] || 0) : ''); }).join(', ') || '(nothing)'; };
+        what.push('QuickBooks: ' + side(out, q.net) + ' → VaultBook: ' + side(into, v.net));
+      }
+      if (v.date !== q.date) { cat = cat || 'date'; what.push('date ' + U.fmtDate(q.date) + ' → ' + U.fmtDate(v.date)); }
+      var e = editFor(v, q, what); cat = cat || (what.length ? 'details' : '');
+      if (!cat) { matched++; return; }
+      add(cat, v, q, { sure: p.sure, what: what, fix: e.why ? '' : 'edit', why: e.why || '', edit: e.edit || null });
+    });
+    var REC = { invoice: 1, payment: 1 };
+    vs.forEach(function (v) {
+      if (v.q || !inside(v.date)) return;
+      var can = OB.qbsend.bankShape(book, v.t) || REC[v.t.type], sid = (sent[v.id] || {}).qbTxnId || (/TxnID (\S+)/.exec(v.t.importRef || '') || [])[1];
+      var gone = sid && raw[sid];   // it is there with nothing in it: voided in QuickBooks
+      add('missing', v, null, { fix: can ? 'add' : '', sure: !gone, why: can ? '' : 'the connector cannot record a ' + vLabel(v).toLowerCase() + ': enter it in QuickBooks',
+        what: [gone ? 'voided in QuickBooks, active in VaultBook' : (v.t.memo || Object.keys(v.net).map(function (k) { return names[k]; }).join(', '))] });
+    });
+    qs.forEach(function (q) {
+      if (q.v || !inside(q.date)) return;
+      var disc = !q.raw; add('extra', null, q, { fix: !disc && VOIDABLE[q.type] ? 'void' : '', why: !disc && VOIDABLE[q.type] ? '' : 'QuickBooks cannot void this from outside: delete it in QuickBooks if it is wrong',
+        what: [Object.keys(q.net).map(function (k) { return names[k]; }).join(', ') + (q.q.memo ? ' · ' + clean(q.q.memo) : '')] });
+    });
+
+    /** The change QuickBooks needs, line by line (every QuickBooks line that stays is listed by its id). → { edit } or { why } */
+    function editFor(v, q, what) {
+      var t = v.t, x = q.raw, kind = KIND[q.type], h = {}, by = function (w) { return { why: w }; };
+      var lab = (LABEL[q.type] || q.type).toLowerCase(), hand = 'change this ' + lab + ' in QuickBooks';
+      // number, payee and memo: never emptied
+      if (x && q.type !== 'Transfer' && q.type !== 'Deposit') {
+        var no = String(t.number || '').slice(0, 11), qn = txt(x.RefNumber), dupNo = qn && no.indexOf(qn + '-') === 0 && /^-\d+$/.test(no.slice(qn.length));   // the import renames repeated numbers 400 → 400-2
+        if (no && no !== qn && !dupNo) { h.ref = no; what.push('number ' + (qn || '(none)') + ' → ' + no); }
+        var pn = who(t.contactId); if (pn && kind !== 'journal' && low(pn) !== q.payee) { h.payee = pn; what.push('payee ' + (q.q.name || '(none)') + ' → ' + pn); }
+      }
+      var mm = clean(t.memo); if (x && mm && kind !== 'journal' && low(mm) !== q.memo) { h.memo = mm; what.push('memo'); }
+      if (!what.length) return {};
+      if (!x || !kind) return by(hand);
+      if (v.date !== q.date) h.date = v.date;
+      var edit = { key: t.id, kind: kind, txnId: q.id, editSeq: txt(x.EditSequence), header: h, lines: [] }, splits = (t.splits || []).filter(function (s) { return s.amount; });
+      var done = function () { if (!Object.keys(h).length) edit.header = null; return { edit: edit }; };
+      if (v.sig === q.sig) return done();
+      if (kind === 'transfer') {
+        if (splits.length !== 2) return by(hand + ': it has more than two accounts in VaultBook');
+        var out = splits[0].amount < 0 ? splits[0] : splits[1], into = out === splits[0] ? splits[1] : splits[0];
+        h.from = qbName(out.accountId); h.to = qbName(into.accountId); h.amount = money(into.amount); return done();
+      }
+      if (arr(x.ItemLineRet).length || arr(x.ItemGroupLineRet).length) return by(hand + ': it has item lines there');
+      if (x.CashBackInfoRet) return by(hand + ': it has cash back there');
+      var want, have = QU.qbLines(kind === 'journal' ? 'journal' : kind === 'deposit' ? 'deposit' : 'check', x);
+      if (kind === 'journal') want = splits.map(function (s) { return { side: s.amount > 0 ? 'Debit' : 'Credit', key: vbKey(s.accountId), account: qbName(s.accountId), amount: Math.abs(s.amount), memo: clean(s.memo), name: who(s.contactId) }; });
+      else {
+        var sign = kind === 'check' || kind === 'cardCharge' ? 1 : -1, hk = low(name(kind === 'deposit' ? x.DepositToAccountRef : x.AccountRef));
+        var heads = splits.filter(function (s) { return -s.amount * sign > 0 && isMoney[vbKey(s.accountId)]; }), head = heads.filter(function (s) { return vbKey(s.accountId) === hk; })[0] || (heads.length === 1 ? heads[0] : null);
+        if (!head) return by(hand + ': in VaultBook it is a different kind of entry');
+        if (vbKey(head.accountId) !== hk) h.account = qbName(head.accountId);
+        want = splits.filter(function (s) { return s !== head; }).map(function (s) { return { key: vbKey(s.accountId), account: qbName(s.accountId), amount: s.amount * sign, memo: clean(s.memo), name: who(s.contactId) }; });
+        if (want.some(function (w) { return w.key === vbKey(head.accountId); })) return by(hand + ': the bank account is on a line too');
+      }
+      // each VaultBook line takes the QuickBooks line most like it: same account and amount, then same amount, then any
+      var tests = [function (a, b) { return low(a.account) === b.key && a.amount === b.amount; }, function (a, b) { return a.amount === b.amount; }, function (a, b) { return low(a.account) === b.key; }, function () { return true; }];
+      tests.forEach(function (ok) { want.forEach(function (w) { if (w.l) return; w.l = have.filter(function (l) { return !l.used && l.side === w.side && ok(l, w); })[0]; if (w.l) w.l.used = true; }); });
+      if (kind === 'deposit' && have.some(function (l) { return l.payment && (!l.used || want.some(function (w) { return w.l === l && (low(l.account) !== w.key || l.amount !== w.amount); })); })) return by(hand + ': it holds received payments');
+      have.forEach(function (l) { l.w = want.filter(function (w) { return w.l === l; })[0]; });
+      have.filter(function (l) { return l.w; }).forEach(function (l) {
+        var w = l.w, e = { lineId: l.lineId }; if (w.side) e.side = w.side;
+        if (low(l.account) !== w.key) e.account = w.account;
+        if (l.amount !== w.amount) e.amount = money(w.amount);
+        edit.lines.push(e);
+      });
+      want.filter(function (w) { return !w.l; }).forEach(function (w) { var e = { lineId: '-1', account: w.account, amount: money(w.amount) }; if (w.side) e.side = w.side; if (w.memo) e.memo = w.memo; if (w.name && kind !== 'check' && kind !== 'cardCharge' && kind !== 'cardCredit') e.name = w.name; edit.lines.push(e); });
+      return done();
+    }
+
+    /* ---- activity by account ---- */
+    var acc = {}, put = function (side) { return function (x) { if (!inside(x.date)) return; Object.keys(x.net).forEach(function (k) { var a = acc[k] = acc[k] || { key: k, name: names[k], type: types[k], vb: 0, qb: 0 }; a[side] += x.net[k]; }); }; };
+    vs.forEach(put('vb')); qs.forEach(put('qb'));
+    var ord = {}; OB.schema.ACCOUNT_TYPES.forEach(function (t, i) { ord[t.id] = i; });
+    var accounts = Object.keys(acc).map(function (k) { return acc[k]; }).sort(function (a, b) { return (ord[a.type] || 0) - (ord[b.type] || 0) || a.name.localeCompare(b.name); });
+    rows.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : b.amount - a.amount; });
+    var counts = {}; M.CATS.forEach(function (c) { counts[c[0]] = 0; }); rows.forEach(function (r) { counts[r.cat]++; });
+    var co = txt((full.company || {}).CompanyName), a = bare(co), b = bare((book.company || {}).name);
+    return { rows: rows, accounts: accounts, counts: counts, matched: matched, outside: outside, company: co, sameCompany: !a || a === b || a.indexOf(b) === 0 || b.indexOf(a) === 0, at: full.at || '', from: opts.from || '', to: opts.to || '',
+      qbAccounts: arr((full.lists || {}).Account).map(function (x) { return low(name(x)); }), need: need, qbName: qbName, pairs: pairs };
+  };
+
+  /** Every account's difference (VaultBook − QuickBooks), now and once the picked rows are fixed. */
+  M.after = function (cmp, picked) {
+    var o = {}; cmp.accounts.forEach(function (a) { o[a.key] = a.qb; });
+    cmp.rows.forEach(function (r) {
+      if (!r.fix || !picked[r.id]) return;
+      Object.keys(r.qbNet).forEach(function (k) { o[k] = (o[k] || 0) - r.qbNet[k]; });
+      if (r.fix !== 'void') Object.keys(r.vbNet).forEach(function (k) { o[k] = (o[k] || 0) + r.vbNet[k]; });
+    });
+    return o;
+  };
+
+  M.batches = function (book, cmp, picked, opts) {
+    opts = opts || {};
+    var rows = cmp.rows.filter(function (r) { return r.fix && picked[r.id]; }), names = {}, paired = {}, days = {};
+    book.accounts.forEach(function (a) { names[a.id] = cmp.qbName(a.id); });
+    var adds = rows.filter(function (r) { return r.fix === 'add'; }), edits = rows.filter(function (r) { return r.fix === 'edit'; }), voids = rows.filter(function (r) { return r.fix === 'void'; });
+    // the tool skips an entry QuickBooks already has (same day, account and amount): tell it which ones belong to other entries
+    adds.forEach(function (r) { days[r.date] = 1; });
+    cmp.pairs.forEach(function (p) { if (days[p.q.date]) paired[p.q.id] = 1; });
+    cmp.rows.forEach(function (r) { if (r.cat === 'extra' && days[r.q.date]) paired[r.q.id] = 1; });
+    var rank = { invoice: 0, payment: 1 }; adds.sort(function (a, b) { var x = rank[a.t.type], y = rank[b.t.type]; return (x === undefined ? 2 : x) - (y === undefined ? 2 : y); });
+    var parts = [], cut = function (list, make) { for (var i = 0; i < list.length; i += M.CHUNK) parts.push(make(list.slice(i, i + M.CHUNK))); };
+    var label = function (r) { return r.label + ' ' + U.fmtDate(r.date) + (r.num ? ' #' + r.num : '') + ' ' + money(r.amount); };
+    cut(edits, function (rs) { return { n: rs.length, updates: rs.map(function (r) { return Object.assign({}, r.edit, { label: label(r), what: r.what.map(function (w) { return clean(w.replace(/→/g, '->')); }) }); }) }; });
+    cut(adds, function (rs) { var b = OB.qbsend.batch(book, rs.map(function (r) { return r.t.id; }), { names: names, now: opts.now }); return { n: rs.length, invoices: b.invoices, payments: b.payments, bank: b.bank || [], accounts: b.accounts || {}, names: b.names || {} }; });
+    cut(voids, function (rs) { return { n: rs.length, voids: rs.map(function (r) { return { key: r.t ? r.t.id : 'qb:' + r.q.id, kind: KIND[r.q.type] || r.q.type, qbType: r.q.type, txnId: r.q.id, label: label(r), why: r.cat === 'extra' ? 'not in VaultBook' : 'voided in VaultBook' }; }) }; });
+    var all = Object.keys(paired);
+    return parts.map(function (p, i) {
+      return Object.assign({ format: 'vaultbook-qb-match', version: 4, company: clean(book.company.name), qbCompany: cmp.company, createdAt: opts.now || new Date().toISOString(), snapshotAt: cmp.at, part: i + 1, parts: parts.length, total: rows.length,
+        invoices: [], payments: [], bank: [], updates: [], voids: [], accounts: {}, names: {}, paired: p.bank || p.payments ? all : [] }, p, { accounts: Object.assign({}, cmp.need, p.accounts || {}) });
+    });
+  };
+  /** One file for the connector (when it is on another computer). */
+  M.file = function (parts) {
+    var o = Object.assign({}, parts[0], { part: 1, parts: 1 });
+    ['invoices', 'payments', 'bank', 'updates', 'voids'].forEach(function (k) { o[k] = parts.reduce(function (a, p) { return a.concat(p[k]); }, []); });
+    ['accounts', 'names'].forEach(function (k) { o[k] = parts.reduce(function (a, p) { return Object.assign(a, p[k]); }, {}); });
+    o.paired = parts.reduce(function (a, p) { return p.paired.length ? p.paired : a; }, []);
+    return o;
+  };
+  /** Accounts and names the parts use that QuickBooks does not have: the tool offers to create them. */
+  M.newInQuickBooks = function (cmp, full, parts) {
+    var has = {}, hasName = {}, A = {}, N = {}, f = M.file(parts);
+    cmp.qbAccounts.forEach(function (n) { has[n] = 1; });
+    ['Customer', 'Vendor', 'Employee', 'OtherName'].forEach(function (L) { arr((full.lists || {})[L]).forEach(function (x) { hasName[low(name(x))] = 1; }); });
+    var acc = function (n) { if (n && !has[low(n)]) A[n] = f.accounts[n] || ''; }, nm = function (n) { if (n && !hasName[low(n)]) N[n] = 1; };
+    f.updates.forEach(function (u) { var h = u.header || {}; [h.account, h.from, h.to].forEach(acc); nm(h.payee); u.lines.forEach(function (l) { acc(l.account); nm(l.name); }); });
+    f.bank.forEach(function (x) { [x.account, x.from, x.to].forEach(acc); nm(x.payee); (x.lines || []).forEach(function (l) { acc(l.account); nm(l.name); }); });
+    f.payments.forEach(function (p) { acc(p.depositTo); nm(p.customer); }); f.invoices.forEach(function (i) { nm(i.customer); });
+    return { accounts: A, names: Object.keys(N) };
+  };
+  /** Keep the QuickBooks id of every entry the tool recorded or changed, so the next check pairs it by id. */
+  M.applyResult = function (book, result) {
+    return OB.qbsend.applyResult(book, result).then(function (r) {
+      var ch = {}, n = 0; (result.items || []).forEach(function (i) { if (i.status === 'Updated' && i.txnId && book.txById[i.key]) { ch[i.key] = { qbTxnId: String(i.txnId), at: result.at || new Date().toISOString() }; n++; } });
+      return n ? book.saveCompanySent(ch).then(function () { return r; }) : r;
+    });
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
 
 ;
 /* == js/paystub.js == */
@@ -28305,7 +28600,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       ['1099 contractor summary', '#/report/t1099', 'contractor nec misc irs report'],
       ['Create transaction…', () => UI.newMenu(), 'new menu all types', 'Alt N'],
       ['Import bank statement (PDF)', '#/pdfimport', 'upload statement pdf ocr qbo ofx excel extract'],
-      ['Bank feed', '#/bankfeed', 'bank feed review match categorize transactions'], ['Calendar', '#/calendar', 'calendar due dates deadlines bills invoices payroll tax 941 1099 sales tax reminders to-do todo cash forecast schedule ics outlook google'], ['Claude', '#/claude', 'claude ai assistant mcp connect approve proposals review share folder'], ['Doc Center', '#/docs', 'documents receipts bills attachments inbox scan missing receipts clean up package zip cpa audit'], ['Delete transactions in bulk', '#/transactions?bulk=1', 'bulk delete void many multiple entries remove batch select all by filter date range vendor customer account'], ['Paste entries', '#/paste', 'paste copy excel bulk entries batch multiple journal checks deposits ledger grid repeat monthly'], ['Close the books', '#/close', 'close month year end checklist prepare review sign off autopilot flux reconcile client questions'], ['Import bank file', '#/bankfeed?import=1', 'upload csv ofx qbo statement transactions'], ['Send to QuickBooks Desktop', '#/qbsend', 'quickbooks export invoices payments connector batch sync'], ['Payroll from paystubs', '#/payroll', 'payroll paystub pay stub paycheck journal entry gross up wages withholding'], ['Payroll settings', '#/payroll?tab=settings', 'payroll accounts employer taxes futa suta'], ['QuickBooks Desktop', '#/qbd', 'quickbooks desktop connector import everything export read snapshot months send tie out'], ['Export whole company to QuickBooks Desktop', '#/qbd/export', 'quickbooks desktop export whole company all data iif qbw new company file convert move migrate'], ['QuickBooks tie-out report', '#/qbd/tieout', 'quickbooks tie out balances compare import'],
+      ['Bank feed', '#/bankfeed', 'bank feed review match categorize transactions'], ['Calendar', '#/calendar', 'calendar due dates deadlines bills invoices payroll tax 941 1099 sales tax reminders to-do todo cash forecast schedule ics outlook google'], ['Claude', '#/claude', 'claude ai assistant mcp connect approve proposals review share folder'], ['Doc Center', '#/docs', 'documents receipts bills attachments inbox scan missing receipts clean up package zip cpa audit'], ['Delete transactions in bulk', '#/transactions?bulk=1', 'bulk delete void many multiple entries remove batch select all by filter date range vendor customer account'], ['Paste entries', '#/paste', 'paste copy excel bulk entries batch multiple journal checks deposits ledger grid repeat monthly'], ['Close the books', '#/close', 'close month year end checklist prepare review sign off autopilot flux reconcile client questions'], ['Import bank file', '#/bankfeed?import=1', 'upload csv ofx qbo statement transactions'], ['Send to QuickBooks Desktop', '#/qbsend', 'quickbooks export invoices payments connector batch sync'], ['Payroll from paystubs', '#/payroll', 'payroll paystub pay stub paycheck journal entry gross up wages withholding'], ['Payroll settings', '#/payroll?tab=settings', 'payroll accounts employer taxes futa suta'], ['QuickBooks Desktop', '#/qbd', 'quickbooks desktop connector import everything export read snapshot months send tie out'], ['Match QuickBooks with VaultBook', '#/qbd/match', 'quickbooks desktop match compare check missing entries difference wrong account moved reconcile connector fix sync'], ['Export whole company to QuickBooks Desktop', '#/qbd/export', 'quickbooks desktop export whole company all data iif qbw new company file convert move migrate'], ['QuickBooks tie-out report', '#/qbd/tieout', 'quickbooks tie out balances compare import'],
       ['Post due recurring transactions', '#/recurring', 'schedule repeat'],
       ['Reconcile an account', '#/reconcile', 'bank statement'],
       ['Download backup', () => UI.downloadBackup(), 'save export json'],
@@ -31406,7 +31701,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     Banking: () => [['Bank feed', '#/bankfeed'], ['Import statement', '#/pdfimport'], SEP, ['Make deposit', '#/txn/new?type=deposit'], ['Transfer', '#/txn/new?type=transfer'], ['Write check', '#/txn/new?type=check'], SEP,
       ['Reconcile', '#/reconcile'], ['Bank rules', '#/rules'], ['Registers', '#/vreg/sales'], ['Transactions', '#/transactions']],
     Accountant: () => [['Close the books', '#/close'], ['Reclassify', '#/reclassify'], ['Journal entry', '#/txn/new?type=journal'], ['Paste entries', '#/paste'], SEP,
-      ['QuickBooks Desktop', '#/qbd'], ['Send by date', '#/qbsend?tab=date'], ['Months & send', '#/qbsend?tab=months'], ['Update QuickBooks', '#/qbd/update'], ['Export whole company (.iif)', '#/qbd/export'], ['Tie-out report', '#/qbd/tieout']],
+      ['QuickBooks Desktop', '#/qbd'], ['Send by date', '#/qbsend?tab=date'], ['Months & send', '#/qbsend?tab=months'], ['Match QuickBooks', '#/qbd/match'], ['Update QuickBooks', '#/qbd/update'], ['Export whole company (.iif)', '#/qbd/export'], ['Tie-out report', '#/qbd/tieout']],
     Reports: () => [['Report center', '#/reports'], SEP, ['Profit and loss', '#/report/pnl'], ['Balance sheet', '#/report/bs'], SEP, ['A/R aging', '#/report/araging'], ['A/P aging', '#/report/apaging'],
       ['General ledger', '#/report/gl'], ['Trial balance', '#/report/tb'], ['Journal', '#/report/journal']],
     Window: () => (OB.windows ? OB.windows.list : []).map((w) => [(w.id === OB.windows.activeId ? '✓ ' : '') + (w.title || w.hash), () => OB.windows.focus(w.id), '', w.id])
@@ -35056,6 +35351,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   UI.routes.qbd = (el, r) => {
     const b = UI.book;
     if (r && r.id === 'tieout') return tieOut(el, b);
+    if (r && r.id === 'match') return UI.qbMatch(el, b);
     if (r && r.id === 'update') return UI.qbUpdate(el, b);
     if (r && r.id === 'export') return exportAll(el, b);
     const full = OB.prefs.get('qbFull:' + b.company.id), snap = UI.qbSnapshot ? UI.qbSnapshot(b) : null;
@@ -35073,6 +35369,9 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       ['Balances tie', tie ? (tie.ok ? 'Yes' : 'No — see tie-out') : '—']];
     el.innerHTML = UI.page('QuickBooks Desktop', `${fileInput('qbd-any', 'Load a connector file…')}`, `
       <dl class="rr-glance qbd-glance" data-testid="qbd-glance">${glance.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+      <section class="card qu-step" data-testid="qbd-match-card"><h2>Match QuickBooks with VaultBook</h2>
+        <p>One check of every entry in both books: what QuickBooks is missing, what sits in another account, what has another amount or date, and what only QuickBooks has. Tick what to fix and the tool brings QuickBooks in line with VaultBook, then checks again.</p>
+        <div class="form-actions"><a class="btn primary" href="#/qbd/match" data-testid="qbd-match">Match QuickBooks</a></div></section>
       <div class="qbd-steps">
       ${step(1, 'Import everything from QuickBooks', `<p>Bring a client's QuickBooks file into VaultBook: chart of accounts, customers, vendors, items, classes, terms and every transaction with its lines, payments applied to the right invoices, and each QuickBooks id kept.</p>
           <ol class="qbd-how"><li>On the QuickBooks PC run <strong>VaultBook QuickBooks.cmd</strong> › <strong>2 QuickBooks -> VaultBook</strong> and choose a folder.</li><li>Here, choose the <code>VaultBook-QB-full-….json</code> it saved. You get a preview first; nothing is posted until you press Import.</li></ol>
@@ -35106,7 +35405,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
             <tr><td>5</td><td>What QuickBooks has</td><td>Snapshot for step 2. Writes nothing.</td></tr>
             <tr><td>6</td><td>Reports to Excel</td><td>A bank or any account's ledger, general ledger, transaction list, P&amp;L, Balance Sheet, Trial Balance, open invoices, unpaid bills, for any dates, as an Excel-ready .csv. Writes nothing; VaultBook is not needed.</td></tr>
             <tr><td>7</td><td>Set up one-click open</td><td>One time, no admin rights: lets <strong>Open the QuickBooks tool</strong> in VaultBook start the tool.</td></tr>
-            <tr><td>8</td><td>Remove what VaultBook sent</td><td>For the dates you choose, deletes from QuickBooks only the entries this tool recorded (they carry [VB:…] in the memo). Lists them first and asks you to type DELETE. Back up QuickBooks first. Load the record it saves here, and those entries can be sent again.</td></tr></tbody></table>
+            <tr><td>8</td><td>Remove what VaultBook sent</td><td>For the dates you choose, deletes from QuickBooks only the entries this tool recorded (they carry [VB:…] in the memo). Lists them first and asks you to type DELETE. Back up QuickBooks first. Load the record it saves here, and those entries can be sent again.</td></tr>
+            <tr><td>9</td><td>Match with VaultBook</td><td>Opens the link for <a href="#/qbd/match">Match QuickBooks</a> and shows the differences VaultBook finds in its window too. Writes only what you tick, after it asks.</td></tr></tbody></table>
           <p class="muted small">Before sending, choose <strong>Window › Close All</strong> in QuickBooks: open reports and registers recalculate after every entry and can make QuickBooks stop.</p>
           <p class="muted small">First time: open the company file as Admin in single-user mode; when QuickBooks asks, allow "VaultBook Connector" (Yes, always). Windows administrator rights are not needed. The connector never searches for files; it always asks.</p></section>
         <section class="card"><h2>Other ways</h2><ul class="report-links">
@@ -35296,6 +35596,175 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
         UI.toast(`QuickBooks: ${(r.items || []).filter((x) => x.status === 'Updated').length} changed, ${(r.items || []).filter((x) => x.status === 'Voided').length} voided${prob ? `, ${prob} problems` : ''}.`, prob ? 'warn' : undefined);
       }).catch((e) => { up.err = e.message; re(); }));
     });
+  }
+})();
+
+;
+/* == js/ui-qbmatch.js == */
+/* VaultBook — Match QuickBooks (1.87): #/qbd/match
+ * Check everything: the connected tool (or a loaded export) gives every QuickBooks entry, js/qbmatch.js pairs them with
+ * VaultBook, and this screen lists what is missing, moved, different or only in QuickBooks, with each account's difference
+ * now and after the ticked fixes. Fix QuickBooks sends the ticked rows to the tool in parts, then checks again by itself. */
+(function () {
+  'use strict';
+  const U = OB.util, UI = OB.ui, M = OB.qbmatch, esc = U.esc;
+  const HINT = {
+    missing: 'In VaultBook, not in QuickBooks. Fixing records them in QuickBooks.',
+    moved: 'In both, but QuickBooks has the money in another account. Fixing moves it to the VaultBook account.',
+    amount: 'In both, with another amount. Fixing puts the VaultBook amount in QuickBooks.',
+    date: 'In both, on another date. Fixing changes the date in QuickBooks.',
+    void: 'Voided in VaultBook, still active in QuickBooks. Fixing voids them there.',
+    extra: 'In QuickBooks, not in VaultBook. Look at each one: enter it in VaultBook if it belongs, or tick it to void it in QuickBooks. Not ticked for you; Make QuickBooks the same includes them, and the tool asks before it voids any.',
+    details: 'Same date, accounts and amount; only the number, payee or memo differs. Fixing copies them from VaultBook; no balance changes.' };
+  const REST_MS = 2000, SHOW = 300;
+  let mt = null;
+  const fresh = (b) => { const p = UI.currentPeriod(); return { companyId: b.company.id, full: null, source: '', cmp: null, picked: {}, cat: '', code: '', linked: false, reject: {}, from: p.from, to: p.to, q: '', err: '', run: null, okCo: false }; };
+  const when = (iso) => iso ? new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+  const here = () => { const h = UI.parseHash(); if (h.name === 'qbd' && h.id === 'match') UI.render(); };
+  const n0 = (n) => n.toLocaleString('en-US');
+
+  function compare(b) {
+    mt.cmp = null; mt.err = '';
+    try { mt.cmp = M.compare(b, mt.full, { from: mt.from, to: mt.to, reject: mt.reject }); } catch (e) { mt.err = e.message; return; }
+    mt.stamp = b.transactions.length + '|' + (b.audit || []).length; mt.picked = {};
+    mt.cmp.rows.forEach((r) => { if (r.on) mt.picked[r.id] = 1; });
+    if (!mt.cmp.counts[mt.cat]) mt.cat = (M.CATS.find((c) => mt.cmp.counts[c[0]]) || [''])[0];
+  }
+  /** The differences, shown in the tool's window as well. An older tool does not know this; that is fine. */
+  function show() {
+    const c = mt.cmp; if (!mt.linked || !c) return Promise.resolve();
+    const nm = {}; M.CATS.forEach((x) => { nm[x[0]] = x[1]; });
+    const plain = (s) => U.qbText(String(s).replace(/→/g, '->'));
+    return UI.qbLink('/run', { code: mt.code, action: 'show', match: { period: U.fmtDate(mt.from) + ' - ' + U.fmtDate(mt.to), matched: c.matched, total: c.rows.length, counts: M.CATS.filter((x) => c.counts[x[0]]).map((x) => ({ name: x[1], n: c.counts[x[0]] })),
+      rows: c.rows.slice(0, 40).map((r) => ({ kind: nm[r.cat], label: plain(`${r.label} ${U.fmtDate(r.date)} ${r.num ? '#' + r.num + ' ' : ''}${U.fmt(r.amount)}${r.payee ? ' ' + r.payee : ''}`), what: plain(r.what.join('; ')).slice(0, 200) })) } }).catch(() => {});
+  }
+  /** Ask the tool for everything QuickBooks has, then compare. */
+  function check(b) {
+    return UI.qbLink('/hello').then((h) => {
+      if (!(parseFloat(h.version) >= M.VERSION)) throw new Error('This copy of the QuickBooks tool is older than this version of VaultBook. Copy the tools folder of this version to the QuickBooks computer and open it again.');
+      return UI.qbLink('/run', { code: mt.code, action: 'export' });
+    }).then((d) => {
+      if (d.format !== 'vaultbook-qb-full') throw new Error(d.error || 'The tool did not send a QuickBooks export.');
+      mt.linked = true; mt.full = d; mt.source = 'from the connected tool'; compare(b); return show();
+    });
+  }
+  const pickedRows = () => mt.cmp.rows.filter((r) => r.fix && mt.picked[r.id]);
+
+  /** Send the parts one after the other; each result is kept at once, so a stop loses nothing. Then check again. */
+  function fix(b) {
+    const parts = M.batches(b, mt.cmp, mt.picked), run = mt.run = { state: 'running', total: pickedRows().length, sent: 0, done: 0, dup: 0, prob: [] };
+    let i = 0;
+    const next = () => {
+      if (i >= parts.length || run.halt) { run.state = run.halt && i < parts.length ? 'halted' : 'checking'; return null; }
+      const p = parts[i];
+      return UI.qbLink('/run', { code: mt.code, action: 'apply', batchText: OB.qbupdate.toText(p), yes: i > 0 && !p.voids.length }).then((res) => {
+        if (res.format !== 'vaultbook-qb-result') throw new Error(res.error || 'The tool did not send a result.');
+        const items = res.items || [], ok = items.filter((x) => /^(Recorded|Updated|Voided)$/.test(x.status)), bad = items.filter((x) => x.status === 'Problem'), dup = items.filter((x) => x.status === 'Already in QuickBooks');
+        run.done += ok.length; run.dup += dup.length; run.prob = run.prob.concat(bad); run.sent += p.n; i++;
+        return M.applyResult(b, res).then(() => {
+          if (items.some((x) => /QuickBooks stopped/i.test(x.details || ''))) { run.state = 'stopped'; return null; }
+          if (!ok.length && !bad.length && !dup.length && !p.voids.length) { run.state = 'declined'; return null; }
+          here(); return new Promise((r) => setTimeout(r, i < parts.length ? REST_MS : 0)).then(next);
+        });
+      });
+    };
+    here();
+    return next().catch((e) => { run.state = 'error'; run.msg = e.message; }).then(() => {
+      if (run.state === 'stopped' || run.state === 'error') { mt.stale = true; return null; }
+      const end = run.state === 'checking' ? 'done' : run.state; run.state = 'checking'; here();
+      return check(b).then(() => { run.state = end; }, (e) => { run.state = end; run.recheck = e.message; mt.stale = true; });
+    }).then(here);
+  }
+
+  const RUN = {
+    running: (r) => `Fixing QuickBooks: ${r.sent} of ${r.total} handed over. Answer the question in the tool's window.`,
+    checking: () => 'Checking QuickBooks again…',
+    done: (r) => `${r.done} fixed in QuickBooks${r.dup ? `, ${r.dup} already there` : ''}${r.prob.length ? `, ${r.prob.length} with problems` : ''}. ${r.recheck ? 'The second check did not finish: press Check everything.' : mt.cmp && !mt.cmp.rows.length ? 'QuickBooks was checked again.' : 'QuickBooks was checked again; the list below is what is left.'}`,
+    halted: (r) => `Stopped at your request. ${r.done} fixed; the list below is what is left.`,
+    declined: (r) => `The question in the tool was answered No. ${r.done} fixed; the list below is what is left.`,
+    stopped: (r) => `QuickBooks stopped answering after ${r.done} fixes. Reopen QuickBooks and the company file, choose Window › Close All, then press Check everything.`,
+    error: (r) => `${esc(r.msg)} The tool’s window says why. ${r.done} fixed before that. Press Check everything to see what is left.` };
+
+  UI.qbMatch = (el, b) => {
+    if (!mt || mt.companyId !== b.company.id) mt = fresh(b);
+    const run = mt.run, busy = !!run && (run.state === 'running' || run.state === 'checking');
+    if (mt.cmp && !busy && mt.stamp !== b.transactions.length + '|' + (b.audit || []).length) compare(b);   // VaultBook changed since
+    const c = mt.cmp, picks = c ? pickedRows() : [], all = c ? c.rows.filter((r) => r.fix) : [], hand = c ? c.rows.length - all.length : 0, allVoid = all.filter((r) => r.fix === 'void').length, after = c ? M.after(c, mt.picked) : {};
+    const parts = c && picks.length ? M.batches(b, c, mt.picked) : [], extra = parts.length ? M.newInQuickBooks(c, mt.full, parts) : { accounts: {}, names: [] }, newAcc = Object.keys(extra.accounts);
+    const wrongCo = c && !c.sameCompany && !mt.okCo, off = busy || wrongCo || mt.stale, blocked = off || !picks.length;
+    const cat = mt.cat, q = mt.q.toLowerCase(), list = c ? c.rows.filter((r) => r.cat === cat && (!q || (r.label + ' ' + r.num + ' ' + r.payee + ' ' + U.fmt(r.amount) + ' ' + U.fmtDate(r.date) + ' ' + r.what.join(' ')).toLowerCase().includes(q))) : [];
+    const can = list.filter((r) => r.fix), allOn = can.length && can.every((r) => mt.picked[r.id]);
+    // each account in its own direction (income, liabilities and equity positive when credit), as both programs show it
+    const dir = (a) => (OB.schema.TYPE[a.type] || {}).normal === 'C' ? -1 : 1;
+    const acc = c ? c.accounts.filter((a) => a.vb !== a.qb) : [], left = c ? c.accounts.filter((a) => a.vb !== after[a.key]).length : 0;
+    const pl = (side) => c ? U.sum(c.accounts.filter((a) => OB.schema.isPL(a.type)), (a) => -side(a)) : 0;
+    const sums = c ? [pl((a) => a.vb), pl((a) => a.qb), pl((a) => after[a.key])] : [];
+    const accRow = (label, v, k, f, cls) => `<tr class="${cls || ''}"><td>${label}</td><td class="num">${UI.money(v)}</td><td class="num">${UI.money(k)}</td><td class="num">${UI.money(v - k)}</td><td class="num${v - f ? ' warn-text' : ''}">${UI.money(v - f)}</td></tr>`;
+
+    el.innerHTML = UI.page('Match QuickBooks', `<a class="btn" href="vaultbook-qb://link" data-testid="qm-open">Open the QuickBooks tool</a>
+        <label class="btn" for="qm-file">Load a QuickBooks export…</label><input type="file" id="qm-file" accept=".json,.JSON" hidden data-testid="qm-file">`,
+      `<section class="card qu-step"><div class="toolbar wrap">
+          <label>From <input type="date" id="qm-from" data-testid="qm-from" value="${esc(mt.from)}"></label><label>To <input type="date" id="qm-to" data-testid="qm-to" value="${esc(mt.to)}"></label>
+          <label>Link code <input id="qm-code" data-testid="qm-code" inputmode="numeric" maxlength="6" size="7" autocomplete="off" value="${esc(mt.code)}"></label>
+          <button class="btn primary" id="qm-check" data-testid="qm-check" ${busy ? 'disabled' : ''}>Check everything</button></div>
+        ${mt.full ? `<p class="muted small" data-testid="qm-source">QuickBooks company <strong>${esc(c ? c.company : '')}</strong>, read ${esc(when(mt.full.at))} (${esc(mt.source)}).${c && c.outside ? ` ${n0(c.outside)} VaultBook entries are outside the dates of this export and were not checked.` : ''}</p>`
+          : `<ol class="qbd-how"><li>Open the company file in QuickBooks Desktop, then <strong>Open the QuickBooks tool</strong> (or run VaultBook QuickBooks.cmd › <strong>9 Match with VaultBook</strong>).</li><li>Type the link code it shows and press <strong>Check everything</strong>. Nothing is written while checking.</li></ol>
+             <p class="muted small">QuickBooks is on another computer? Run VaultBook QuickBooks.cmd › <strong>2 QuickBooks -> VaultBook</strong> there and load the file it saves.</p>`}
+        ${mt.err ? `<p class="warn-text" role="alert" data-testid="qm-err">${esc(mt.err)}</p>` : ''}</section>
+      ${run ? `<div class="banner ${busy ? 'info' : run.state === 'done' && !run.prob.length ? 'ok' : 'warn'} qs-run" role="status" data-testid="qm-run"><span>${RUN[run.state](run)}</span>${run.state === 'running' ? '<button class="btn small" id="qm-halt">Stop after this part</button>' : ''}</div>
+        ${run.prob.length ? `<ul class="small" data-testid="qm-problems">${run.prob.slice(0, 50).map((x) => `<li>${esc(x.label)}: ${esc(x.details)}</li>`).join('')}</ul>` : ''}` : ''}
+      ${c && !c.sameCompany ? `<div class="banner danger" data-testid="qm-wrongco"><label class="check"><input type="checkbox" id="qm-okco" ${mt.okCo ? 'checked' : ''}> QuickBooks has “${esc(c.company)}” open, but this company is “${esc(b.company.name)}”. Tick only if they are the same business.</label></div>` : ''}
+      ${c ? (c.rows.length ? `
+      <section class="card qu-step" data-testid="qm-fix"><h2>Fix QuickBooks</h2>
+        <p>${picks.length ? `<strong>${n0(picks.length)}</strong> ticked: ${[['add', 'to record'], ['edit', 'to change'], ['void', 'to void']].map((x) => [picks.filter((r) => r.fix === x[0]).length, x[1]]).filter((x) => x[0]).map((x) => n0(x[0]) + ' ' + x[1]).join(', ')}. ${left ? `${left} account${left === 1 ? '' : 's'} will still differ.` : 'Every account will then match for these dates.'}` : 'Tick what QuickBooks should get.'}</p>
+        ${newAcc.length ? `<p class="small">QuickBooks does not have ${newAcc.length === 1 ? 'this account' : 'these accounts'} yet; the tool asks before creating: ${newAcc.map((k) => `<strong>${esc(k)}</strong>`).join(', ')}.</p>` : ''}
+        ${extra.names.length ? `<p class="small">Names the tool will offer to create: ${extra.names.slice(0, 20).map(esc).join(', ')}${extra.names.length > 20 ? ` and ${extra.names.length - 20} more` : ''}.</p>` : ''}
+        <p class="small" data-testid="qm-allnote"><strong>Make QuickBooks the same</strong> does every difference for these dates${allVoid ? `, including ${n0(allVoid)} to void in QuickBooks` : ''}.${hand ? ` ${n0(hand)} must be done by hand in QuickBooks (marked “By hand” in the lists).` : ''}</p>
+        <p class="small muted">Make a QuickBooks backup first (File › Back Up Company). The tool asks Y/N in its window before it writes; voids are asked separately. An entry changed in QuickBooks after this check is refused, not overwritten.</p>
+        <div class="form-actions"><button class="btn primary" id="qm-same" data-testid="qm-same" ${off || !all.length || !mt.linked ? 'disabled' : ''}>Make QuickBooks the same (${n0(all.length)})</button>
+          <button class="btn" id="qm-fixb" data-testid="qm-fixb" ${blocked || !mt.linked ? 'disabled' : ''}>Fix only the ticked (${n0(picks.length)})</button>
+          <button class="btn" id="qm-dl" data-testid="qm-dl" ${blocked ? 'disabled' : ''}>Download the fix file</button><button class="btn" id="qm-xlsx" data-testid="qm-xlsx">Export the list to Excel</button></div>
+        ${mt.linked ? '' : '<p class="muted small">Fix file: on the QuickBooks computer run VaultBook QuickBooks.cmd › <strong>4 Preview a VaultBook file</strong> to look first, then <strong>3 VaultBook -> QuickBooks</strong>.</p>'}</section>
+      <div class="segmented qm-tabs" role="tablist" data-testid="qm-tabs">${M.CATS.filter((x) => c.counts[x[0]]).map((x) => `<button role="tab" class="btn-tab" aria-selected="${x[0] === cat}" data-cat="${x[0]}">${esc(x[1])} <b>${n0(c.counts[x[0]])}</b></button>`).join('')}</div>
+      <section class="card qu-step"><div class="toolbar wrap"><p class="small qm-hint">${esc(HINT[cat] || '')}</p><input type="search" id="qm-q" placeholder="Search…" aria-label="Search the differences" value="${esc(mt.q)}"></div>
+        <div class="scroll-x"><table class="data compact" data-testid="qm-table"><thead><tr><th><input type="checkbox" id="qm-all" aria-label="Tick all shown" ${allOn ? 'checked' : ''} ${can.length ? '' : 'disabled'}></th><th>Date</th><th>Entry</th><th>Name</th><th class="num">Amount</th><th>${cat === 'missing' || cat === 'extra' ? 'Memo or accounts' : 'What differs'}</th></tr></thead><tbody>
+        ${list.slice(0, SHOW).map((r) => `<tr class="${r.fix && mt.picked[r.id] ? '' : 'inactive'}"><td>${r.fix ? `<input type="checkbox" data-r="${esc(r.id)}" ${mt.picked[r.id] ? 'checked' : ''} aria-label="Fix ${esc(r.label)} ${esc(U.fmtDate(r.date))}">` : ''}</td><td>${UI.date(r.date)}</td><td>${r.t ? UI.txnLink(r.t, r.label + (r.num ? ' ' + r.num : '')) : esc(r.label + (r.num ? ' ' + r.num : ''))}</td><td>${esc(r.payee)}</td><td class="num">${UI.money(r.amount)}</td>
+          <td class="small">${esc(r.what.join('; '))}${r.why ? `<br><span class="warn-text">By hand: ${esc(r.why)}.</span>` : ''}${!r.sure && r.t && r.q ? `<br><span class="warn-text">Probably the same entry. Tick it if it is.</span> <button class="btn small" data-not="${esc(r.id)}">Not the same</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+        ${list.length > SHOW ? `<p class="muted small">Showing ${SHOW} of ${n0(list.length)}; search to narrow. Tick all covers every one.</p>` : ''}</section>
+      <section class="card qu-step"><h2>Accounts that differ</h2>
+        <div class="scroll-x"><table class="data compact" data-testid="qm-accounts"><thead><tr><th>Activity ${esc(U.fmtDate(mt.from))} – ${esc(U.fmtDate(mt.to))}</th><th class="num">VaultBook</th><th class="num">QuickBooks</th><th class="num">Difference</th><th class="num">After the ticked fixes</th></tr></thead><tbody>
+        ${acc.map((a) => accRow(esc(a.name), dir(a) * a.vb, dir(a) * a.qb, dir(a) * after[a.key])).join('')}</tbody><tfoot>${accRow('Net income', sums[0], sums[1], sums[2], 'grand')}</tfoot></table></div></section>`
+        : `<div class="banner ok" data-testid="qm-ok"><strong>QuickBooks matches VaultBook.</strong>&nbsp;All ${n0(c.matched)} entries from ${esc(U.fmtDate(mt.from))} to ${esc(U.fmtDate(mt.to))} agree in date, account and amount.</div>`) : ''}`,
+      'Checks every entry in both books: what QuickBooks is missing, what sits in another account, what differs, and brings QuickBooks in line with VaultBook.');
+    bind(el, b, list);
+  };
+
+  function bind(el, b, list) {
+    const $ = (s) => el.querySelector(s), re = () => UI.render(), on = (s, ev, f) => { const x = $(s); if (x) x.addEventListener(ev, f); };
+    const code = () => { mt.code = $('#qm-code').value.trim(); if (/^\d{6}$/.test(mt.code)) return true; UI.toast('Type the 6-digit link code the QuickBooks tool shows.', 'warn'); return false; };
+    on('#qm-code', 'change', () => { mt.code = $('#qm-code').value.trim(); });
+    ['from', 'to'].forEach((k) => U.dateCommit($('#qm-' + k), () => {}, () => { const v = $('#qm-' + k).value; if (!U.isDate(v)) return; mt[k] = v; if (mt.from > mt.to) mt[k === 'from' ? 'to' : 'from'] = v; if (mt.full) compare(b); re(); }));
+    on('#qm-check', 'click', () => { if (!code()) return; mt.err = ''; mt.run = null;
+      UI.busy($('#qm-check'), () => check(b).then(() => { mt.stale = false; }, (e) => { mt.err = e.message; }).then(here)); });
+    on('#qm-file', 'change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => { let d = null; try { d = JSON.parse(String(rd.result).replace(/^\ufeff/, '')); } catch (x) { /* below */ }
+        if (!d || d.format !== 'vaultbook-qb-full') { UI.toast('Choose the full QuickBooks export (VaultBook-QB-full-….json).', 'error'); return; }
+        Object.assign(mt, { full: d, source: f.name, linked: false, stale: false, run: null, okCo: false }); compare(b); re(); };
+      rd.readAsText(f); });
+    el.querySelectorAll('[data-cat]').forEach((x) => x.addEventListener('click', () => { mt.cat = x.dataset.cat; mt.q = ''; re(); }));
+    el.querySelectorAll('[data-r]').forEach((x) => x.addEventListener('change', () => { if (x.checked) mt.picked[x.dataset.r] = 1; else delete mt.picked[x.dataset.r]; re(); }));
+    on('#qm-all', 'change', (e) => { const v = e.target.checked; list.forEach((r) => { if (r.fix && v) mt.picked[r.id] = 1; else delete mt.picked[r.id]; }); re(); });
+    el.querySelectorAll('[data-not]').forEach((x) => x.addEventListener('click', () => { mt.reject[x.dataset.not] = 1; compare(b); re(); }));
+    on('#qm-okco', 'change', (e) => { mt.okCo = e.target.checked; re(); });
+    on('#qm-q', 'input', () => { mt.q = $('#qm-q').value; clearTimeout(mt.t); mt.t = setTimeout(() => { re(); const x = document.getElementById('qm-q'); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 250); });
+    on('#qm-halt', 'click', (e) => { mt.run.halt = true; e.target.disabled = true; });
+    on('#qm-fixb', 'click', () => { if (code()) fix(b); });
+    on('#qm-same', 'click', () => { if (!code()) return; mt.picked = {}; mt.cmp.rows.forEach((r) => { if (r.fix) mt.picked[r.id] = 1; }); fix(b); });
+    on('#qm-dl', 'click', () => U.download('VaultBook-QB-match-' + (b.company.name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'company') + '-' + U.today() + '.json', OB.qbupdate.toText(M.file(M.batches(b, mt.cmp, mt.picked))), 'application/json'));
+    on('#qm-xlsx', 'click', () => { const nm = {}; M.CATS.forEach((x) => { nm[x[0]] = x[1]; });
+      UI.exportMatrix('QuickBooks_match', [[{ v: b.company.name, bold: true }], [{ v: 'VaultBook against QuickBooks, ' + U.fmtDate(mt.from) + ' to ' + U.fmtDate(mt.to), bold: true }], [], ['Difference', 'Date', 'Entry', 'No.', 'Name', 'Amount', 'What differs', 'Fix'].map((h) => ({ v: h, bold: true }))]
+        .concat(mt.cmp.rows.map((r) => [nm[r.cat], U.fmtDate(r.date), r.label, r.num, r.payee, { v: r.amount / 100, money: true }, r.what.join('; '), r.fix ? { add: 'Record in QuickBooks', edit: 'Change in QuickBooks', void: 'Void in QuickBooks' }[r.fix] : 'By hand: ' + r.why])), 'xlsx', { report: true }); });
   }
 })();
 

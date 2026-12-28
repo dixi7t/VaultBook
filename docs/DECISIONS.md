@@ -606,7 +606,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: reports only; no schema change (DATA_VERSION 8).
 - Verification needed: user review.
 
-### DEC-065 — Claude connects through a shared folder and can only propose
+### DEC-065 — Match QuickBooks pairs by content and treats VaultBook as right
+- Date: 2026-12-28
+- Status: Accepted
+- Context: Update QuickBooks (DEC-044) needs QuickBooks' TxnID on each entry. A company imported from a .qbw has the file's record numbers instead, so nothing was linked. The user wants one option that makes QuickBooks the same as VaultBook.
+- Decision: pair by id where there is one, then by date + accounts + amounts, then looser rules that are "sure" only when a number or payee agrees; unsure pairs wait for the user unless they press Make QuickBooks the same. Entries only QuickBooks has are voided, never deleted, never pre-ticked, and the tool asks separately. The comparison refuses an export with unread types. New file format name so that an older tool refuses it.
+- Alternatives considered: a second comparison written in PowerShell (two engines to keep equal); writing one adjusting journal entry per account (balances agree, entries do not).
+- Risks: not run against real QuickBooks here.
+- Verification needed: a real company file on Windows.
+
+### DEC-066 — Claude connects through a shared folder and can only propose
 - Date: 2026-12-23
 - Status: Accepted (user asked for an MCP server; chose "Read, plus entries I approve", then asked for every report, answer and task)
 - Context: the books live in the browser's IndexedDB, so no outside program can read them. AGENTS.md forbids required cloud services.
