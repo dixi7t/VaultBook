@@ -1,6 +1,17 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.88.1  (2026-12-30)  Top expenses no longer count payroll twice
+----------------------------------------------------------------
+  * Fixed: VaultBook Intelligence, "Top 5 expenses". An account with
+    sub-accounts was listed at its full total and its sub-accounts were
+    listed again, so the shares could pass 100% (130.4% in the demo
+    company). Each amount is now counted once: sub-accounts are listed, and
+    the parent appears only for amounts posted to the parent itself.
+  * The same fix applies to top income accounts and to "Largest changes" in
+    "Why is profit different from last year?".
+  * Totals were always right and have not changed. No data format change.
+
 1.88.0  (2026-12-28)  Connect Claude to your books
 --------------------------------------------------
   * New page Company > Claude. It connects VaultBook to the Claude desktop

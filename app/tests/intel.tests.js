@@ -75,4 +75,28 @@
       eq(I.fromModel({ subject: 'invoices', shape: 'count', minDays: 90 }, 'x').minDays, 90);
     });
   });
+  test('VI-06 top expenses never count a parent account and its sub-accounts twice: the rows add up to the total', function () {
+    var cents = function (r) { return U.toCents(String(r[1])); };
+    return OB.Book.create(new OB.MemoryAdapter(), { name: 'Intel Demo' }).then(function (b) { return OB.demo.populate(b, DAY).then(function () { return b; }); }).then(function (b) {
+      var st = function () { return OB.reports.statement(b, { kind: 'pl', from: '2026-01-01', to: DAY, basis: 'accrual' }); };
+      var total = function (s) { return ['cogs', 'expense', 'oe'].reduce(function (t, k) { return t + (s.sections[k] ? s.sections[k].cells[0] : 0); }, 0); };
+      var id = function (n) { return b.accounts.find(function (a) { return a.name === n; }).id; };
+      var check = function (msg) {
+        var all = I.ask(b, 'top 99 expenses this year', {}, DAY), five = I.ask(b, 'Top 5 expenses this year', {}, DAY);
+        eq(U.sum(all.table.rows, cents), total(st()), msg + ': every row added together equals total expenses on the Profit and Loss');
+        ok(/make up 100\.0%\.$/.test(all.text), msg + ': ' + all.text);
+        eq(five.table.rows.length, 5); ok(parseFloat(/make up ([\d.]+)%/.exec(five.text)[1]) <= 100, msg + ': ' + five.text);
+        return all.table.rows;
+      };
+      var find = function (rows, n) { return rows.filter(function (r) { return cell(r[0]).indexOf(n) >= 0; }); };
+      var rows = check('demo');
+      eq(find(rows, 'Payroll Expenses').length, 0, 'the parent has nothing posted to it, so only its sub-accounts are listed');
+      eq(cents(find(rows, 'Wages & Salaries')[0]), b.accountBalance(id('Wages & Salaries'), DAY, '2026-01-01')); eq(find(rows, 'Payroll Taxes').length, 1);
+      // an amount posted to the parent itself is listed once, for that amount only
+      return b.saveTransaction({ type: 'journal', date: DAY, status: 'posted', jlines: [{ accountId: id('Payroll Expenses'), debit: 12345 }, { accountId: id('Checking'), credit: 12345 }] }).then(function () {
+        var own = find(check('parent with its own amount'), 'Payroll Expenses'); eq(own.length, 1); eq(cents(own[0]), 12345);
+        var why = I.ask(b, 'why are expenses different from last year?', {}, DAY); eq(find(why.table.rows, 'Payroll Expenses').length, 0, 'the largest changes do not repeat the sub-accounts under their parent');
+      });
+    });
+  });
 })(typeof window !== 'undefined' ? window : globalThis);
