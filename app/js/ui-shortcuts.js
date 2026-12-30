@@ -10,7 +10,7 @@
     r: ['#/reports', 'Reports'], x: ['#/settings', 'Settings and backup'], l: ['#/classes', 'Classes'], g: ['#/budgets', 'Budgets'], n: ['#/1099', '1099 setup'], k: ['#/builder', 'Custom report builder']
   };
   const MOD = UI.isMac ? '⌘' : 'Ctrl';
-  const GENERAL = [[MOD + ' K', 'Search, create anything, open any report, calculate (also Alt G)'], ['Alt N', 'Create a transaction'], [MOD + ' \\', 'Show or hide the sidebar'], ['?', 'Show this panel'], ['Esc', 'Close a dialog or the search']];
+  const GENERAL = [[MOD + ' K', 'Search, create anything, open any report, calculate (also Alt G)'], ['Alt N', 'Create a transaction'], [MOD + ' \\', 'Show or hide the sidebar'], ['/', 'Search accounts (on the Chart of accounts)'], ['?', 'Show this panel'], ['Esc', 'Close a dialog or the search']];
   const k = (s) => s.split(' ').map((x) => `<kbd>${OB.util.esc(x)}</kbd>`).join(' ');
 
   UI.showShortcuts = () => {
@@ -28,6 +28,8 @@
   document.addEventListener('keydown', (e) => {
     if (!UI.book || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || document.querySelector('.modal-backdrop, .palette-backdrop')) return;
     if (e.key === '?') { e.preventDefault(); UI.showShortcuts(); return; }
+    const find = e.key === '/' && document.querySelector('#main #acc-q');   // Chart of accounts: / goes to the account search
+    if (find) { e.preventDefault(); find.focus(); find.select(); return; }
     const key = e.key.toLowerCase();
     if (pending && Date.now() - pending < 1200 && GO[key]) { e.preventDefault(); pending = 0; UI.go(GO[key][0]); return; }
     pending = key === 'g' ? Date.now() : 0;
