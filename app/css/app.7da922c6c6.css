@@ -163,6 +163,7 @@ input.qty { width: 5rem; }
 .toolbar { display: flex; gap: .6rem; align-items: center; margin: 0 0 .9rem; flex-wrap: wrap; }
 .toolbar label { display: inline-flex; align-items: center; gap: .35rem; font-size: var(--fs-callout); color: var(--ink-2); }
 .toolbar input[type=search] { width: 280px; }
+.toolbar input.acc-search { width: 340px; }
 
 /* ---------- cards & banners ---------- */
 .card { background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; padding: 1.1rem 1.2rem; margin-bottom: 1rem; }
@@ -411,7 +412,7 @@ table.statement tr.first td { border-top: 1px solid var(--rule); }
   .dash, .form-grid, .form-grid.cols4, .form-grid.cols2, .kpis, .newmenu { grid-template-columns: 1fr; }
   .dash .span2, .dash .span3, .span2 { grid-column: auto; }
   .report { padding: 1rem; }
-  .toolbar input[type=search] { width: 100%; }
+  .toolbar input[type=search], .toolbar input.acc-search { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 

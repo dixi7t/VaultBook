@@ -739,3 +739,12 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: Node 375/375 (VI-06 failed before the fix); intel_ui 14/14; e2e 191/191; vaultbook_ui 45/45; claude_ui 30/30; both builds --check OK.
 - Status: PASS in automation.
 - Next action: user merges; open PRs that also rebuild the bundle must merge main and rebuild.
+
+## 1.90.0 checkpoint (2026-12-30) — Chart of accounts search
+- Branch `claude/project-thread-lrao74` on main 1.88.1 (1.89.0 is used by open PR #30). User asked for an account (ledger) search on the Chart of accounts.
+- Cause: a search box existed, but each pause in typing re-rendered the page, the box lost the cursor and the rest of the word was lost. "rent" also matched every "Current Asset".
+- Change: `routes.accounts` hides rows in place and keeps the search in the address with `replaceState`; `UI.accountMatcher` matches number, full name, type and description. Keys: / focus, Up/Down, Enter opens, Esc clears (`data-esc-clear` in `ui-keys.js`). The customer and vendor search boxes keep the cursor when their list is redrawn. No engine or schema change.
+- Files: `app/js/ui-pages.js`, `ui-keys.js`, `ui-shortcuts.js`, `schema.js` (1.90.0), `app/css/app.css`, CHANGELOG, USER_GUIDE, `app/tests/dev/accsearch_ui.js` (new), rebuilt index.html, bundles and `VaultBook-Claude.mcpb`.
+- Tests on the merged build: Node 375/375; accsearch_ui 23/23; e2e 191/191. Before merging main 1.88.1: vaultbook_ui 45/45; tally_ui 32/32; qbo26_ui 47/47; menubar_ui 17/17. Both builds --check OK. axe NOT RUN.
+- Status: PASS in automation.
+- Next action: user merges; PR #30 must then merge main and rebuild.

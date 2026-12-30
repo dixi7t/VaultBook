@@ -420,7 +420,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.88.1';
+  S.APP_VERSION = '1.90.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -19137,23 +19137,35 @@
     tr.addEventListener('click', (e) => { if (!e.target.closest('a,button,input,td.sel-col')) location.hash = tr.dataset.href; });   // the select column ticks, it does not open
   });
 
+  /** Account search test: every word typed must be found, in any order, in the account number, name (with the accounts it
+   *  sits under), type or description. In a type or description a word counts only from the start of a word, so "rent"
+   *  finds Rent & Lease and not every "Current Asset". */
+  UI.accountMatcher = (text) => {
+    const words = String(text || '').toLowerCase().split(/\s+/).filter(Boolean), b = UI.book;
+    return (a) => {
+      const name = (a.number + ' ' + b.accountFullName(a)).toLowerCase(), rest = ' ' + (S.TYPE[a.type].label + ' ' + (a.description || '')).toLowerCase().replace(/[^a-z0-9&]+/g, ' ');
+      return words.every((w) => name.indexOf(w) >= 0 || rest.indexOf(' ' + w) >= 0);
+    };
+  };
+
   /* =============== Chart of accounts =============== */
   routes.accounts = (el, r) => {
     const b = UI.book;
     const showInactive = r.params.inactive === '1';
-    const q = (r.params.q || '').toLowerCase();
-    const list = b.sortedAccounts((a) => (showInactive || a.active) && (!q || (a.name + ' ' + a.number + ' ' + S.TYPE[a.type].label).toLowerCase().indexOf(q) >= 0));
+    const list = b.sortedAccounts((a) => showInactive || a.active);   // the search hides rows in place (filter below)
     el.innerHTML = UI.page('Chart of accounts', `
       <button class="btn" id="acc-export">Export CSV</button>
       <label class="btn">Import CSV<input type="file" id="acc-import" accept=".csv" hidden></label>
       <button class="btn primary" id="acc-new">+ New account</button>`, `
-      <div class="toolbar"><input type="search" id="acc-q" placeholder="Search accounts" value="${esc(r.params.q || '')}" aria-label="Search accounts">
-      <label class="check"><input type="checkbox" id="acc-inactive" ${showInactive ? 'checked' : ''}> Show inactive</label></div>
+      <div class="toolbar"><input type="search" id="acc-q" class="acc-search" data-esc-clear placeholder="Search accounts by name, number or type" value="${esc(r.params.q || '')}" aria-label="Search accounts by name, number or type" title="Press / to search. Enter opens the highlighted account, Esc clears." autocomplete="off" data-testid="acc-q">
+      <label class="check"><input type="checkbox" id="acc-inactive" ${showInactive ? 'checked' : ''}> Show inactive</label>
+      <span class="muted small" id="acc-count" role="status" data-testid="acc-count"></span></div>
+      <div id="acc-none" data-testid="acc-none" hidden></div>
       <table class="data"><thead><tr><th>Number</th><th>Name</th><th>Type</th><th class="num">Balance</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
       ${list.map((a) => {
         const bs = S.isBS(a.type);
         const bal = bs ? b.accountBalance(a.id) : R.netIncome ? b.normalSign(a) * R.rawSum(b.splitIndex()[a.id], U.fiscalYearStart(U.today(), b.company.fiscalYearStartMonth), U.today()) : 0;
-        return `<tr class="${a.active ? '' : 'inactive'}"><td>${esc(a.number)}</td><td style="padding-left:${0.75 + depthOf(a) * 1.25}rem"><a href="#/register/${esc(a.id)}">${esc(a.name)}</a>${a.system ? ' <span class="badge">System</span>' : ''}${a.active ? '' : ' <span class="badge void">Inactive</span>'}${a.description ? `<div class="muted small">${esc(a.description)}</div>` : ''}</td>
+        return `<tr class="${a.active ? '' : 'inactive'}" data-acc="${esc(a.id)}"><td>${esc(a.number)}</td><td style="padding-left:${0.75 + depthOf(a) * 1.25}rem"><a href="#/register/${esc(a.id)}">${esc(a.name)}</a>${a.system ? ' <span class="badge">System</span>' : ''}${a.active ? '' : ' <span class="badge void">Inactive</span>'}${a.parentId && b.accById[a.parentId] ? `<div class="muted small acc-under" hidden>Under ${esc(b.accountFullName(b.accById[a.parentId]))}</div>` : ''}${a.description ? `<div class="muted small">${esc(a.description)}</div>` : ''}</td>
           <td>${esc(S.TYPE[a.type].label)}</td><td class="num">${UI.money(bal, { contra: bs && /^accumulated (depreciation|amortization)/i.test(a.name) })}${bs ? '' : '<div class="muted small">FY to date</div>'}</td>
           <td class="actions-cell"><button class="btn ghost small" data-edit="${esc(a.id)}">Edit</button>${bs && a.type !== 'ar' && a.type !== 'ap' && a.system !== 'OBE' ? `<button class="btn ghost small" data-ob="${esc(a.id)}">Opening balance</button>` : ''}</td></tr>`;
       }).join('')}</tbody></table>`, { html: 'Income and expense accounts show fiscal-year-to-date totals.' });
@@ -19162,9 +19174,36 @@
     el.querySelector('#acc-new').addEventListener('click', () => UI.editAccount(null).then((x) => { if (x) UI.render(); }).catch(UI.error));
     el.querySelectorAll('[data-edit]').forEach((x) => x.addEventListener('click', () => UI.editAccount(b.accById[x.dataset.edit]).then((y) => { if (y) UI.render(); }).catch(UI.error)));
     el.querySelectorAll('[data-ob]').forEach((x) => x.addEventListener('click', () => openingBalance(b.accById[x.dataset.ob])));
-    let t;
-    el.querySelector('#acc-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => UI.go('#/accounts?' + UI.qs({ q: e.target.value, inactive: showInactive ? 1 : '' })), 300); });
-    el.querySelector('#acc-inactive').addEventListener('change', (e) => UI.go('#/accounts?' + UI.qs({ q: r.params.q, inactive: e.target.checked ? 1 : '' })));
+    // The rows are hidden in place, so the cursor stays in the box while typing; the address keeps the search for Edit, Back and reload.
+    const box = el.querySelector('#acc-q'), none = el.querySelector('#acc-none'), rowsWrap = el.querySelector('table.data').parentNode;
+    const trs = [...el.querySelectorAll('tr[data-acc]')], cursor = UI.keys && UI.keys.cursor;
+    const addr = (inactive) => { const x = UI.qs({ q: box.value.trim(), inactive: inactive ? 1 : '' }); return '#/accounts' + (x ? '?' + x : ''); };
+    const filter = () => {
+      const q = box.value.trim(), hit = UI.accountMatcher(q); let n = 0;
+      trs.forEach((tr) => { const on = !q || hit(b.accById[tr.dataset.acc]); tr.hidden = !on; if (on) n++; const u = tr.querySelector('.acc-under'); if (u) u.hidden = !q; });
+      el.querySelector('#acc-count').textContent = q ? n + ' of ' + trs.length + ' accounts' : trs.length + ' accounts';
+      const off = q && !showInactive ? b.accounts.filter((a) => !a.active && hit(a)).length : 0;
+      none.hidden = !q || n > 0; rowsWrap.hidden = !none.hidden;
+      none.innerHTML = none.hidden ? '' : UI.empty('No account matches “' + esc(q) + '”.' + (off ? ' ' + off + ' inactive account' + (off === 1 ? ' does.' : 's do.') : ''),
+        `${off ? '<button type="button" class="btn" id="acc-off">Show inactive</button> ' : ''}<button type="button" class="btn" id="acc-clear">Clear search</button>`);
+      if (off && !none.hidden) none.querySelector('#acc-off').addEventListener('click', () => UI.go(addr(true)));
+      if (!none.hidden) none.querySelector('#acc-clear').addEventListener('click', () => { box.value = ''; changed(); box.focus(); });
+    };
+    const changed = () => {
+      filter();
+      history.replaceState(null, '', addr(showInactive)); UI._lastHash = location.hash;
+      rowsWrap.scrollTop = 0;
+      if (box.value.trim() && cursor) cursor.set(0, false);   // the first match is highlighted; Enter opens it
+    };
+    filter();
+    box.addEventListener('input', changed);
+    box.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !cursor) return;
+      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (step) { e.preventDefault(); const i = cursor.index(); cursor.set(i < 0 ? 0 : i + step); }
+      else if (e.key === 'Enter' && box.value.trim() && cursor.index() >= 0) { e.preventDefault(); cursor.open(); }
+    });
+    el.querySelector('#acc-inactive').addEventListener('change', (e) => UI.go(addr(e.target.checked)));
     el.querySelector('#acc-export').addEventListener('click', () => UI.exportMatrix('Chart_of_Accounts', [['Number', 'Name', 'Type', 'Description', 'Active', 'Balance']].concat(
       b.sortedAccounts().map((a) => [a.number, b.accountFullName(a), S.TYPE[a.type].label, a.description, a.active ? 'Yes' : 'No', UI.m(b.accountBalance(a.id))])), 'csv'));
     el.querySelector('#acc-import').addEventListener('change', (e) => importCSVFile(e.target.files[0], (table) => {
@@ -19411,6 +19450,7 @@
   };
 
   /* =============== Customers & vendors =============== */
+  let typingAt = -1;   // where the cursor was when typing in the search box redraws the list
   const contactList = (kind) => (el, r) => {
     const b = UI.book, title = kind === 'customer' ? 'Customers' : 'Vendors', base = kind === 'customer' ? 'customers' : 'vendors';
     const q = (r.params.q || '').toLowerCase();
@@ -19437,7 +19477,9 @@
     el.querySelector('#c-new').addEventListener('click', nb);
     if (el.querySelector('#c-new2')) el.querySelector('#c-new2').addEventListener('click', nb);
     let t;
-    el.querySelector('#c-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => UI.go('#/' + base + '?' + UI.qs({ q: e.target.value, inactive: r.params.inactive, tb: r.params.tb, sb: r.params.sb, sd: r.params.sd })), 300); });
+    const cq = el.querySelector('#c-q');
+    if (typingAt >= 0) { cq.focus({ preventScroll: true }); cq.setSelectionRange(typingAt, typingAt); typingAt = -1; }   // the list was redrawn while typing: stay in the box
+    cq.addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { if (!cq.isConnected) return; if (document.activeElement === cq) typingAt = cq.selectionStart; UI.go('#/' + base + '?' + UI.qs({ q: e.target.value, inactive: r.params.inactive, tb: r.params.tb, sb: r.params.sb, sd: r.params.sd })); }, 300); });
     el.querySelector('#c-inactive').addEventListener('change', (e) => UI.go('#/' + base + '?' + UI.qs({ q: r.params.q, inactive: e.target.checked ? 1 : '', tb: r.params.tb, sb: r.params.sb, sd: r.params.sd })));
     el.querySelector('#c-export').addEventListener('click', () => UI.exportMatrix(title, [['Name', 'Company', 'Email', 'Phone', 'Address', 'Terms', 'Active', 'Open balance']].concat(
       b.contacts.filter((c) => c.kind === kind).map((c) => [c.name, c.company, c.email, c.phone, c.address, c.terms, c.active ? 'Yes' : 'No', UI.m(b.contactBalance(c.id))])), 'csv'));
@@ -28787,7 +28829,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     r: ['#/reports', 'Reports'], x: ['#/settings', 'Settings and backup'], l: ['#/classes', 'Classes'], g: ['#/budgets', 'Budgets'], n: ['#/1099', '1099 setup'], k: ['#/builder', 'Custom report builder']
   };
   const MOD = UI.isMac ? '⌘' : 'Ctrl';
-  const GENERAL = [[MOD + ' K', 'Search, create anything, open any report, calculate (also Alt G)'], ['Alt N', 'Create a transaction'], [MOD + ' \\', 'Show or hide the sidebar'], ['?', 'Show this panel'], ['Esc', 'Close a dialog or the search']];
+  const GENERAL = [[MOD + ' K', 'Search, create anything, open any report, calculate (also Alt G)'], ['Alt N', 'Create a transaction'], [MOD + ' \\', 'Show or hide the sidebar'], ['/', 'Search accounts (on the Chart of accounts)'], ['?', 'Show this panel'], ['Esc', 'Close a dialog or the search']];
   const k = (s) => s.split(' ').map((x) => `<kbd>${OB.util.esc(x)}</kbd>`).join(' ');
 
   UI.showShortcuts = () => {
@@ -28805,6 +28847,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   document.addEventListener('keydown', (e) => {
     if (!UI.book || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || document.querySelector('.modal-backdrop, .palette-backdrop')) return;
     if (e.key === '?') { e.preventDefault(); UI.showShortcuts(); return; }
+    const find = e.key === '/' && document.querySelector('#main #acc-q');   // Chart of accounts: / goes to the account search
+    if (find) { e.preventDefault(); find.focus(); find.select(); return; }
     const key = e.key.toLowerCase();
     if (pending && Date.now() - pending < 1200 && GO[key]) { e.preventDefault(); pending = 0; UI.go(GO[key][0]); return; }
     pending = key === 'g' ? Date.now() : 0;
@@ -29004,6 +29048,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       if (overlayOpen() || document.documentElement.classList.contains('sb-focus') || document.querySelector('.nav-flyout.open')) return;
       if (inField && t.closest('.combo') && t.getAttribute('aria-expanded') === 'true') return;   // Esc first closes an open list
       if (inField && ctx === 'entry' && !t.closest('.modal, .drawer, .palette')) { e.preventDefault(); t.blur(); setTimeout(K.back); return; }   // like Tally/QuickBooks: Esc quits the entry
+      if (inField && t.value && t.dataset.escClear !== undefined) { e.preventDefault(); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); return; }   // a search box: the first Esc clears it
       if (inField) { if (t.closest('.modal, .drawer, .palette')) return; e.preventDefault(); t.blur(); const f = t.closest('form') || document.getElementById('main'); if (f) { if (!f.hasAttribute('tabindex')) f.setAttribute('tabindex', '-1'); f.focus({ preventScroll: true }); } return; }
       if (t.closest && t.closest('.modal, .drawer, .palette')) return;
       if (K.escLocal.some((fn) => { try { return fn(t); } catch (err) { return false; } })) return;   // the screen closes or clears something first (Bank feed panel / selection)

@@ -585,3 +585,6 @@ Next: the user loads the demo company from the start screen (Alt+L) and reviews 
 
 ### 2026-12-30 — VI — Top expenses count each amount once (1.88.1)
 - `plAccounts` in `app/js/intel.js` lists only statement nodes without children; a parent's `cells` include its sub-accounts. Regression check: Node VI-06. Details in `docs/PROJECT_STATE.md` "1.88.1 checkpoint".
+
+### 2026-12-30 — COA — Chart of accounts search (1.90.0)
+- The list filters in place (`routes.accounts`, `UI.accountMatcher` in `app/js/ui-pages.js`); do not go back to `UI.go` per keystroke, which drops the cursor. Regression check: `node app/tests/dev/accsearch_ui.js "$PWD/app/index.html"`. Details in `docs/PROJECT_STATE.md` "1.90.0 checkpoint".

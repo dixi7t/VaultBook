@@ -186,6 +186,7 @@
       if (overlayOpen() || document.documentElement.classList.contains('sb-focus') || document.querySelector('.nav-flyout.open')) return;
       if (inField && t.closest('.combo') && t.getAttribute('aria-expanded') === 'true') return;   // Esc first closes an open list
       if (inField && ctx === 'entry' && !t.closest('.modal, .drawer, .palette')) { e.preventDefault(); t.blur(); setTimeout(K.back); return; }   // like Tally/QuickBooks: Esc quits the entry
+      if (inField && t.value && t.dataset.escClear !== undefined) { e.preventDefault(); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); return; }   // a search box: the first Esc clears it
       if (inField) { if (t.closest('.modal, .drawer, .palette')) return; e.preventDefault(); t.blur(); const f = t.closest('form') || document.getElementById('main'); if (f) { if (!f.hasAttribute('tabindex')) f.setAttribute('tabindex', '-1'); f.focus({ preventScroll: true }); } return; }
       if (t.closest && t.closest('.modal, .drawer, .palette')) return;
       if (K.escLocal.some((fn) => { try { return fn(t); } catch (err) { return false; } })) return;   // the screen closes or clears something first (Bank feed panel / selection)

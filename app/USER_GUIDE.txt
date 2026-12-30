@@ -40,6 +40,9 @@ a) Create the company. Choose:
    - First month of the fiscal year (January for most small businesses).
 b) Review the chart of accounts (Chart of accounts). A standard US list is
    created for you. Add, rename, renumber or make sub-accounts as you like.
+   To find an account (ledger), press / or click the search box above the
+   list and type part of its number, name, type or description. Up and Down
+   choose, Enter opens the ledger, Esc clears the search.
 c) Enter opening balances. Pick a start date (usually the last day before your
    fiscal year). For each bank, credit card, loan and asset account, click
    "Opening balance" in the Chart of accounts and enter the statement balance.
@@ -1278,6 +1281,7 @@ Tab        Choose the highlighted suggestion and move on
 Up/Down    Move through suggestions (Down opens the full list)
 Esc        Close suggestions or a dialog
 t + -      In a date field: today, next day, previous day
+/          On the Chart of accounts: go to the account search
 
 
 12. COMPANY PASSWORD (SECURITY)

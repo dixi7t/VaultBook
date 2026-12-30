@@ -1,6 +1,21 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.90.0  (2026-12-30)  Search the Chart of accounts
+--------------------------------------------------
+  * Chart of accounts: the account search now filters as you type and the
+    cursor stays in the box. Before, the page redrew after the first letters
+    and the rest of what you typed was lost.
+  * It finds an account by number, name, type or description, with the words
+    in any order. The name of the account it sits under counts too, so
+    "payroll" also lists Wages & Salaries.
+  * The number of accounts found is shown beside the box. If only inactive
+    accounts match, it says so and offers to show them.
+  * Keyboard: / goes to the search, Up and Down choose an account, Enter opens
+    its ledger, Esc clears the search.
+  * Customers and Vendors: the search box also keeps the cursor while you type.
+  * No data format change.
+
 1.88.1  (2026-12-30)  Top expenses no longer count payroll twice
 ----------------------------------------------------------------
   * Fixed: VaultBook Intelligence, "Top 5 expenses". An account with
