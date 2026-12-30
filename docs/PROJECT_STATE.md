@@ -728,3 +728,14 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Known failing before this change: reclass_pick_ui times out waiting for its row; it fails the same way on main 1.85.0 in this environment.
 - Status: PASS in automation; NEEDS VERIFICATION in the real Claude desktop app and with Chrome's real folder picker.
 - Next action: user installs the add-on on Windows and tries it on the demo company first.
+
+## 1.88.1 checkpoint (2026-12-30) — Top expenses no longer count payroll twice
+- Branch `claude/project-thread-5r6pbn` on main 1.88.0. User asked: the "Top 5 expenses" answer added up to 130.4%.
+- Cause: `plAccounts` in `intel.js` read `ownCells`, a field `R.statement` never sets, so a parent account was listed at its rolled-up total and its sub-accounts were listed again.
+- Change: a statement node with children is only walked, never listed. Amounts posted to the parent itself still show, from its own child row. Also corrects top income and "Largest changes" (same function). Totals did not change; no schema change.
+- Demo company, 2026 to 12/30: before, Payroll Expenses 47.9% + Wages & Salaries 44.2% + ... = 130.4%; after, Wages & Salaries 44.2%, Cost of Goods Sold 25.0%, Rent & Lease 9.6%, Payroll Taxes 3.7%, Depreciation 3.0% = 85.5%; all accounts together = 100.0% = the Profit and Loss.
+- The audit's expected 19.3% for Payroll (and its 50.0% before) does not occur in the demo company: payroll is $263,005.42 of $549,307.73 = 47.9%.
+- Files: `app/js/intel.js`, `app/js/schema.js` (1.88.1), CHANGELOG, USER_GUIDE, `app/tests/intel.tests.js` (VI-06), rebuilt index.html, bundle and `VaultBook-Claude.mcpb`.
+- Tests: Node 375/375 (VI-06 failed before the fix); intel_ui 14/14; e2e 191/191; vaultbook_ui 45/45; claude_ui 30/30; both builds --check OK.
+- Status: PASS in automation.
+- Next action: user merges; open PRs that also rebuild the bundle must merge main and rebuild.

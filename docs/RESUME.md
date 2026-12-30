@@ -582,3 +582,6 @@ Next: the user loads the demo company from the start screen (Alt+L) and reviews 
 
 ### 2026-12-23 — AI — Connect Claude (1.88.0)
 - `js/claude.js` (rules, shared by app and server), `ui-claude.js` (`#/claude`), `tools/claude-mcp` (server). After changing any engine or report file run `python3 app/tools/build-mcpb.py`, then `build-site.py`. New report files must be listed in `tools/claude-mcp/server/engine.js`. Regression checks: Node AI-01..07, `node app/tests/dev/claude_ui.js`. Details in `docs/PROJECT_STATE.md` "1.88.0 checkpoint".
+
+### 2026-12-30 — VI — Top expenses count each amount once (1.88.1)
+- `plAccounts` in `app/js/intel.js` lists only statement nodes without children; a parent's `cells` include its sub-accounts. Regression check: Node VI-06. Details in `docs/PROJECT_STATE.md` "1.88.1 checkpoint".

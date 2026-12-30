@@ -420,7 +420,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.88.0';
+  S.APP_VERSION = '1.88.1';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -34664,8 +34664,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     if (subject === 'profit') { var n = st.tree.filter(function (x) { return x.kind === 'net' && x.section === 'net'; })[0]; return n ? n.cells[i] || 0 : 0; }
     return U.sum(PL_KEYS[subject], sec);
   }
-  function plAccounts(st, subject) {   // leaf accounts of the sections behind a subject, with their first-column value
-    var out = [], walk = function (n) { if (n.kind === 'group' && !n.accountId) { n.children.forEach(walk); return; } if (n.children && n.children.length) n.children.forEach(walk); if (n.accountId && n.cells && n.cells[0]) out.push({ id: n.accountId, label: n.label, v: n.ownCells ? n.ownCells[0] : n.cells[0] }); };
+  function plAccounts(st, subject) {   // the accounts behind a subject, each once, with their first-column value. A parent's cells are the total of its sub-accounts, so a node with children is never listed itself; what is posted to the parent is its own child row
+    var out = [], walk = function (n) { if (n.children && n.children.length) { n.children.forEach(walk); return; } if (n.accountId && n.cells && n.cells[0]) out.push({ id: n.accountId, label: n.label, v: n.cells[0] }); };
     PL_KEYS[subject].forEach(function (k) { if (st.sections[k]) st.sections[k].children.forEach(walk); });
     return out;
   }

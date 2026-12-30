@@ -650,6 +650,8 @@ VAULTBOOK INTELLIGENCE (1.42)
 - "More than N days" counts days past the due date; add "since invoice
   date" to count from the invoice date.
 - The grey line above each answer shows how the question was read.
+- Top expenses and top income list each sub-account by itself. A parent
+  account is listed only for amounts posted to the parent directly.
 
 PRINTING REPORTS (1.41)
 - Ctrl+P or Print on any report opens the print window with the real
