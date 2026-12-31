@@ -25,6 +25,11 @@ what this feature does. It works in any browser (Chrome, Edge, Firefox, Safari),
   the newest version of each company to it, using the key this browser remembers. The passphrase isn't asked. Old files
   are never deleted by this, and pruning only counts files of its own key.
 - **Copy setup link** puts the client ID in a link (`#/?gdid=…`) for another computer. It never replaces an ID already set.
+- **Cloud button, top right** (`#gd-sync`, 1.92.0): backs up now. Each version carries a random computer id (`dev`); if another
+  computer made a version this one hasn't restored or passed on, it asks which copy to keep. Never merges.
+- **Delete backups…** in the backup list: tick versions or a whole company, see what goes, type the current local time
+  (12:43 → 1243; 12- or 24-hour, the minute just passed still counts). No password is stored anywhere. It is a guard
+  against mistakes, not a secret.
 - **Turn off on this browser** forgets the key on that browser. The Drive copies stay. To delete them: Google
   Drive → Settings → Manage apps → VaultBook → *Delete hidden app data*.
 

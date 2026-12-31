@@ -169,6 +169,33 @@
       .then(function (pt) { return JSON.parse(td(pt)); }, function () { return null; });
   };
 
+  /* ---------------- deleting backups ---------------- */
+  /** The code that confirms a delete is the time on this computer's clock: 12:43 is 1243. 12-hour and 24-hour forms both
+   *  work, with or without a leading zero, and the minute just passed still counts. Pure. It stops deletion by mistake;
+   *  it is not a secret. */
+  G.timeCodeOk = function (text, now) {
+    var typed = String(text || '').replace(/[\s:.]/g, '').replace(/[ap]m?$/i, '');
+    if (!/^\d{3,4}$/.test(typed)) return false;
+    return [0, 60000].some(function (back) {
+      var d = new Date(now.getTime() - back), h = d.getHours(), m = ('0' + d.getMinutes()).slice(-2);
+      return [h, h % 12 || 12].some(function (x) { return typed === x + m || typed === ('0' + x).slice(-2) + m; });
+    });
+  };
+  /** Delete backups one by one. Only files in `list` (from listBackups) can go, never a key file.
+   *  Resolves { deleted: [file], failed: [file], error }. Stops at the first failure. */
+  G.deleteBackups = function (client, list, ids) {
+    var out = { deleted: [], failed: [], error: null }, files = list.filter(function (f) { return ids.indexOf(f.id) >= 0; });
+    return files.reduce(function (p, f) {
+      return p.then(function () {
+        if (out.error) { out.failed.push(f); return null; }
+        return client.remove(f.id).then(function () { out.deleted.push(f); }, function (e) {
+          if (e.status === 404) { out.deleted.push(f); return; }   // already gone
+          out.error = e; out.failed.push(f);
+        });
+      });
+    }, Promise.resolve()).then(function () { return out; });
+  };
+
   /* ---------------- version history ---------------- */
   /** Files to delete so that only the newest `keep` remain (files: Drive file list for one company). */
   G.toPrune = function (files, keep) {
@@ -261,6 +288,14 @@
         .then(function () { return G.getGoogleKeyFile(client); }).then(open);
     });
   };
+  /** Random id of this browser, stored with each version so another computer can tell whose it is. */
+  G.deviceId = function () { var st = G.state(); if (!st.deviceId) G.saveState({ deviceId: hex(rand(6)) }); return st.deviceId; };
+  /** Newest version saved by another computer that this one has not backed up over, restored or passed on yet, or null. Pure.
+   *  Versions from before 1.92.0 don't say who made them: they count only when newer than this computer's last backup. */
+  G.newerElsewhere = function (list, cs, deviceId) {
+    var seen = String((cs && cs.seenAt) || ''), last = String((cs && cs.lastAt) || '');
+    return list.filter(function (f) { return !f.locked && f.dev !== deviceId && f.createdAt > seen && (f.dev || f.createdAt > last); })[0] || null;
+  };
   /** Copy the newest version of every company sealed with `from` so that `to` opens it too ({ key, keyId } each).
    *  Nothing is deleted. Companies already copied (same version or newer) are skipped, so it can be run again.
    *  Resolves { copied, failed }. */
@@ -275,7 +310,7 @@
       return Object.keys(newest).filter(function (id) { return !have[id] || String(have[id].appProperties.createdAt) < String(newest[id].appProperties.createdAt); })
         .reduce(function (chain, id) {
           return chain.then(function () { return client.download(newest[id].id); }).then(function (t) { return G.unseal(from.key, t); }).then(function (bk) {
-            return G.upload(client, to.key, to.keyId, bk, { companyId: id, createdAt: newest[id].appProperties.createdAt }).then(function () { out.copied++; });
+            return G.upload(client, to.key, to.keyId, bk, { companyId: id, createdAt: newest[id].appProperties.createdAt, dev: newest[id].appProperties.dev || '' }).then(function () { out.copied++; });
           }).catch(function (e) { if (e.code !== 'BAD_SECRET') throw e; out.failed++; });   // one damaged file doesn't stop the others
         }, Promise.resolve());
     }).then(function () { return out; });
@@ -289,7 +324,7 @@
     var label = { companyName: backupObj.companyName, appVersion: backupObj.appVersion, createdAt: createdAt, counts: backupObj.counts || null, protected: !!backupObj.encrypted };
     var made;
     return Promise.all([G.seal(key, keyId, companyId, backupObj), G.sealLabel(key, companyId, label)]).then(function (r) {
-      return client.create({ name: G.fileName(companyId, createdAt), description: r[1], appProperties: { vb: 'backup', v: '1', companyId: companyId, createdAt: createdAt, keyId: keyId } }, r[0]);
+      return client.create({ name: G.fileName(companyId, createdAt), description: r[1], appProperties: { vb: 'backup', v: '1', companyId: companyId, createdAt: createdAt, keyId: keyId, dev: opts.dev == null ? G.deviceId() : opts.dev } }, r[0]);
     }).then(function (file) {
       made = file;
       file.size = file.size || null;
@@ -317,7 +352,7 @@
       return Promise.all(files.map(function (f) {
         var p = f.appProperties, key = pickKey(keys, p.keyId);
         return (key ? G.openLabel(key, p.companyId, f.description) : Promise.resolve(null)).then(function (label) {
-          return { id: f.id, size: f.size ? +f.size : null, companyId: p.companyId, createdAt: p.createdAt, keyId: p.keyId, locked: !key, label: label };
+          return { id: f.id, size: f.size ? +f.size : null, companyId: p.companyId, createdAt: p.createdAt, keyId: p.keyId, dev: p.dev || '', locked: !key, label: label };
         });
       }));
     });

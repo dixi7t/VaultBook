@@ -635,6 +635,15 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: gdrive.js, ui-gdrive.js, start screen; no data format change.
 - Verification needed: real Google account on two computers.
 
+### DEC-069 — One sync button that asks before replacing; deleting Drive backups is confirmed with the current time
+- Date: 2026-12-31
+- Status: Accepted (user requests, including the time code)
+- Context: the user wanted a manual sync icon at the top right and a password-guarded delete on the start window. The repository and site are public, so a fixed password, even hashed, could be guessed offline.
+- Decision: one click backs up; a newer copy from another computer (random `dev` id on each version) opens a choice. Deleting versions or a whole company's Drive backups asks for the time on the computer's clock.
+- Alternatives considered: a fixed or per-account master password (replaced by the time code, which needs nothing stored); automatic delete by age (built, then removed: the user said no; the 30-version limit stays); silent download of the newest copy (rejected: it could overwrite work); merging (rejected, as in DEC-058).
+- Risks: the time code stops mistakes, not a person who means to delete.
+- Verification needed: real Google account on two computers.
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded

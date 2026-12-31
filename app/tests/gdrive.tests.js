@@ -218,6 +218,45 @@
       });
   });
 
+  test('gdrive: sync notices a newer copy from another computer', function () {
+    var v = function (at, dev, locked) { return { id: at + dev, createdAt: at, dev: dev, locked: !!locked }; };
+    var n = function (list, cs) { var f = G.newerElsewhere(list, cs, 'me'); return f && f.id; };
+    eq(n([v('3', 'me'), v('1', 'me')], { lastAt: '3' }), null, 'only my own versions');
+    eq(n([v('4', 'pc2'), v('3', 'me')], { lastAt: '3' }), '4pc2', 'newer from another computer');
+    eq(n([v('5', 'me'), v('4', 'pc2')], { lastAt: '5' }), '4pc2', 'an automatic backup on top does not hide it');
+    eq(n([v('4', 'pc2')], { lastAt: '3', seenAt: '4' }), null, 'already restored or passed on');
+    eq(n([v('2', '')], { lastAt: '3' }), null, 'old versions without a computer id: older than mine');
+    eq(n([v('4', '')], { lastAt: '3' }), '4', 'old version, newer than mine');
+    eq(n([v('4', 'pc2', true)], {}), null, 'a locked version cannot be offered');
+  });
+
+  test('gdrive: deleting touches only the chosen backups', function () {
+    var d = fakeDrive(), c = d.client(), b, k, list;
+    return Promise.resolve().then(function () { return book('Del Co'); }).then(function (x) { b = x; return G.ensureGoogleKey(c); })
+      .then(function (x) { k = x; return [1, 2, 3].reduce(function (p, i) { return p.then(function () { var o = OB.backup.create(b); o.createdAt = '2026-12-0' + i + 'T10:00:00.000Z'; return G.upload(c, k.key, k.keyId, o); }); }, Promise.resolve()); })
+      .then(function () { return G.listBackups(c, k.key); })
+      .then(function (l) {
+        list = l;
+        var keyFile = Object.keys(d.files).filter(function (id) { return d.files[id].name === G.GOOGLE_KEY_FILE; })[0];
+        return G.deleteBackups(c, list, [list[1].id, list[2].id, keyFile]).then(function (r) {
+          eq(r.deleted.length, 2); eq(r.error, null); ok(d.files[keyFile], 'a key file can never be deleted this way');
+          return G.listBackups(c, k.key);
+        });
+      }).then(function (l) {
+        eq(l.length, 1); eq(l[0].createdAt, '2026-12-03T10:00:00.000Z', 'the newest stays');
+        d.expired = true;
+        return G.deleteBackups(c, l, [l[0].id]);
+      }).then(function (r) { eq(r.deleted.length, 0); eq(r.failed.length, 1); eq(r.error.code, 'AUTH', 'a failure is reported, not hidden'); });
+  });
+
+  test('gdrive: the delete code is the current local time', function () {
+    var at = function (h, m) { return new Date(2026, 11, 31, h, m, 30); };
+    ['1243', '12:43', '12:43 pm', '1242'].forEach(function (x) { ok(G.timeCodeOk(x, at(12, 43)), x); });
+    ['1244', '1241', '0043', '43', '', null, 'abcd', '12431'].forEach(function (x) { ok(!G.timeCodeOk(x, at(12, 43)), String(x)); });
+    ['1705', '505', '0505', '1704'].forEach(function (x) { ok(G.timeCodeOk(x, at(17, 5)), x); });
+    ['0000', '1200', '2359', '1159'].forEach(function (x) { ok(G.timeCodeOk(x, at(0, 0)), 'midnight ' + x); });
+  });
+
   test('gdrive: client ID check', function () {
     ok(G.isClientId(' 1234567890-abc.apps.googleusercontent.com '));
     ['', 'my passphrase', 'abc.apps.googleusercontent.com', '1-a.apps.googleusercontent.com.evil.com'].forEach(function (x) { ok(!G.isClientId(x), x); });

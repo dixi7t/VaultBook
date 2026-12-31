@@ -2898,6 +2898,19 @@ table.dc-inbox td.dc-name { width: 13rem; } table.dc-inbox td.dc-name a { displa
 .gd-start { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: .8rem 0; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: 10px; }
 .gd-start p { margin: .15rem 0 0; }
 .gd-start .btn { flex: none; }
+.gd-sync { position: relative; }
+.no-company .gd-sync { display: none; }
+.gd-dot { position: absolute; right: 5px; bottom: 5px; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--surface, #fff); background: transparent; display: none; }
+.gd-sync[data-state="ok"] .gd-dot { display: block; background: #12805c; }
+.gd-sync[data-state="warn"] .gd-dot { display: block; background: var(--danger, #b42318); }
+.gd-sync[data-state="busy"] svg { animation: gd-pulse 1s ease-in-out infinite alternate; }
+@keyframes gd-pulse { to { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .gd-sync[data-state="busy"] svg { animation: none; opacity: .5; } }
+@media (max-width: 760px) { #gd-chip { display: none; } }   /* the sync icon shows the same state */
+.gd-del { border: 1px solid var(--line); border-radius: 8px; margin: .7rem 0; padding: .5rem .8rem .7rem; }
+.gd-del legend { font-weight: 600; padding: 0 .3rem; }
+.gd-del-list { max-height: 14rem; overflow: auto; margin-top: .4rem; }
+.gd-del-list .check { display: flex; align-items: center; gap: .45rem; padding: .15rem 0; }
 .gd-keep { margin: .8rem 0 .2rem; }
 @media (max-width: 560px) { .gd-list thead { display: none; } .gd-list tr { display: block; padding: .5rem 0; } .gd-list td { display: block; border: 0; } }
 .gd-locked { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }

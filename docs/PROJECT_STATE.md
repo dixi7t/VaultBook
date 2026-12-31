@@ -746,3 +746,11 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: Node 378/378; gdrive_ui 43/43 (fake Google); e2e 192/192; vaultbook_ui 45/45; tabtitle_ui 7/7; both builds --check OK.
 - Status: PASS in automation; NEEDS VERIFICATION with a real Google account on two computers.
 - Next action: user presses "Use Google sign-in only" on the old computer, then signs in on the new one. PRs 30 and 32 rebuild the same bundle: whichever merges later must merge main and rebuild.
+
+## 1.92.0 checkpoint (2026-12-31) — Sync button and deleting old Drive backups
+- Branch `claude/project-thread-tyegus` on main 1.91.0 (DEC-069).
+- Change: `#gd-sync` in the topbar, `D.sync`, `G.newerElsewhere`, `dev` on each version, `seenAt` per company; Delete backups with `G.timeCodeOk/deleteBackups`. Automatic delete by age was tried and removed at the user's request. No data format change.
+- Tests: Node 381/381; gdrive_ui 60/60 (fake Google); e2e 192/192; vaultbook_ui 45/45; toolbar_ui 17/17; menubar_ui 17/17; tabtitle_ui 7/7; both builds --check OK.
+- Status: PASS in automation; NEEDS VERIFICATION with a real Google account on two computers.
+- Note: one e2e run failed because random ciphertext contained the letters "Acme"; the check now skips the ciphertext.
+- Next action: user tries the cloud button and a delete.

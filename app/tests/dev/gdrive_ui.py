@@ -271,6 +271,82 @@ async def main():
         check(not errors, 'No page errors (third browser)', errors)
         await ctx.close()
 
+        # ---- the cloud button at the top right ----
+        drive.files, drive.email = {}, 'owner@example.com'
+        ctx, pg, errors = await context(); ev = pg.evaluate
+        await pg.goto(link); await pg.wait_for_selector('#newco')
+        check(not await pg.is_visible('#gd-sync'), 'No sync button before a company is open')
+        await pg.fill('#newco input[name=name]', 'Sync Co'); await pg.click('#newco button[type=submit]')
+        await pg.wait_for_selector('#gd-sync')
+        await pg.click('#gd-sync'); await pg.click('.modal button:has-text("Sign in with Google")')
+        await pg.wait_for_function("document.querySelector('#gd-sync').dataset.state === 'ok'", timeout=15000)
+        mine = [f for f in drive.files.values() if f['appProperties'].get('vb') == 'backup']
+        check(len(mine) == 1, 'First click offers Google sign-in, then backs up', len(mine))
+        await ev("OB.ui.book.saveContact({ kind: 'customer', name: 'Typed Here LLC' })")
+        await pg.click('#gd-sync'); await pg.wait_for_selector('#toasts :text("Synced")')
+        check(len([f for f in drive.files.values() if f['appProperties'].get('vb') == 'backup']) == 2, 'One click backs up the latest changes')
+        await pg.click('#gd-sync'); await pg.wait_for_selector('#toasts :text("Already up to date")')
+        check(True, 'Nothing new: says it is up to date')
+        await ev('OB.gdrive.dropToken()'); await pg.click('#gd-sync'); await pg.wait_for_function('OB.gdrive.hasToken()')
+        check(True, 'After Google signs out, the same click signs in again')
+        await pg.wait_for_function("!document.querySelector('#gd-sync').getAttribute('aria-busy')")
+        if SHOTS: await pg.wait_for_timeout(4000); await pg.screenshot(path=SHOTS + '/sync.png'); await pg.set_viewport_size({'width': 390, 'height': 844}); await pg.wait_for_timeout(400); await pg.screenshot(path=SHOTS + '/sync-phone.png'); await pg.set_viewport_size({'width': 1440, 'height': 900})
+        # a second computer adds a customer and syncs
+        ctx2, pg2, errors2 = await context()
+        await pg2.goto(link); await pg2.click('[data-testid=restore-gdrive]'); await pg2.click('[data-restore]')
+        await pg2.click('.modal button:text-is(\'Restore "Sync Co"\')')
+        await pg2.wait_for_function("OB.ui.book && OB.ui.book.company.name === 'Sync Co'")
+        await pg2.evaluate("OB.ui.book.saveContact({ kind: 'customer', name: 'From Laptop LLC' })")
+        await pg2.click('#gd-sync'); await pg2.wait_for_selector('#toasts :text("Synced")')
+        check(not await pg2.query_selector('.modal') and not errors2, 'A company just restored syncs without a question', errors2)
+        await ctx2.close()
+        # back on the first computer: asks, keeps, asks no more; then the other way round
+        await pg.click('#gd-sync'); await pg.wait_for_selector('.modal:has-text("another computer")')
+        if SHOTS: await pg.wait_for_timeout(900); await pg.screenshot(path=SHOTS + '/sync-ask.png')
+        n = len(drive.files)
+        await pg.click('.modal button:has-text("Cancel")')
+        check(len(drive.files) == n and not await ev("OB.ui.book.contacts.some(c => c.name === 'From Laptop LLC')"), 'Cancel changes nothing')
+        await pg.wait_for_function("!document.querySelector('#gd-sync').getAttribute('aria-busy')")
+        await pg.click('#gd-sync'); await pg.click('.modal button:has-text("Get the other copy")')
+        await pg.click('.modal button:has-text("Replace \\"Sync Co")'); await pg.click('.modal .btn.danger:text-is("Replace")')
+        await pg.wait_for_function("OB.ui.book && OB.ui.book.contacts.some(c => c.name === 'From Laptop LLC')", timeout=15000)
+        check(await ev("OB.ui.book.contacts.some(c => c.name === 'Typed Here LLC')"), 'Getting the other copy brings its changes here')
+        await pg.wait_for_function("!document.querySelector('.modal') && !document.querySelector('#gd-sync').getAttribute('aria-busy')")
+        await pg.click('#gd-sync'); await pg.wait_for_selector('#toasts :text("Synced. Your")')
+        check(not await pg.query_selector('.modal'), 'It does not ask again about the same copy')
+        check(not errors, 'No page errors (sync)', errors)
+        await ctx.close()
+
+        # ---- deleting backups from the start window; the code is the time on this computer ----
+        names = lambda: sorted(f['name'] for f in drive.files.values() if f['appProperties'].get('vb') == 'backup')
+        CODE = "(() => { const d = new Date(); return d.getHours() + ('0' + d.getMinutes()).slice(-2); })()"
+        ctx, pg, errors = await context(); ev = pg.evaluate
+        await pg.goto(link); await pg.click('[data-testid=restore-gdrive]')
+        start = names()
+        await pg.click('.modal button:has-text("Delete backups")')
+        await pg.click('.modal button:has-text("Continue")')
+        check('Tick at least one' in await pg.inner_text('#gd-del-msg'), 'Nothing is ticked to start with')
+        await pg.click('[data-old]')
+        if SHOTS: await pg.wait_for_timeout(900); await pg.screenshot(path=SHOTS + '/delete.png')
+        await pg.click('.modal button:has-text("Continue")'); await pg.wait_for_selector('#gd-code')
+        t = await pg.inner_text('.modal')
+        check('Sync Co' in t and '1 will be left' in t and "can't be undone" in t, 'The question names the company, the versions and what is left', t)
+        wrong = await ev("(() => { const d = new Date(Date.now() + 5 * 3600e3 + 600e3); return d.getHours() + ('0' + d.getMinutes()).slice(-2); })()")
+        await pg.fill('#gd-code', wrong); await pg.click('.modal .btn.danger')
+        check("isn't the time" in await pg.inner_text('#gd-code-msg') and names() == start, 'A wrong time deletes nothing')
+        await pg.fill('#gd-code', await ev(CODE)); await pg.click('.modal .btn.danger')
+        await pg.wait_for_selector('.gd-list:has-text("1 version")')
+        check(len(names()) == 1 and names()[0] == start[-1], 'Old versions are deleted, the newest stays', names())
+        await pg.click('.modal button:has-text("Delete backups")'); await pg.click('[data-all]')
+        await pg.click('.modal button:has-text("Continue")'); await pg.wait_for_selector('#gd-code')
+        check('No backup of this company will be left' in await pg.inner_text('.modal'), 'Deleting every backup of a company is called out')
+        if SHOTS: await pg.wait_for_timeout(900); await pg.screenshot(path=SHOTS + '/delete-confirm.png')
+        await pg.fill('#gd-code', await ev(CODE)); await pg.click('.modal .btn.danger')
+        await pg.wait_for_selector('.modal:has-text("No backups in this Google account")')
+        check(names() == [] and any(f['name'] == 'vaultbook-key-google.json' for f in drive.files.values()), 'A whole company can be deleted; the account key stays')
+        check(not errors, 'No page errors (delete)', errors)
+        await ctx.close()
+
         # ---- first-time user, and a forgotten passphrase with no old computer ----
         for forgot in (False, True):
             drive.files = {k: f for k, f in real.items() if f['name'] == 'vaultbook-key.json' or not f['appProperties'].get('keyId', '').startswith('g')} if forgot else {}

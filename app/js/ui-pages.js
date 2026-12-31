@@ -200,7 +200,7 @@
             .then((how) => { if (!how) return;
               const data = OB.backup.prepareRestore(v.data, mode);
               if (UI.book && UI.book.company.id === data.company.id) UI.book.adapter.close();
-              return OB.db.writeCompanyData(data, prot).then(() => { UI.toast('Backup restored.'); return UI.openCompany(data.company.id, prot ? prot.dek : undefined); });
+              return OB.db.writeCompanyData(data, prot).then(() => { UI.toast('Backup restored.'); if (opts.onRestored) opts.onRestored(data.company.id); return UI.openCompany(data.company.id, prot ? prot.dek : undefined); });
             });
         });
       }).catch(UI.error);

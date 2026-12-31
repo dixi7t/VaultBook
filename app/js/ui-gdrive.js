@@ -215,6 +215,37 @@
     return run.busy;
   };
 
+  /** The cloud button at the top right. Backs up what is here; if another computer saved a newer copy, asks first. */
+  D.sync = () => {
+    const b = UI.book;
+    if (!b) return Promise.resolve(null);
+    const id = b.company.id;
+    if (!D.connected()) {
+      const why = G.unavailableReason(G.clientId());
+      if (why) return askClientId(why).then((ok) => (ok ? D.sync() : null));
+      return UI.confirm('Back up to Google Drive?', `<p>Sign in with Google and VaultBook saves <strong>${esc(b.company.name)}</strong> to a hidden folder in your own Google Drive, now and every few minutes while it's open. On another computer, sign in with the same account to get it back.</p>
+        <p class="muted small">${TRADE} To lock backups with your own passphrase instead, use Settings → Backup and restore.</p>`, { ok: 'Sign in with Google' }).then((yes) => (yes ? D.connect() : null));
+    }
+    return D.reconnectOnly().then(() => D.deviceKey()).then((dk) => {
+      if (!dk) { const e = new Error('Connect Google Drive again in Settings → Backup and restore.'); e.code = 'NOKEY'; throw e; }
+      const s = { client: client(), keys: { [dk.keyId]: dk.key } }, cs = G.companyState(id);
+      return G.listBackups(s.client, s.keys, id).then((list) => {
+        const f = G.newerElsewhere(list, cs, G.deviceId());
+        if (!f) return D.backupNow().then((r) => { UI.toast(r === 'unchanged' ? 'Already up to date in Google Drive.' : 'Synced. Your latest books are in Google Drive.'); return r; });
+        const changed = OB.backup.create(b).checksum !== cs.lastChecksum;
+        return UI.modal({ title: 'Google Drive has a copy from another computer',
+          html: `<p><strong>${esc(b.company.name)}</strong> was backed up from another computer on <strong>${esc(when(f.createdAt))}</strong>. The two copies can't be merged, so choose one.</p>
+            <div class="banner ${changed ? 'warn' : 'info'}">${changed ? 'This computer has changes that are not in Google Drive. Getting the other copy replaces them.' : 'Nothing has changed on this computer since its last backup.'}</div>`,
+          actions: [{ label: 'Cancel', value: null }, { label: 'Keep this computer’s copy', value: 'keep', primary: changed }, { label: 'Get the other copy', value: 'get', primary: !changed }] })
+          .then((act) => {
+            if (act === 'get') return restoreOne(s, f.id, id, f.createdAt);
+            if (act !== 'keep') return null;
+            return D.backupNow({ force: true }).then((r) => { G.setCompanyState(id, { seenAt: f.createdAt }); UI.toast('Synced. The other copy is kept as an older version.'); return r; });
+          });
+      });
+    }).finally(paint);
+  };
+
   /** Runs every 30 seconds while VaultBook is open. Never opens a sign-in window by itself. */
   function tick() {
     const st = G.state(), b = UI.book;
@@ -253,7 +284,18 @@
     if (!st.enabled) return { cls: 'off', text: 'Drive backup off', title: 'Automatic Google Drive backup is off' };
     return { cls: 'ok', text: cs.lastAt ? 'Drive ✓ ' + ago(cs.lastAt) : 'Drive: not yet', title: cs.lastAt ? 'Last Google Drive backup ' + new Date(cs.lastAt).toLocaleString() : 'No Google Drive backup of this company yet' };
   }
+  /** The cloud button: a green dot when backed up, red when something needs attention. */
+  function paintSync() {
+    const el = document.getElementById('gd-sync');
+    if (!el) return;
+    if (!el.dataset.on) { el.dataset.on = '1'; el.addEventListener('click', () => { if (el.getAttribute('aria-busy')) return; el.setAttribute('aria-busy', 'true'); D.sync().catch(UI.error).finally(() => el.removeAttribute('aria-busy')); }); }
+    const s = chipState(), cs = UI.book && s ? G.companyState(UI.book.company.id) : {};
+    el.dataset.state = !s ? '' : s.cls === 'ok' && !cs.lastAt ? '' : s.cls;
+    el.title = 'Sync with Google Drive' + (s ? ' (' + (s.cls === 'ok' && cs.lastAt ? 'last backup ' + ago(cs.lastAt) : s.text) + ')' : '');
+    el.setAttribute('aria-label', el.title);
+  }
   function paint() {
+    paintSync();
     const el = chip();
     if (el) {
       const s = chipState();
@@ -349,20 +391,23 @@
       const g = G.groupBackups(list);
       return pick(s, g, list, new Set(here.map((c) => c.id)), note).then((act) => {
         if (!act || act.other) return act ? 'other' : null;
+        if (act.del) return deleteFlow(s, g, list).then(() => showBackups(s, currentId, ''));
         if (act.unlock != null) {
           return tryPassphrase(s.passFile, act.unlock).then((key) => { s.keys[s.passFile.keyId] = key; return showBackups(s, currentId, ''); },
             (e) => { if (e.code === 'BAD_SECRET') return showBackups(s, currentId, e.message); throw e; });
         }
         const k = act.keep && sessionKey(s);
         return (k ? useKey(s, k, k.mode).then(() => G.saveState({ enabled: true })) : Promise.resolve())
-          .then(() => (act.all ? restoreAll(s, g) : restoreOne(s, act.restore, currentId)));
+          .then(() => (act.all ? restoreAll(s, g) : restoreOne(s, act.restore, currentId, newestOf(list, act.restore))));
       });
     });
   }
-  function restoreOne(s, fileId, currentId) {
+  /** Time of the newest version of the company that file belongs to: after a restore, everything up to it was seen. */
+  const newestOf = (list, fileId) => { const f = list.find((x) => x.id === fileId); return list.find((x) => x.companyId === f.companyId).createdAt; };
+  function restoreOne(s, fileId, currentId, seenAt) {
     UI.toast('Downloading…');
     return G.fetchBackup(s.client, s.keys, fileId).then((bk) => {
-      UI.restoreFlow(new Blob([JSON.stringify(bk)], { type: 'application/json' }), currentId, { keepId: true });
+      UI.restoreFlow(new Blob([JSON.stringify(bk)], { type: 'application/json' }), currentId, { keepId: true, onRestored: (id) => G.setCompanyState(id, { seenAt }) });
       return null;
     });
   }
@@ -378,7 +423,7 @@
         const v = OB.backup.validate(bk);
         if (!v.ok) throw new Error(v.errors[0] || 'The backup did not pass its checks.');
         if (v.data.company.id !== c.id) throw new Error('The backup belongs to another company.');
-        return OB.db.writeCompanyData(OB.backup.prepareRestore(v.data, 'replace'), null).then(() => { done.push(c.name); });
+        return OB.db.writeCompanyData(OB.backup.prepareRestore(v.data, 'replace'), null).then(() => { G.setCompanyState(c.id, { seenAt: c.versions[0].createdAt }); done.push(c.name); });
       }).catch((e) => { if (e.code === 'AUTH') throw e; failed.push(c.name + ': ' + e.message); });
     }), Promise.resolve()).then(() => {
       const ul = (a) => `<ul>${a.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
@@ -389,7 +434,74 @@
           ${failed.length ? `<div class="banner danger">Not restored. Nothing was changed for these:</div>${ul(failed)}` : ''}` });
     }).then(() => { if (!UI.book) UI.render(); return null; });
   }
-  /** The restore screen. Resolves { restore: fileId, keep } | { all, keep } | { unlock: passphrase } | { other } | null. */
+  /* ---------------- delete old backups ---------------- */
+  /** Choose versions (or every backup of a company), then see exactly what goes and type the current time. */
+  function deleteFlow(s, g, list) {
+    const names = {}; g.companies.forEach((c) => { names[c.id] = c.name; });
+    const by = new Map();
+    list.forEach((f) => { if (!by.has(f.companyId)) by.set(f.companyId, []); by.get(f.companyId).push(f); });
+    const groups = [...by].map(([id, vs], i) => ({ id, vs, name: names[id] || 'Locked company ' + (i + 1) }));
+    const byId = new Map(list.map((f) => [f.id, f]));
+    return UI.modal({
+      title: 'Delete backups from Google Drive', wide: true,
+      html: `<p>Tick the backups to delete from Google Drive${s.email ? ' (<strong>' + esc(s.email) + '</strong>)' : ''}. The books on this computer are not touched.</p>
+        ${groups.map((c, i) => `<fieldset class="gd-del"><legend>${esc(c.name)}</legend>
+          ${c.vs.length > 1 ? `<button type="button" class="btn small" data-old="${i}">Tick all but the newest</button> ` : ''}<button type="button" class="btn small" data-all="${i}">Tick all of this company</button>
+          <div class="gd-del-list">${c.vs.map((v, j) => `<label class="check"><input type="checkbox" data-g="${i}" data-j="${j}" value="${esc(v.id)}"> ${esc(when(v.createdAt))}${j === 0 ? ' <span class="badge">Newest</span>' : ''}${v.locked ? ' <span class="badge">🔒 Old passphrase</span>' : ''} <span class="muted small">${size(v.size)}</span></label>`).join('')}</div></fieldset>`).join('')}
+        <p id="gd-del-msg" class="warn-text small" role="alert" hidden></p>`,
+      actions: [{ label: 'Back', value: null }, { label: 'Continue', primary: true, collect: (m) => {
+        const ids = [...m.querySelectorAll('input[data-g]:checked')].map((x) => x.value);
+        if (ids.length) return ids;
+        const msg = m.querySelector('#gd-del-msg'); msg.textContent = 'Tick at least one backup.'; msg.hidden = false; return false;
+      } }],
+      onMount: (m) => m.addEventListener('click', (e) => {
+        const old = e.target.closest('[data-old]'), all = e.target.closest('[data-all]');
+        if (old) m.querySelectorAll(`input[data-g="${old.dataset.old}"]`).forEach((x) => { x.checked = x.dataset.j !== '0'; });
+        if (all) m.querySelectorAll(`input[data-g="${all.dataset.all}"]`).forEach((x) => { x.checked = true; });
+      })
+    }).then((ids) => {
+      if (!ids) return null;
+      return confirmDelete(groups, ids).then((yes) => {
+        if (!yes) return null;
+        UI.toast('Deleting…');
+        return G.deleteBackups(s.client, list, ids).then((r) => {
+          r.deleted.forEach((f) => forgetVersion(s, by.get(f.companyId), f, r.deleted));
+          if (!r.error) { UI.toast(`Deleted ${plural(r.deleted.length, 'backup', 'backups')} from Google Drive.`); return null; }
+          if (r.error.code === 'AUTH') throw r.error;
+          return UI.modal({ title: 'Not everything was deleted', html: `<p>${plural(r.deleted.length, 'backup was', 'backups were')} deleted. ${plural(r.failed.length, 'backup is', 'backups are')} still in Google Drive.</p><div class="banner danger">${esc(r.error.message)}</div>` });
+        });
+      });
+    });
+    /** Shows what goes. Resolves true once the current time is typed. */
+    function confirmDelete(gs, ids) {
+      const set = new Set(ids);
+      const rows = gs.map((c) => {
+        const gone = c.vs.filter((v) => set.has(v.id)); if (!gone.length) return '';
+        const left = c.vs.length - gone.length;
+        return `<li><strong>${esc(c.name)}</strong>: ${plural(gone.length, 'backup', 'backups')} (${gone.slice(0, 5).map((v) => esc(when(byId.get(v.id).createdAt))).join('; ')}${gone.length > 5 ? `; and ${gone.length - 5} older` : ''}). ${left ? left + ' will be left.' : '<strong class="warn-text">No backup of this company will be left in Google Drive.</strong> If you open it on a computer with automatic backup on, it is backed up again.'}</li>`;
+      }).join('');
+      return UI.modal({
+        title: `Delete ${plural(ids.length, 'backup', 'backups')} for good?`,
+        html: `<ul>${rows}</ul><div class="banner warn">This can't be undone. The books on this computer are not touched.</div>
+          <label class="field"><span>To confirm, type the time now on this computer. For example, 12:43 is 1243.</span><input id="gd-code" inputmode="numeric" autocomplete="off" maxlength="8"></label>
+          <p id="gd-code-msg" class="warn-text small" role="alert" hidden></p>`,
+        actions: [{ label: 'Cancel', value: false }, { label: 'Delete', danger: true, collect: (m) => {
+          if (G.timeCodeOk(m.querySelector('#gd-code').value, new Date())) return true;
+          const msg = m.querySelector('#gd-code-msg'); msg.textContent = "That isn't the time on this computer's clock. Nothing was deleted."; msg.hidden = false; return false;
+        } }]
+      });
+    }
+  }
+  /** The version this computer thinks of as its last backup is gone: make the next backup upload again, and don't claim one exists. */
+  function forgetVersion(s, versions, f, deleted) {
+    if (otherAccount(s.email)) return;
+    const cs = G.state().companies[f.companyId];
+    if (!cs || !cs.lastAt || (cs.lastFileId !== f.id && cs.lastAt !== f.createdAt)) return;
+    const left = versions.filter((v) => !deleted.includes(v)), seenAt = [cs.seenAt || '', cs.lastAt].sort()[1];
+    G.setCompanyState(f.companyId, { seenAt, lastAt: left.length ? left[0].createdAt : '', lastCheckAt: '', lastChecksum: '', lastFileId: '', lastSize: null });
+  }
+
+  /** The restore screen. Resolves { restore: fileId, keep } | { all, keep } | { unlock: passphrase } | { other } | { del } | null. */
   function pick(s, g, list, here, note) {
     const who = s.email ? `Signed in as <strong>${esc(s.email)}</strong>.` : 'Signed in with Google.';
     const other = { label: 'Use another Google account', value: { other: true } };
@@ -420,7 +532,7 @@
         ${canKeep ? '<label class="check gd-keep"><input type="checkbox" id="gd-keep" checked> Keep backing up this computer to this Google account</label>' : ''}
         ${rows ? '<p class="muted small">Nothing on this computer is replaced without asking you first. Work on a company on one computer at a time: backups are copies, they do not merge.</p>' : ''}
         ${locked}`,
-      actions: [{ label: 'Close', value: null }, other].concat(missing.length > 1 ? [{ label: `Restore all ${missing.length} to this computer`, primary: true, collect: (m) => ({ all: true, keep: keep(m) }) }] : []),
+      actions: [{ label: 'Close', value: null }, { label: 'Delete backups…', value: { del: true } }, other].concat(missing.length > 1 ? [{ label: `Restore all ${missing.length} to this computer`, primary: true, collect: (m) => ({ all: true, keep: keep(m) }) }] : []),
       onMount: (m, close) => {
         const unlock = () => close({ unlock: m.querySelector('#gd-pass').value });
         m.addEventListener('click', (e) => {
