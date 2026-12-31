@@ -1,6 +1,26 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.91.0  (2026-12-31)  Sign in with Google and get your companies back
+---------------------------------------------------------------------
+  * New computer? Press "Sign in with Google" on the first screen. VaultBook
+    lists every company backed up in that Google account, when each was last
+    backed up and how many versions there are. Restore one, pick an older
+    version, or restore all of them at once.
+  * Google Drive backup no longer needs a passphrase. Signing in to the same
+    Google account is enough. Anyone who can open that Google account can
+    open these backups, and Google could too, so use 2-Step Verification.
+    Locking backups with your own passphrase is still there as an option.
+  * Already using a passphrase? Nothing changes until you press "Use Google
+    sign-in only" in Settings > Backup and restore, on a computer where
+    Drive backup already works. You don't need the passphrase for that. The
+    newest backup of each company is copied; the old ones are not deleted.
+  * "Copy setup link" (same place) opens VaultBook on another computer with
+    the Google client ID filled in.
+  * Clear messages when the client ID is typed as the passphrase, the wrong
+    Google account is used, or the browser blocks the sign-in window.
+  * No data format change.
+
 1.88.1  (2026-12-30)  Top expenses no longer count payroll twice
 ----------------------------------------------------------------
   * Fixed: VaultBook Intelligence, "Top 5 expenses". An account with

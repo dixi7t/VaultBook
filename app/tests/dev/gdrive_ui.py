@@ -2,8 +2,8 @@
 VaultBook Google Drive backup — browser test (developer-only, not needed to run the app).
 Serves the app over http://127.0.0.1 (Google sign-in refuses file://), replaces Google's sign-in library and the
 Drive REST API with in-memory fakes, then checks: setup text, client ID entry, connect with a new passphrase,
-encrypted upload, unchanged-skip, a second version, expired sign-in -> Reconnect chip, and a restore into a
-brand-new browser profile with only the Google account and the passphrase.
+encrypted upload, unchanged-skip, a second version, expired sign-in -> Reconnect chip, a restore into a brand-new
+browser profile with the passphrase, the switch to Google sign-in only, and restoring with no passphrase at all.
 Requires: Python 3 + Playwright (Chromium).
 Usage: python3 app/tests/dev/gdrive_ui.py [/path/to/app/index.html]
 """
@@ -14,6 +14,7 @@ from playwright.async_api import async_playwright
 APP = sys.argv[1] if len(sys.argv) > 1 else os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'index.html'))
 ROOT = os.path.dirname(APP)
 results = []
+SHOTS = os.environ.get('SHOTS')   # folder for screenshots, optional
 
 
 def check(cond, name, detail=''):
@@ -43,6 +44,7 @@ window.google = { accounts: { oauth2: {
 class FakeDrive:
     def __init__(self):
         self.files, self.n, self.sessions, self.bodies = {}, 0, {}, []
+        self.email = 'owner@example.com'
 
     def make(self, meta, content):
         self.n += 1
@@ -71,7 +73,7 @@ class FakeDrive:
             return await route.fulfill(status=204)
         js = lambda o, s=200, h=None: route.fulfill(status=s, body=json.dumps(o), content_type='application/json', headers=h)
         if u.path == '/drive/v3/about':
-            return await js({'user': {'emailAddress': 'owner@example.com', 'displayName': 'Owner'}})
+            return await js({'user': {'emailAddress': self.email, 'displayName': 'Owner'}})
         if u.path == '/drive/v3/files' and req.method == 'GET':
             q = qs.get('q', [''])[0]
             return await js({'files': [{k: f[k] for k in ('id', 'name', 'size', 'createdTime', 'appProperties', 'description')} for f in self.files.values() if self.match(f, q)]})
@@ -107,6 +109,7 @@ async def main():
             await ctx.route('https://accounts.google.com/gsi/client', lambda r: r.fulfill(status=200, body=FAKE_GIS, content_type='application/javascript'))
             await ctx.route('https://www.googleapis.com/**', drive.handle)
             pg = await ctx.new_page()
+            pg.set_default_timeout(15000)
             errs = []
             pg.on('pageerror', lambda e: errs.append(str(e)))
             return ctx, pg, errs
@@ -116,8 +119,8 @@ async def main():
         await pg.goto(base)
         await pg.wait_for_selector('#newco')
         lives = await pg.inner_text('[data-testid=data-lives]')
-        check('Google Drive' in lives and 'passphrase' in lives and 'Restore from Google Drive' in lives, '"Where your data lives" explains Google Drive backup', lives)
-        check(await pg.is_visible('[data-testid=restore-gdrive]'), 'Company list offers Restore from Google Drive')
+        check('Google Drive' in lives and 'passphrase' in lives and 'Sign in with Google' in lives, '"Where your data lives" explains Google Drive backup', lives)
+        check(await pg.is_visible('[data-testid=restore-gdrive]'), 'Company list offers Sign in with Google')
         check(not await ev("[...document.scripts].some(s => /accounts.google.com/.test(s.src))"), 'Google sign-in is not loaded until the user asks')
 
         await pg.fill('#newco input[name=name]', 'Drive Test Co'); await pg.check('#newco input[name=sample]'); await pg.click('#newco button[type=submit]')
@@ -130,11 +133,11 @@ async def main():
         await pg.wait_for_selector('[data-testid=gdrive-card] h2')
         card = await pg.inner_text('[data-testid=gdrive-card]')
         check('client ID' in card, 'Without a client ID the card says what is needed', card)
-        await pg.fill('#gd-cid', 'test-client.apps.googleusercontent.com'); await pg.click('#gd-cid-save')
+        await pg.fill('#gd-cid', '1234567890-test.apps.googleusercontent.com'); await pg.click('#gd-cid-save')
         await pg.wait_for_selector('#gd-connect')
-        check(await ev("JSON.parse(localStorage.getItem('OfflineBooksUS.gdrive.v1')).clientId") == 'test-client.apps.googleusercontent.com', 'Client ID saved on this browser')
+        check(await ev("JSON.parse(localStorage.getItem('OfflineBooksUS.gdrive.v1')).clientId") == '1234567890-test.apps.googleusercontent.com', 'Client ID saved on this browser')
 
-        await pg.click('#gd-connect')
+        await pg.click('.gd-adv:has(#gd-connect-pass) summary'); await pg.click('#gd-connect-pass')   # the optional passphrase
         await pg.wait_for_selector('#gd-p1')
         await pg.fill('#gd-p1', 'blue river 42 lantern'); await pg.fill('#gd-p2', 'blue river 42 lanterm')
         await pg.click('.modal .btn.primary')
@@ -168,8 +171,14 @@ async def main():
         await pg.click('#gd-chip')
         await pg.wait_for_function("document.getElementById('gd-chip').textContent.includes('Drive ✓')", timeout=10000)
         check(True, 'Clicking the chip signs in again and resumes')
+        # signing in with another account by mistake never redirects backups
+        n = len(drive.files)
+        drive.email = 'other@example.com'; await ev('OB.gdrive.dropToken()')
+        msg = await ev("OB.ui.gdrive.reconnect().then(() => '', (e) => e.message)")
+        check('other@example.com' in msg and len(drive.files) == n and not await ev('OB.gdrive.hasToken()'), 'Reconnecting with a different Google account is refused', msg)
+        drive.email = 'owner@example.com'; await ev('OB.ui.gdrive.reconnect()')
         check(not errors, 'No page errors (first browser)', errors)
-        await ctx.close()
+        old_ctx, old_pg, old_errors = ctx, pg, errors   # the old computer stays on
 
         # ---- a brand-new browser: only the Google account and the passphrase ----
         ctx, pg, errors = await context()
@@ -178,12 +187,18 @@ async def main():
         await pg.wait_for_selector('[data-testid=restore-gdrive]')
         await pg.click('[data-testid=restore-gdrive]')
         await pg.wait_for_selector('#gd-cid2')
-        await pg.fill('#gd-cid2', 'test-client.apps.googleusercontent.com'); await pg.click('.modal .btn.primary')
-        await pg.wait_for_selector('#gd-pass', timeout=10000)
-        await pg.fill('#gd-pass', 'not my passphrase'); await pg.click('.modal .btn.primary')
+        await pg.fill('#gd-cid2', '1234567890-test.apps.googleusercontent.com'); await pg.click('.modal .btn.primary')
+        await pg.wait_for_selector('[data-testid=gd-locked]', timeout=10000)
+        if SHOTS: await pg.wait_for_timeout(900); await pg.screenshot(path=SHOTS + '/locked.png')
+        t = await pg.inner_text('.modal')
+        check('1 company backed up' in t and 'Last backup' in t and 'Forgot it?' in t, 'Locked backups: the count, the time and the way out show without the passphrase', t)
+        await pg.fill('#gd-pass', '1234567890-test.apps.googleusercontent.com'); await pg.press('#gd-pass', 'Enter')
         await pg.wait_for_selector('.modal .banner.danger', timeout=20000)
-        check('not correct' in await pg.inner_text('.modal .banner.danger'), 'A wrong passphrase is refused')
-        await pg.fill('#gd-pass', 'blue river 42 lantern'); await pg.click('.modal .btn.primary')
+        check('client ID, not the passphrase' in await pg.inner_text('.modal .banner.danger'), 'Typing the client ID as the passphrase is explained')
+        await pg.fill('#gd-pass', 'not my passphrase'); await pg.click('#gd-unlock')
+        await pg.wait_for_selector('.modal .banner.danger:has-text("not correct")', timeout=20000)
+        check(True, 'A wrong passphrase is refused')
+        await pg.fill('#gd-pass', 'blue river 42 lantern'); await pg.click('#gd-unlock')
         await pg.wait_for_selector('.gd-list', timeout=20000)
         lst = await pg.inner_text('.gd-list')
         check('Drive Test Co' in lst and '3 versions' in lst, 'Restore list shows the company name and its versions', lst)
@@ -198,6 +213,82 @@ async def main():
         check(n2 == txns and has, 'New browser restores every transaction and the latest change', (n2, txns, has))
         check(not errors, 'No page errors (new browser)', errors)
         await ctx.close()
+
+        # ---- the old computer switches to Google sign-in only (passphrase never typed) ----
+        pg, ev = old_pg, old_pg.evaluate
+        before = set(drive.files)
+        await ev("location.hash = '#/settings?tab=backup'")
+        await pg.wait_for_selector('#gd-simple')
+        if SHOTS: await pg.wait_for_timeout(900); await pg.locator('[data-testid=gdrive-card]').screenshot(path=SHOTS + '/settings.png')
+        await pg.click('#gd-simple')
+        t = await pg.inner_text('.modal')
+        check('Google could too' in t and 'stay in Drive' in t, 'The switch says what changes', t)
+        await pg.click('.modal .btn.primary')
+        await pg.wait_for_function("OB.gdrive.state().mode === 'google' && !document.querySelector('#gd-simple')", timeout=20000)
+        await pg.wait_for_function("/No passphrase needed/.test(document.querySelector('[data-testid=gdrive-card]').textContent)")
+        check(before <= set(drive.files), 'No old backup is deleted')
+        # a second company, backed up the simple way
+        await ev("OB.db.createCompany({ name: 'Second Shop LLC' }).then((b) => OB.sample.populate(b).then(() => OB.ui.openCompany(b.company.id)))")
+        await pg.wait_for_function("OB.ui.book && OB.ui.book.company.name === 'Second Shop LLC'")
+        await ev("OB.ui.gdrive.backupNow({ force: true })")
+        link = await ev('OB.ui.gdrive.setupLink()')
+        check(not old_errors, 'No page errors (old computer)', old_errors)
+        await old_ctx.close()
+
+        # ---- another new computer: setup link, Google sign-in, nothing else ----
+        ctx, pg, errors = await context()
+        ev = pg.evaluate
+        await pg.goto(link)
+        await pg.wait_for_selector('[data-testid=restore-gdrive]')
+        check('gdid' not in pg.url and await ev('OB.gdrive.clientId()') == '1234567890-test.apps.googleusercontent.com', 'The setup link fills in the client ID and cleans the address', pg.url)
+        if SHOTS: await pg.wait_for_timeout(900); await pg.screenshot(path=SHOTS + '/start.png')
+        await pg.click('[data-testid=restore-gdrive]')
+        await pg.wait_for_selector('.gd-list', timeout=10000)
+        t = await pg.inner_text('.modal')
+        check('2 companies backed up' in t and 'Drive Test Co' in t and 'Second Shop LLC' in t and 'owner@example.com' in t, 'Signing in alone lists every company', t)
+        if SHOTS: await pg.wait_for_timeout(900); await pg.screenshot(path=SHOTS + '/restore.png'); await pg.set_viewport_size({'width': 390, 'height': 844}); await pg.wait_for_timeout(300); await pg.screenshot(path=SHOTS + '/phone.png'); await pg.set_viewport_size({'width': 1440, 'height': 900})
+        await pg.click('.modal button:has-text("Restore all 2")')
+        await pg.wait_for_selector('.modal:has-text("Restore finished")', timeout=20000)
+        names = await ev("OB.db.listCompanies().then((l) => l.map((c) => c.name).sort().join())")
+        check(names == 'Drive Test Co,Second Shop LLC', 'Restore all brings both companies back', names)
+        await pg.click('.modal .btn.primary')
+        await ev("OB.ui.openCompany('%s')" % co_id)
+        await pg.wait_for_function("OB.ui.book && OB.ui.book.company.name === 'Drive Test Co'")
+        check(await ev('OB.ui.book.transactions.length') == txns and await ev("OB.ui.book.contacts.some(c => c.name === 'Changed After Backup LLC')"), 'Every transaction and the latest change are there')
+        check(await ev('OB.gdrive.state().enabled && !!OB.gdrive.state().keyId'), 'The new computer keeps backing up')
+        # another account from the restore screen: its (empty) state is explained, and backups stay on the first account
+        await ev("location.hash = '#/settings?tab=backup'"); await pg.wait_for_selector('#gd-versions'); await pg.click('#gd-versions')
+        await pg.wait_for_selector('.gd-list')
+        check('On this computer' in await pg.inner_text('.gd-list'), 'Companies already here are marked')
+        await ev('OB.ui.gdrive.backupNow()')
+        real, drive.files, drive.email = drive.files, {}, 'other@example.com'
+        await pg.click('.modal button:has-text("Use another Google account")')
+        await pg.wait_for_selector('.modal:has-text("No backups in this Google account")')
+        check('other@example.com' in await pg.inner_text('.modal'), 'An account without backups says which account it is')
+        await pg.click('.modal button:has-text("Close")')
+        await pg.wait_for_function('!OB.gdrive.hasToken()')
+        check(await ev('OB.gdrive.state().email') == 'owner@example.com' and not drive.files, 'Looking at another account does not move the backups there')
+        check(not errors, 'No page errors (third browser)', errors)
+        await ctx.close()
+
+        # ---- first-time user, and a forgotten passphrase with no old computer ----
+        for forgot in (False, True):
+            drive.files = {k: f for k, f in real.items() if f['name'] == 'vaultbook-key.json' or not f['appProperties'].get('keyId', '').startswith('g')} if forgot else {}
+            drive.files = {k: f for k, f in drive.files.items() if f['name'] != 'vaultbook-key-google.json'}
+            kept = set(drive.files)
+            ctx, pg, errors = await context()
+            ev = pg.evaluate
+            await pg.goto(link); await pg.wait_for_selector('#newco')
+            await pg.fill('#newco input[name=name]', 'Fresh Co'); await pg.click('#newco button[type=submit]')
+            await pg.wait_for_function("OB.ui.book && location.hash.length > 2", timeout=15000)
+            await ev("location.hash = '#/settings?tab=backup'"); await pg.wait_for_selector('#gd-connect')
+            await pg.click('#gd-connect')
+            if forgot:
+                await pg.click('.modal button:has-text("start fresh")')
+            await pg.wait_for_function("/Last Drive backup/.test((document.querySelector('[data-testid=gd-status]') || {}).textContent)", timeout=20000)
+            check(await ev('OB.gdrive.state().mode') == 'google' and kept <= set(drive.files), ('Forgotten passphrase: starting fresh keeps the old backups' if forgot else 'First use: one sign-in turns backup on, no passphrase'))
+            check(not errors, 'No page errors (fresh %s)' % forgot, errors)
+            await ctx.close()
         await br.close()
     srv.shutdown()
     bad = [n for ok, n in results if not ok]

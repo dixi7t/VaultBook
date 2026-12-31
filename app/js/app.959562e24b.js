@@ -420,7 +420,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.88.1';
+  S.APP_VERSION = '1.91.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -3873,7 +3873,11 @@
  * is uploaded to the hidden "app data" folder of their Google Drive (scope drive.appdata: VaultBook can see only
  * the files it made there, nothing else in the Drive). A fresh browser can sign in and restore from it.
  *
- * Encryption happens here, before upload. Google only ever stores ciphertext:
+ * Encryption happens here, before upload. Two ways to hold the key (1.91.0):
+ *   - Google sign-in only (default): a random 256-bit key is kept in vaultbook-key-google.json in the same hidden
+ *     folder. Signing in to that Google account is all it takes to restore. Whoever can open the Google account can
+ *     open these backups, and Google itself could; the backup files alone can't be read without the key file.
+ *   - Own passphrase (optional, and the only way before 1.91.0): Google only ever stores ciphertext. Details:
  *   - A passphrase the user chooses derives a key with PBKDF2-HMAC-SHA256 (600,000 rounds, random 16-byte salt).
  *   - The salt, round count and an encrypted check value live in vaultbook-key.json in the same hidden folder, so
  *     every browser signed in to that Google account derives the same key from the same passphrase.
@@ -3900,6 +3904,7 @@
   G.API = 'https://www.googleapis.com/drive/v3';
   G.UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
   G.KEY_FILE = 'vaultbook-key.json';
+  G.GOOGLE_KEY_FILE = 'vaultbook-key-google.json';   // key for "Google sign-in only" backups
   G.KEEP = 30;                       // versions kept per company; older ones are deleted after each upload
   G.ITERATIONS = 600000;
   G.INTERVALS = [5, 10, 15, 30, 60]; // minutes
@@ -3972,6 +3977,21 @@
       var err = new Error('That passphrase is not correct.'); err.code = 'BAD_SECRET'; throw err;
     });
   };
+
+  /* Google sign-in only: a random key stored in the account's own hidden app folder */
+  function importRaw(raw) { return subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']); }
+  /** New random key for "Google sign-in only" backups. Resolves { key, keyFile }. */
+  G.newGoogleKey = function () {
+    var raw = rand(32), keyId = 'g' + hex(rand(8));
+    return importRaw(raw).then(function (key) {
+      return { key: key, keyFile: { format: G.KEY_FORMAT, v: 2, mode: 'google', keyId: keyId, createdAt: new Date().toISOString(), key: b64(raw) } };
+    });
+  };
+  G.openGoogleKey = function (keyFile) {
+    if (!keyFile || keyFile.format !== G.KEY_FORMAT || keyFile.mode !== 'google' || !keyFile.key) return Promise.reject(new Error('The VaultBook key file in Google Drive is not valid.'));
+    return importRaw(unb64(keyFile.key));
+  };
+  G.isClientId = function (s) { return /^\d[\w-]*\.apps\.googleusercontent\.com$/.test(String(s || '').trim()); };
 
   /* ---------------- sealing a backup ---------------- */
   function pipe(bytes, Stream, mode) {
@@ -4088,22 +4108,53 @@
   };
 
   /* ---------------- high level ---------------- */
-  G.getKeyFile = function (client) {
-    return client.list("name = '" + G.KEY_FILE + "' and trashed = false").then(function (files) {
+  function firstFile(client, name) {
+    return client.list("name = '" + name + "' and trashed = false").then(function (files) {
       if (!files.length) return null;
       files.sort(function (a, b) { return String(a.createdTime).localeCompare(String(b.createdTime)); });   // the first one made wins
       return client.download(files[0].id).then(function (t) { return JSON.parse(t); });
     });
-  };
+  }
+  /** The passphrase key file, or null. */
+  G.getKeyFile = function (client) { return firstFile(client, G.KEY_FILE); };
+  G.getGoogleKeyFile = function (client) { return firstFile(client, G.GOOGLE_KEY_FILE); };
   G.putKeyFile = function (client, keyFile) {
-    return client.create({ name: G.KEY_FILE, appProperties: { vb: 'key', keyId: keyFile.keyId } }, JSON.stringify(keyFile), 'application/json');
+    return client.create({ name: keyFile.mode === 'google' ? G.GOOGLE_KEY_FILE : G.KEY_FILE, appProperties: { vb: 'key', keyId: keyFile.keyId } }, JSON.stringify(keyFile), 'application/json');
+  };
+  /** The account's Google-sign-in key, made on first use. Read back after writing, so two browsers doing this at once agree. */
+  G.ensureGoogleKey = function (client) {
+    var open = function (kf) { return G.openGoogleKey(kf).then(function (key) { return { key: key, keyId: kf.keyId }; }); };
+    return G.getGoogleKeyFile(client).then(function (kf) {
+      if (kf) return open(kf);
+      return G.newGoogleKey().then(function (r) { return G.putKeyFile(client, r.keyFile); })
+        .then(function () { return G.getGoogleKeyFile(client); }).then(open);
+    });
+  };
+  /** Copy the newest version of every company sealed with `from` so that `to` opens it too ({ key, keyId } each).
+   *  Nothing is deleted. Companies already copied (same version or newer) are skipped, so it can be run again.
+   *  Resolves { copied, failed }. */
+  G.copyNewest = function (client, from, to) {
+    var out = { copied: 0, failed: 0 };
+    return G.listFor(client).then(function (files) {
+      var newest = {}, have = {};
+      files.forEach(function (f) {
+        var p = f.appProperties, m = p.keyId === from.keyId ? newest : p.keyId === to.keyId ? have : null;
+        if (m && !m[p.companyId]) m[p.companyId] = f;   // the list is newest first
+      });
+      return Object.keys(newest).filter(function (id) { return !have[id] || String(have[id].appProperties.createdAt) < String(newest[id].appProperties.createdAt); })
+        .reduce(function (chain, id) {
+          return chain.then(function () { return client.download(newest[id].id); }).then(function (t) { return G.unseal(from.key, t); }).then(function (bk) {
+            return G.upload(client, to.key, to.keyId, bk, { companyId: id, createdAt: newest[id].appProperties.createdAt }).then(function () { out.copied++; });
+          }).catch(function (e) { if (e.code !== 'BAD_SECRET') throw e; out.failed++; });   // one damaged file doesn't stop the others
+        }, Promise.resolve());
+    }).then(function () { return out; });
   };
   /** Upload one company backup and prune its old versions. Resolves the new Drive file. */
   G.upload = function (client, key, keyId, backupObj, opts) {
     opts = opts || {};
     var d = backupObj.data, companyId = (d && d.company && d.company.id) || opts.companyId;
     if (!companyId) return Promise.reject(new Error('The backup has no company id.'));
-    var createdAt = backupObj.createdAt || new Date().toISOString();
+    var createdAt = opts.createdAt || backupObj.createdAt || new Date().toISOString();
     var label = { companyName: backupObj.companyName, appVersion: backupObj.appVersion, createdAt: createdAt, counts: backupObj.counts || null, protected: !!backupObj.encrypted };
     var made;
     return Promise.all([G.seal(key, keyId, companyId, backupObj), G.sealLabel(key, companyId, label)]).then(function (r) {
@@ -4111,7 +4162,7 @@
     }).then(function (file) {
       made = file;
       file.size = file.size || null;
-      return G.prune(client, companyId, opts.keep).catch(function () { return null; });   // a failed cleanup never fails the backup
+      return G.prune(client, companyId, opts.keep, keyId).catch(function () { return null; });   // a failed cleanup never fails the backup
     }).then(function () { return made; });
   };
   G.listFor = function (client, companyId) {
@@ -4120,22 +4171,54 @@
       return files.sort(function (a, b) { return String(b.appProperties.createdAt).localeCompare(String(a.appProperties.createdAt)); });
     });
   };
-  G.prune = function (client, companyId, keep) {
+  /** Delete the oldest versions. Only files sealed with keyId count: backups under another key are never touched. */
+  G.prune = function (client, companyId, keep, keyId) {
     return G.listFor(client, companyId).then(function (files) {
+      if (keyId) files = files.filter(function (f) { return f.appProperties.keyId === keyId; });
       return G.toPrune(files, keep).reduce(function (p, f) { return p.then(function () { return client.remove(f.id); }); }, Promise.resolve());
     });
   };
-  /** All backups with their decrypted labels, newest first. */
-  G.listBackups = function (client, key, companyId) {
+  /** keys: one CryptoKey, or a map of keyId → CryptoKey. */
+  function pickKey(keys, keyId) { return keys && keys.type === 'secret' ? keys : (keys || {})[keyId] || null; }
+  /** All backups, newest first, with their decrypted labels. locked: no key given for that file. */
+  G.listBackups = function (client, keys, companyId) {
     return G.listFor(client, companyId).then(function (files) {
       return Promise.all(files.map(function (f) {
-        return G.openLabel(key, f.appProperties.companyId, f.description).then(function (label) {
-          return { id: f.id, size: f.size ? +f.size : null, companyId: f.appProperties.companyId, createdAt: f.appProperties.createdAt, label: label };
+        var p = f.appProperties, key = pickKey(keys, p.keyId);
+        return (key ? G.openLabel(key, p.companyId, f.description) : Promise.resolve(null)).then(function (label) {
+          return { id: f.id, size: f.size ? +f.size : null, companyId: p.companyId, createdAt: p.createdAt, keyId: p.keyId, locked: !key, label: label };
         });
       }));
     });
   };
-  G.fetchBackup = function (client, key, fileId) { return client.download(fileId).then(function (t) { return G.unseal(key, t); }); };
+  /** Group a backup list by company for the restore screen. Pure. Returns
+   *  { companies: [{ id, name, protected, counts, versions }], locked: [{ id, count, newest }] }, both newest first.
+   *  locked: companies with no version that can be opened. A version copied to another key is listed once. */
+  G.groupBackups = function (list) {
+    var open = {}, shut = {}, order = [], seen = {};
+    list.forEach(function (f) {
+      if (f.locked) { (shut[f.companyId] = shut[f.companyId] || []).push(f); return; }
+      var k = f.companyId + '|' + f.createdAt; if (seen[k]) return; seen[k] = 1;
+      if (!open[f.companyId]) { open[f.companyId] = []; order.push(f.companyId); }
+      open[f.companyId].push(f);
+    });
+    return {
+      companies: order.map(function (id) {
+        var vs = open[id], l = vs[0].label || {};
+        return { id: id, name: l.companyName || 'Company ' + id, protected: !!l.protected, counts: l.counts || null, versions: vs };
+      }),
+      locked: Object.keys(shut).filter(function (id) { return !open[id]; }).map(function (id) { return { id: id, count: shut[id].length, newest: shut[id][0].createdAt }; }),
+      lockedFiles: list.filter(function (f) { return f.locked; }).length
+    };
+  };
+  G.fetchBackup = function (client, keys, fileId) {
+    return client.download(fileId).then(function (t) {
+      var env; try { env = JSON.parse(t); } catch (e) { throw new Error('The Drive file is not a VaultBook backup.'); }
+      var key = pickKey(keys, env.keyId);
+      if (!key) { var x = new Error('This backup is locked with a passphrase.'); x.code = 'BAD_SECRET'; throw x; }
+      return G.unseal(key, env);
+    });
+  };
 
   /* ---------------- device state ---------------- */
   var SKEY = 'OfflineBooksUS.gdrive.v1';
@@ -4145,7 +4228,7 @@
     var raw = null;
     try { raw = root.localStorage && root.localStorage.getItem(SKEY); } catch (e) { raw = null; }
     try { mem = raw ? JSON.parse(raw) : {}; } catch (e) { mem = {}; }
-    mem = Object.assign({ enabled: false, intervalMin: 15, clientId: '', email: '', keyId: '', companies: {} }, mem);
+    mem = Object.assign({ enabled: false, intervalMin: 15, clientId: '', email: '', keyId: '', mode: '', companies: {} }, mem);
     return mem;
   };
   G.saveState = function (patch) {
@@ -4213,11 +4296,13 @@
     });
     return gisLoading;
   };
-  /** Ask Google for an access token. Must run from a click: Google opens a sign-in window. */
-  G.signIn = function (clientId, hint) {
+  /** Ask Google for an access token (choose: show Google's account list). Must run from a click: Google opens a sign-in window. */
+  G.signIn = function (clientId, hint, choose) {
     return G.loadGis().then(function () {
       return new Promise(function (res, rej) {
         var done = function (r) {
+          if (r && r.error === 'popup_closed') { var pc = new Error('The Google sign-in window was closed before you finished. Press the button to try again.'); pc.code = 'SIGNIN'; rej(pc); return; }
+          if (r && r.error === 'popup_failed_to_open') { var pb = new Error('Your browser blocked the Google sign-in window. Allow pop-ups for this site, then try again.'); pb.code = 'SIGNIN'; rej(pb); return; }
           if (!r || r.error) { var e = new Error(r && r.error === 'access_denied' ? 'Google Drive access was not allowed.' : 'Google sign-in failed' + (r && r.error ? ' (' + r.error + ').' : '.')); e.code = 'SIGNIN'; rej(e); return; }
           if (root.google.accounts.oauth2.hasGrantedAllScopes && !root.google.accounts.oauth2.hasGrantedAllScopes(r, G.SCOPE)) { var d = new Error('VaultBook needs permission to keep its own files in your Google Drive. Tick the box when Google asks.'); d.code = 'SCOPE'; rej(d); return; }
           G._setToken(r.access_token, +r.expires_in || 3600); res(r.access_token);
@@ -4228,7 +4313,7 @@
           tokenClientId = clientId;
         }
         tokenClient._cb = done;
-        tokenClient.requestAccessToken(hint ? { login_hint: hint, prompt: '' } : {});
+        tokenClient.requestAccessToken(choose ? { prompt: 'select_account' } : hint ? { login_hint: hint, prompt: '' } : {});
       });
     });
   };
@@ -17951,10 +18036,10 @@
   };
 
   /* ---------- busy guard: prevents double submits ---------- */
-  UI.busy = (btn, fn) => {
+  UI.busy = (btn, fn, text) => {
     if (btn && (btn.disabled || btn.dataset.busy)) return Promise.resolve();
     let label = '';
-    if (btn) { btn.disabled = true; btn.dataset.busy = '1'; label = btn.innerHTML; btn.textContent = 'Saving…'; btn.setAttribute('aria-busy', 'true'); }
+    if (btn) { btn.disabled = true; btn.dataset.busy = '1'; label = btn.innerHTML; btn.textContent = text || 'Saving…'; btn.setAttribute('aria-busy', 'true'); }
     return Promise.resolve().then(fn).finally(() => { if (btn && btn.isConnected) { btn.disabled = false; delete btn.dataset.busy; btn.innerHTML = label; btn.removeAttribute('aria-busy'); } });
   };
 
@@ -18944,9 +19029,11 @@
               <button class="btn ghost small" data-del="${esc(c.id)}" data-name="${esc(c.name)}" title="Delete company">Delete</button></li>`).join('')}</ul>`
               : '<p class="muted">No companies yet. Create one to start bookkeeping, or restore a backup file.</p>'}
             ${list.length ? '<p class="co-keys muted small"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>Enter</kbd> open · type a name to jump · <kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore · <kbd>Alt+Q</kbd> from QuickBooks files · <kbd>Alt+L</kbd> demo company · <kbd>Del</kbd> delete</p>' : '<p class="co-keys muted small"><kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore a backup · <kbd>Alt+Q</kbd> create from QuickBooks files · <kbd>Alt+L</kbd> load the demo company</p>'}
+            <div class="gd-start"><div><strong>${list.length ? 'Get a company from Google Drive' : 'Used VaultBook on another computer?'}</strong>
+              <p class="muted small">Sign in to see your backed-up companies and when each was last saved. Then restore the ones you want.</p></div>
+              <button type="button" class="btn${list.length ? '' : ' primary'}" id="restore-gdrive" data-testid="restore-gdrive">Sign in with Google</button></div>
             <div class="row gap">
               <label class="btn">Restore from backup… <kbd>Alt+R</kbd><input type="file" id="restore-file" accept=".json,application/json" hidden></label>
-              <button type="button" class="btn" id="restore-gdrive" data-testid="restore-gdrive" title="Sign in with Google and restore an encrypted backup from your Drive">Restore from Google Drive…</button>
               <label class="btn" title="Choose all the files a client sent from QuickBooks: VaultBook names the company from them and shows what it will import">Create from QuickBooks files… <kbd>Alt+Q</kbd><input type="file" id="qb-newco" data-testid="qb-newco" multiple accept=".qbw,.QBW,.xlsx,.xlsm,.xls,.csv,.iif,.txt,.pdf,.json,.XLSX,.XLS,.CSV,.IIF,.TXT,.PDF,.JSON" hidden></label>
             </div>
             <div class="mg-drop co-qbw" id="co-qbw" tabindex="0" role="button" data-testid="co-qbw" aria-label="Open a QuickBooks Desktop company file: drop the .qbw file here or press Enter to choose it">
@@ -18986,7 +19073,7 @@
           Clearing this site's data, using a private window, or switching browsers means you won't see them here.</p>
           <p>Keep a copy somewhere else in either of two ways (both in Settings → Backup and restore):</p>
           <ul>
-            <li><strong>Google Drive backup:</strong> VaultBook encrypts your books with a passphrase only you know and saves them to your own Google Drive every few minutes while it's open. On a new browser or computer, press <em>Restore from Google Drive</em>.</li>
+            <li><strong>Google Drive backup:</strong> VaultBook saves an encrypted copy of your books to your own Google Drive every few minutes while it's open. On a new browser or computer, press <em>Sign in with Google</em> on this page and restore. You can add your own passphrase for extra privacy.</li>
             <li><strong>Backup file:</strong> download one regularly and keep copies on a USB drive or another computer.</li>
           </ul>
           ${OB.gdrive && OB.gdrive.state().keyId ? `<p class="muted small">Google Drive backup is set up on this browser${OB.gdrive.state().email ? ' for ' + esc(OB.gdrive.state().email) : ''}.</p>` : ''}
@@ -19008,7 +19095,7 @@
       const nf = el.querySelector('#newco');
       nf.addEventListener('change', (e) => { const o = { sample: 'qb', qb: 'sample' }[e.target.name]; if (o && e.target.checked) nf.querySelector(`[name="${o}"]`).checked = false; });
       el.querySelector('#restore-file').addEventListener('change', (e) => UI.restoreFlow(e.target.files[0], null));
-      el.querySelector('#restore-gdrive').addEventListener('click', (e) => UI.busy(e.target, () => UI.gdrive.restoreFlow(null)).catch(UI.error));
+      el.querySelector('#restore-gdrive').addEventListener('click', (e) => UI.busy(e.target, () => UI.gdrive.restoreFlow(null), 'Signing in…').catch(UI.error));
       el.querySelector('#load-demo').addEventListener('click', (e) => loadDemo(e.currentTarget, list));
       el.querySelector('#qb-newco').addEventListener('change', (e) => {
         const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
@@ -27652,13 +27739,13 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 /* global OB */
 /* VaultBook — Google Drive backup: Settings card, topbar status, automatic backups, restore from Drive.
  * The engine (encryption, Drive calls, device state) is js/gdrive.js. Everything here is opt-in: nothing touches
- * the network until the user presses Connect or Restore from Google Drive. */
+ * the network until the user presses Sign in with Google. */
 (function () {
   'use strict';
   const U = OB.util, UI = OB.ui, G = OB.gdrive, esc = U.esc;
   const D = UI.gdrive = {};
   const TICK_MS = 30000;
-  const run = { status: '', msg: '', busy: null, warned: false, deviceKey: undefined };
+  const run = { status: '', msg: '', busy: null, warned: false, deviceKey: undefined, foreign: false };
 
   const client = () => G.client(G.token);
   const ago = (iso) => {
@@ -27671,6 +27758,10 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   };
   const size = (n) => (n == null ? '' : n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB');
 
+  const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const plural = (n, one, many) => n.toLocaleString() + ' ' + (n === 1 ? one : many);
+  const TRADE = 'Anyone who can open this Google account can open these backups, and Google could too. Keep the account safe with 2-Step Verification.';
+
   /** The derived key this browser remembers, if it matches the connected Drive key file. */
   D.deviceKey = () => {
     if (run.deviceKey !== undefined) return Promise.resolve(run.deviceKey);
@@ -27678,14 +27769,9 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   };
   D.connected = () => !!G.state().keyId;
 
+  const CID_HELP = 'A client ID looks like 1234567890-abc.apps.googleusercontent.com. Copy the whole line.';
+
   /* ---------------- passphrase dialogs ---------------- */
-  function askPassphrase(title, intro) {
-    return UI.modal({
-      title,
-      html: `${intro}<label class="field"><span>Drive backup passphrase</span><input id="gd-pass" type="password" autocomplete="current-password"></label>`,
-      actions: [{ label: 'Cancel', value: null }, { label: 'Unlock', primary: true, collect: (m) => m.querySelector('#gd-pass').value || false }]
-    });
-  }
   function askNewPassphrase() {
     return UI.modal({
       title: 'Choose a Drive backup passphrase',
@@ -27705,14 +27791,27 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       } }]
     });
   }
-  /** Ask until the passphrase opens the key file (or the user cancels). Resolves the key or null. */
-  function unlockKeyFile(kf, intro) {
-    const attempt = (note) => askPassphrase('Unlock your Drive backups', (note ? `<div class="banner danger">${esc(note)}</div>` : '') + intro).then((p) => {
-      if (!p) return null;
-      UI.toast('Checking the passphrase…');
-      return G.openKeyFile(kf, p).catch((e) => { if (e.code === 'BAD_SECRET') return attempt(e.message); throw e; });
+  /** Open the passphrase key file. Rejects with BAD_SECRET and a message that says what to do. */
+  function tryPassphrase(kf, p) {
+    const bad = (m) => { const e = new Error(m); e.code = 'BAD_SECRET'; return Promise.reject(e); };
+    if (!p) return bad('Type the passphrase first.');
+    if (G.isClientId(p)) return bad("That's the Google client ID, not the passphrase. The passphrase is the one you made up when you first turned on Drive backup.");
+    UI.toast('Checking the passphrase…');
+    return G.openKeyFile(kf, p);
+  }
+  /** This account's backups are locked with a passphrase and this browser doesn't have it.
+   *  Resolves { key } (unlocked), 'fresh' (start again without it) or null. */
+  function askOldPassphrase(s, simple, note) {
+    return UI.modal({
+      title: 'This Google account has older, locked backups',
+      html: `${note ? `<div class="banner danger" role="alert">${esc(note)}</div>` : ''}<p>${s.email ? '<strong>' + esc(s.email) + '</strong> has' : 'This account has'} VaultBook backups locked with a passphrase you chose earlier.${simple ? ' Enter it once and VaultBook copies the newest backup of each company, so from now on signing in with Google is enough.' : ''}</p>
+        <label class="field"><span>Old backup passphrase</span><input id="gd-pass" type="password" autocomplete="current-password"></label>
+        ${simple ? "<p class=\"muted small\">Forgot it? Start fresh: VaultBook backs up the company you have open here with Google sign-in only. The old locked backups are kept, not deleted.</p>" : ''}`,
+      actions: [{ label: 'Cancel', value: null }].concat(simple ? [{ label: 'I forgot it: start fresh', value: 'fresh' }] : [], [{ label: 'Unlock', primary: true, collect: (m) => ({ pass: m.querySelector('#gd-pass').value }) }])
+    }).then((r) => {
+      if (!r || r === 'fresh') return r;
+      return tryPassphrase(s.passFile, r.pass).then((key) => ({ key }), (e) => { if (e.code === 'BAD_SECRET') return askOldPassphrase(s, simple, e.message); throw e; });
     });
-    return attempt('');
   }
 
   /* ---------------- connect / disconnect ---------------- */
@@ -27720,57 +27819,107 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     const why = G.unavailableReason(G.clientId());
     if (why) { const e = new Error(why); e.code = 'UNAVAILABLE'; throw e; }
   }
-  /** Sign in (from a click), find or create the key file, remember the key on this device. Resolves { key, keyId, client } or null. */
-  function signInAndUnlock(purpose) {
+  const otherAccount = (email) => { const st = G.state(); return !!(st.keyId && st.email && email && st.email !== email); };
+  /** Sign in (from a click) and read which keys this account has. Changes nothing on this device.
+   *  Resolves { client, email, passFile, google: { key, keyId } | null, keys: { keyId: key } }. */
+  function openSession(opts) {
     needClientId();
+    const st = G.state(), c = client();
+    run.foreign = true;   // hold automatic backups until we know which account this is
+    return (G.hasToken() && !opts.choose ? Promise.resolve() : G.signIn(G.clientId(), opts.choose ? '' : st.email, opts.choose).then(() => { run.signedIn = true; }))
+      .then(() => Promise.all([c.about().catch(() => ({})), G.getKeyFile(c), G.getGoogleKeyFile(c), D.deviceKey()]))
+      .then(([user, passFile, gFile, dk]) => {
+        const s = { client: c, email: user.emailAddress || '', passFile, google: null, keys: {} };
+        run.foreign = otherAccount(s.email) || !!(opts.choose && !s.email && st.keyId);   // looking at another account: automatic backups must not go there
+        if (dk) s.keys[dk.keyId] = dk.key;
+        if (!gFile) return s;
+        return G.openGoogleKey(gFile).then((key) => { s.google = { key, keyId: gFile.keyId }; s.keys[gFile.keyId] = key; return s; });
+      });
+  }
+  /** Use this account and key for backups on this browser from now on. */
+  function useKey(s, k, mode) {
     const st = G.state();
-    let c, kf;
-    return G.signIn(G.clientId(), st.email).then(() => {
-      c = client();
-      return Promise.all([c.about().catch(() => ({})), G.getKeyFile(c)]);
-    }).then(([user, found]) => {
-      G.saveState({ email: user.emailAddress || st.email || '' });
-      kf = found;
-      if (kf) {
-        return D.deviceKey().then((dk) => dk && dk.keyId === kf.keyId ? dk.key
-          : unlockKeyFile(kf, `<p>This Google account${user.emailAddress ? ' (' + esc(user.emailAddress) + ')' : ''} already has VaultBook backups. Enter the passphrase you chose when you first turned on Drive backup.</p>`));
-      }
-      if (purpose === 'restore') return 'none';
+    const patch = { keyId: k.keyId, mode, email: s.email || st.email || '' };
+    if (st.email && s.email && st.email !== s.email) patch.companies = {};   // another account: nothing is backed up there yet
+    return G.saveDeviceKey(k.key, k.keyId).catch(() => null).then(() => { run.deviceKey = { key: k.key, keyId: k.keyId }; run.foreign = false; G.saveState(patch); });
+  }
+  /** Turn on "Google sign-in only" for this account; `old` ({ key, keyId }) is a passphrase key whose newest backups are copied over. */
+  function goSimple(s, old) {
+    return (s.google ? Promise.resolve(s.google) : G.ensureGoogleKey(s.client)).then((g) => {
+      s.google = g; s.keys[g.keyId] = g.key;
+      if (!old || old.keyId === g.keyId) return { copied: 0, failed: 0 };
+      UI.toast('Copying your newest backups…');
+      return G.copyNewest(s.client, old, g);
+    }).then((r) => useKey(s, s.google, 'google').then(() => r));
+  }
+  const failedNote = (r) => { if (r && r.failed) UI.toast(plural(r.failed, 'old backup', 'old backups') + ' could not be read and stayed as it was.', 'error'); };
+
+  /** opts.passphrase: lock the backups with an own passphrase instead of Google sign-in only. */
+  D.connect = (opts) => {
+    const own = !!(opts && opts.passphrase);
+    return openSession({}).then((s) => {
+      const pf = s.passFile, known = pf && s.keys[pf.keyId] ? { key: s.keys[pf.keyId], keyId: pf.keyId } : null;
+      if (own && s.google) return UI.modal({ title: 'This account already uses Google sign-in', html: '<p>Backups in this Google account already open with Google sign-in alone, so a passphrase would not protect them. Use another Google account if you want passphrase-locked backups.</p>' }).then(() => null);
+      if (s.google) return goSimple(s, known);
+      if (pf) return (known ? Promise.resolve(known) : askOldPassphrase(s, !own)).then((r) => {
+        if (!r) return null;
+        if (r === 'fresh') return goSimple(s, null);
+        const k = { key: r.key, keyId: pf.keyId };
+        return own ? useKey(s, k, '').then(() => ({})) : goSimple(s, k);
+      });
+      if (!own) return goSimple(s, null);
       return askNewPassphrase().then((p) => {
         if (!p) return null;
         UI.toast('Setting up encryption…');
-        return G.newKeyFile(p).then((r) => G.putKeyFile(c, r.keyFile).then(() => { kf = r.keyFile; return r.key; }));
+        return G.newKeyFile(p).then((r) => G.putKeyFile(s.client, r.keyFile).then(() => useKey(s, { key: r.key, keyId: r.keyFile.keyId }, ''))).then(() => ({}));
       });
-    }).then((key) => {
-      if (key === 'none') return 'none';
-      if (!key) return null;
-      return G.saveDeviceKey(key, kf.keyId).catch(() => null).then(() => {
-        run.deviceKey = { key, keyId: kf.keyId };
-        G.saveState({ keyId: kf.keyId });
-        return { key, keyId: kf.keyId, client: c };
-      });
-    });
-  }
-  D.connect = () => signInAndUnlock('backup').then((r) => {
-    if (!r) return;
-    G.saveState({ enabled: true });
-    run.status = ''; run.msg = '';
-    UI.toast('Google Drive backup is on.');
-    return UI.book ? D.backupNow({ force: true }) : null;
-  }).finally(paint);
-  D.reconnect = () => {
-    needClientId();
-    return G.signIn(G.clientId(), G.state().email).then(() => { run.status = ''; run.warned = false; paint(); return UI.book ? D.backupNow() : null; }).finally(paint);
+    }).then((r) => {
+      if (!r) return null;
+      G.saveState({ enabled: true });
+      run.status = ''; run.msg = '';
+      UI.toast('Google Drive backup is on.'); failedNote(r);
+      return UI.book ? D.backupNow({ force: true }) : null;
+    }).finally(endSession);
   };
+  /** After a sign-in: if it was another account than the one backups go to, forget it again. */
+  function endSession() { if (run.foreign && run.signedIn) G.dropToken(); run.foreign = run.signedIn = false; paint(); }
+
+  /** Sign in again after Google's hour. Follows the account if another computer switched it to Google sign-in only. */
+  D.reconnectOnly = () => openSession({}).then((s) => {
+    const st = G.state();
+    if (run.foreign) throw new Error('You signed in as ' + s.email + ', but backups on this computer go to ' + st.email + '. Sign in with ' + st.email + '.');
+    run.status = ''; run.warned = false;
+    if (!s.google || s.google.keyId === st.keyId) return null;
+    return D.deviceKey().then((dk) => goSimple(s, dk)).then(failedNote);
+  }).finally(endSession);
+  D.reconnect = () => D.reconnectOnly().then(() => (UI.book ? D.backupNow() : null)).finally(paint);
+
+  /** Settings button on a passphrase-connected browser: from now on Google sign-in alone opens the backups. */
+  D.simplify = () => UI.confirm('Use Google sign-in only?',
+    `<p>On a new computer you'll sign in with Google and see your companies. No backup passphrase.</p>
+     <p>VaultBook copies the newest Drive backup of each company so it opens this way. Your older backups stay in Drive, still locked with the old passphrase.</p>
+     <div class="banner warn">${TRADE}</div>`, { ok: 'Use Google sign-in only' })
+    .then((yes) => (!yes ? null : openSession({}).then((s) => {
+      if (run.foreign) throw new Error('You signed in as ' + s.email + '. Sign in with ' + G.state().email + ' instead.');
+      const pf = s.passFile, key = pf && s.keys[pf.keyId];
+      if (!pf || key || s.google) return goSimple(s, key ? { key, keyId: pf.keyId } : null);
+      return askOldPassphrase(s, true).then((a) => (!a ? null : goSimple(s, a === 'fresh' ? null : { key: a.key, keyId: pf.keyId })));   // this browser lost its key
+    }).then((r) => {
+      if (!r) return null;
+      UI.toast('Done. Signing in with Google is now enough on any computer.'); failedNote(r);
+      run.status = '';
+      return UI.book ? D.backupNow({ force: true }) : null;
+    }).finally(endSession)));
+
   D.disconnect = () => UI.confirm('Turn off Google Drive backup on this browser?',
-    `<p>VaultBook stops backing up to Google Drive and forgets the passphrase on this browser. The backups already in Drive stay there; you can restore them later with the passphrase.</p>
+    `<p>VaultBook stops backing up to Google Drive and forgets the account on this browser. The backups already in Drive stay there; you can restore them later${G.state().mode === 'google' ? ' by signing in with Google' : ' with the passphrase'}.</p>
      <p class="muted small">To delete them from Google, open Google Drive → Settings → Manage apps → VaultBook → Delete hidden app data.</p>`, { ok: 'Turn off' })
     .then((yes) => {
       if (!yes) return;
       G.signOut();
       return G.forgetDeviceKey().then(() => {
         run.deviceKey = null; run.status = ''; run.msg = '';
-        G.saveState({ enabled: false, keyId: '', email: '' });
+        G.saveState({ enabled: false, keyId: '', mode: '', email: '' });
         UI.toast('Google Drive backup turned off on this browser.');
         paint();
       });
@@ -27789,9 +27938,10 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       const inner = OB.backup.create(b), cs = G.companyState(id), now = new Date().toISOString();
       if (!opts.force && cs.lastAt && cs.lastChecksum === inner.checksum) { G.setCompanyState(id, { lastCheckAt: now, lastError: '' }); return 'unchanged'; }
       if (!G.hasToken()) { const e = new Error('Google sign-in has expired. Reconnect Google Drive.'); e.code = 'AUTH'; throw e; }
+      const token = G.token();   // one sign-in for the whole upload, even if the user switches accounts meanwhile
       run.status = 'busy'; paint();
       return (b.security ? OB.backup.createEncrypted(b, inner) : Promise.resolve(inner))
-        .then((payload) => G.upload(client(), dk.key, dk.keyId, payload, { companyId: id }).then((file) => {
+        .then((payload) => G.upload(G.client(() => token), dk.key, dk.keyId, payload, { companyId: id }).then((file) => {
           G.setCompanyState(id, { lastAt: payload.createdAt, lastCheckAt: now, lastChecksum: inner.checksum, lastFileId: file.id, lastSize: file.size ? +file.size : null, lastError: '' });
           return file;
         }));
@@ -27806,6 +27956,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   /** Runs every 30 seconds while VaultBook is open. Never opens a sign-in window by itself. */
   function tick() {
     const st = G.state(), b = UI.book;
+    if (run.foreign) return;
     if (b && st.enabled && st.keyId && G.isDue(st, G.companyState(b.company.id), Date.now())) {
       if (!G.hasToken()) {
         run.status = 'reconnect';
@@ -27852,7 +28003,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     if (card && card.dataset.sig !== sig()) D.card(card);
   }
   D.paint = paint;
-  const sig = () => { const st = G.state(), b = UI.book; return JSON.stringify([st.keyId, st.enabled, st.email, st.clientId, run.status, G.hasToken(), b && G.companyState(b.company.id)]); };
+  const sig = () => { const st = G.state(), b = UI.book; return JSON.stringify([st.keyId, st.mode, st.enabled, st.email, st.clientId, run.status, G.hasToken(), b && G.companyState(b.company.id)]); };
 
   /* ---------------- Settings → Backup and restore card ---------------- */
   D.card = (el) => {
@@ -27861,16 +28012,21 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     const advanced = `<details class="gd-adv"${!cid ? ' open' : ''}><summary>Google OAuth client ID${cid ? '' : ' (needed once)'}</summary>
         <p class="muted small">Whoever hosts this copy of VaultBook creates a free "Web application" OAuth client in Google Cloud and allows this address (${esc(location.origin || '')}) as a JavaScript origin. See docs/GOOGLE_DRIVE_BACKUP.md in the VaultBook repository. The ID is not secret.</p>
         <div class="row gap"><input id="gd-cid" class="grow" value="${esc(st.clientId || '')}" placeholder="${esc(G.CLIENT_ID || '1234567890-abc.apps.googleusercontent.com')}" aria-label="Google OAuth client ID">
-        <button class="btn" id="gd-cid-save" type="button">Save</button></div></details>`;
+        <button class="btn" id="gd-cid-save" type="button">Save</button></div>
+        ${st.clientId ? '<p class="muted small">Setting up another computer? Copy this link and open it there once. It opens VaultBook with the client ID already filled in. It contains no password and none of your data.</p><button class="btn" id="gd-link" type="button">Copy setup link</button>' : ''}</details>`;
     let body;
     if (why) {
       body = `<div class="banner info">${esc(why)}</div>`;
     } else if (!D.connected()) {
       body = `<p>Keep an encrypted copy of your books in <strong>your own Google Drive</strong>, so they survive clearing browser data, a new browser or a new computer. VaultBook backs up the open company every few minutes while it's open, and you can back up or restore any time.</p>
-        <ul class="muted small"><li>Encrypted on this computer with a passphrase only you know (AES-256). Google can't read it.</li>
+        <ul class="muted small"><li>No passphrase to remember. On a new computer, sign in with the same Google account and pick a company to restore.</li>
+        <li>${TRADE}</li>
         <li>Saved in a hidden VaultBook folder: VaultBook can't see your other Drive files, and they don't fill your file list.</li>
         <li>The last ${G.KEEP} versions of each company are kept.</li></ul>
-        <button class="btn primary" id="gd-connect" type="button">Connect Google Drive</button>`;
+        <button class="btn primary" id="gd-connect" type="button">Sign in with Google</button>
+        <details class="gd-adv"><summary>More private: lock backups with my own passphrase</summary>
+        <p class="muted small">Your books are scrambled with a passphrase only you know, so not even Google can read them. You must type it on every new computer, and nobody can recover it if you forget it.</p>
+        <button class="btn" id="gd-connect-pass" type="button">Sign in and choose a passphrase</button></details>`;
     } else {
       const iv = G.INTERVALS.map((m) => `<option value="${m}"${+st.intervalMin === m ? ' selected' : ''}>every ${m} minutes</option>`).join('');
       const status = run.status === 'busy' ? 'Backing up now…'
@@ -27878,13 +28034,14 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
         : cs.lastError ? `<span class="warn-text">Last attempt failed: ${esc(cs.lastError)}</span>`
         : cs.lastAt ? `Last Drive backup: ${esc(new Date(cs.lastAt).toLocaleString())}${cs.lastSize ? ' (' + size(cs.lastSize) + ')' : ''}${cs.lastCheckAt && cs.lastCheckAt > cs.lastAt ? ` · checked ${esc(ago(cs.lastCheckAt))}, no changes since` : ''}`
         : 'No Drive backup of this company yet.';
-      body = `<p>Connected${st.email ? ` as <strong>${esc(st.email)}</strong>` : ''}. Backups are encrypted with your passphrase before upload.</p>
+      body = `<p>Connected${st.email ? ` as <strong>${esc(st.email)}</strong>` : ''}. ${st.mode === 'google' ? 'On a new computer, sign in with this Google account to restore. No passphrase needed.' : 'Backups are locked with your passphrase before upload.'}</p>
+        ${st.mode === 'google' ? '' : `<div class="banner info" data-testid="gd-simple-offer"><strong>Forgot the passphrase, or don't want one?</strong> This computer can still open your backups. Switch to Google sign-in only, and a new computer won't ask for a passphrase. <button class="btn small" id="gd-simple" type="button">Use Google sign-in only…</button></div>`}
         <p data-testid="gd-status">${status}</p>
         <div class="row gap wrap">
           <label class="check"><input type="checkbox" id="gd-auto"${st.enabled ? ' checked' : ''}> Back up automatically</label>
           <select id="gd-int" aria-label="How often"${st.enabled ? '' : ' disabled'}>${iv}</select>
         </div>
-        <p class="muted small">Automatic backups run while VaultBook is open and only when something changed. Google limits a browser sign-in to about an hour, so after that (or after reopening VaultBook) press <em>Reconnect</em> once; the passphrase is remembered on this browser.</p>
+        <p class="muted small">Automatic backups run while VaultBook is open and only when something changed. Google limits a browser sign-in to about an hour, so after that (or after reopening VaultBook) press <em>Reconnect</em> once.</p>
         <div class="row gap wrap">
           ${b ? '<button class="btn primary" id="gd-now" type="button">Back up now</button>' : ''}
           ${!G.hasToken() ? '<button class="btn" id="gd-re" type="button">Reconnect</button>' : ''}
@@ -27895,72 +28052,161 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     el.innerHTML = `<h2>Google Drive backup</h2>${body}${location.protocol === 'file:' ? '' : advanced}`;
     el.dataset.sig = sig();
     const on = (sel, ev, fn) => { const x = el.querySelector(sel); if (x) x.addEventListener(ev, fn); };
-    on('#gd-connect', 'click', (e) => UI.busy(e.target, D.connect).catch(UI.error));
+    on('#gd-connect', 'click', (e) => UI.busy(e.target, () => D.connect(), 'Signing in…').catch(UI.error));
+    on('#gd-connect-pass', 'click', (e) => UI.busy(e.target, () => D.connect({ passphrase: true }), 'Signing in…').catch(UI.error));
+    on('#gd-simple', 'click', (e) => UI.busy(e.target, D.simplify, 'Working…').catch(UI.error));
+    on('#gd-link', 'click', () => copyLink().catch(UI.error));
     on('#gd-now', 'click', (e) => UI.busy(e.target, () => (G.hasToken() ? Promise.resolve() : D.reconnectOnly()).then(() => D.backupNow({ force: true })).then((r) => UI.toast(r === 'unchanged' ? 'Already up to date.' : 'Backed up to Google Drive.'))).catch(UI.error));
-    on('#gd-re', 'click', (e) => UI.busy(e.target, D.reconnect).catch(UI.error));
+    on('#gd-re', 'click', (e) => UI.busy(e.target, D.reconnect, 'Signing in…').catch(UI.error));
     on('#gd-off', 'click', () => D.disconnect().catch(UI.error));
     on('#gd-versions', 'click', () => D.restoreFlow(b ? b.company.id : null).catch(UI.error));
     on('#gd-auto', 'change', (e) => { G.saveState({ enabled: e.target.checked }); run.warned = false; UI.toast(e.target.checked ? 'Automatic Drive backup on.' : 'Automatic Drive backup off.'); D.card(el); paint(); });
     on('#gd-int', 'change', (e) => { G.saveState({ intervalMin: +e.target.value }); UI.toast('Drive backup every ' + e.target.value + ' minutes.'); });
-    on('#gd-cid-save', 'click', () => { G.saveState({ clientId: el.querySelector('#gd-cid').value.trim() }); UI.toast('Client ID saved on this browser.'); D.card(el); });
+    on('#gd-cid-save', 'click', () => {
+      const v = el.querySelector('#gd-cid').value.trim();
+      if (v && !G.isClientId(v)) { UI.toast(CID_HELP, 'error'); return; }
+      G.saveState({ clientId: v }); UI.toast('Client ID saved on this browser.'); D.card(el); });
   };
-  D.reconnectOnly = () => { needClientId(); return G.signIn(G.clientId(), G.state().email).then(() => { run.status = ''; }); };
 
   /* ---------------- restore from Drive ---------------- */
-  /** Pick a backup from Drive and hand it to the normal restore (validation, then confirm). currentId: open company. */
-  D.restoreFlow = (currentId) => {
+  /** Sign in with Google, show every company with its last backup, and restore what the user picks.
+   *  currentId: open company. opts.choose: show Google's account list. */
+  D.restoreFlow = (currentId, opts) => {
     const why = G.unavailableReason(G.clientId());
-    if (why) return askClientId(why).then((ok) => (ok ? D.restoreFlow(currentId) : null));
-    let unlocked;
-    return (G.hasToken() && run.deviceKey ? Promise.resolve({ key: run.deviceKey.key, keyId: run.deviceKey.keyId, client: client() }) : signInAndUnlock('restore'))
-      .then((r) => {
-        if (r === 'none') return UI.modal({ title: 'No Drive backups yet', html: '<p>This Google account has no VaultBook backups. Open a company and turn on Google Drive backup in Settings → Backup and restore.</p>' }).then(() => null);
-        if (!r) return null;
-        unlocked = r;
-        UI.toast('Reading your Drive backups…');
-        return G.listBackups(r.client, r.key).then(pick);
-      })
-      .then((fileId) => {
-        if (!fileId) return null;
-        UI.toast('Downloading and decrypting…');
-        return G.fetchBackup(unlocked.client, unlocked.key, fileId).then((bk) => {
-          UI.restoreFlow(new Blob([JSON.stringify(bk)], { type: 'application/json' }), currentId, { keepId: true });
-        });
-      })
-      .finally(paint);
+    if (why) return askClientId(why).then((ok) => (ok ? D.restoreFlow(currentId, opts) : null));
+    return openSession(opts || {}).then((s) => showBackups(s, currentId, '')).finally(endSession)
+      .then((r) => (r === 'other' ? D.restoreFlow(currentId, { choose: true }) : null));
   };
-  function pick(list) {
-    if (!list.length) return UI.modal({ title: 'No Drive backups yet', html: '<p>This Google account has no VaultBook backups yet.</p>' }).then(() => null);
-    const by = {};
-    list.forEach((f) => { (by[f.companyId] = by[f.companyId] || []).push(f); });
-    const rows = Object.keys(by).map((cid) => {
-      const vs = by[cid], name = (vs[0].label && vs[0].label.companyName) || 'Company ' + cid;
-      return `<tr><td><strong>${esc(name)}</strong>${vs[0].label && vs[0].label.protected ? ' <span class="badge">🔒 Protected</span>' : ''}<div class="muted small">${vs.length} version${vs.length === 1 ? '' : 's'}${vs[0].label && vs[0].label.counts ? ' · ' + (+vs[0].label.counts.transactions).toLocaleString() + ' transactions in the newest' : ''}</div></td>
-        <td><select data-cid="${esc(cid)}" aria-label="Version of ${esc(name)}">${vs.map((v, i) => `<option value="${esc(v.id)}">${esc(new Date(v.createdAt).toLocaleString())}${i === 0 ? ' (newest)' : ''}${v.size ? ' · ' + size(v.size) : ''}</option>`).join('')}</select></td>
-        <td><button type="button" class="btn small primary" data-restore="${esc(cid)}">Restore…</button></td></tr>`;
-    }).join('');
-    return UI.modal({
-      title: 'Restore from Google Drive', wide: true,
-      html: `<p>Choose a company and a version. VaultBook checks the backup before anything changes, then asks whether to restore it as a new company or replace the existing one.</p>
-        <table class="data gd-list"><thead><tr><th>Company</th><th>Version</th><th><span class="sr-only">Restore</span></th></tr></thead><tbody>${rows}</tbody></table>`,
-      actions: [{ label: 'Close', value: null }],
-      onMount: (m, close) => m.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-restore]');
-        if (btn) close(m.querySelector(`select[data-cid="${CSS.escape(btn.dataset.restore)}"]`).value);
-      })
+  /** The key backups on this browser would use for this account, if it can be opened here. */
+  const sessionKey = (s) => (s.google ? Object.assign({ mode: 'google' }, s.google)
+    : s.passFile && s.keys[s.passFile.keyId] ? { key: s.keys[s.passFile.keyId], keyId: s.passFile.keyId, mode: '' } : null);
+
+  function showBackups(s, currentId, note) {
+    UI.toast('Reading your Drive backups…');
+    return Promise.all([G.listBackups(s.client, s.keys), OB.db.listCompanies()]).then(([list, here]) => {
+      const g = G.groupBackups(list);
+      return pick(s, g, list, new Set(here.map((c) => c.id)), note).then((act) => {
+        if (!act || act.other) return act ? 'other' : null;
+        if (act.unlock != null) {
+          return tryPassphrase(s.passFile, act.unlock).then((key) => { s.keys[s.passFile.keyId] = key; return showBackups(s, currentId, ''); },
+            (e) => { if (e.code === 'BAD_SECRET') return showBackups(s, currentId, e.message); throw e; });
+        }
+        const k = act.keep && sessionKey(s);
+        return (k ? useKey(s, k, k.mode).then(() => G.saveState({ enabled: true })) : Promise.resolve())
+          .then(() => (act.all ? restoreAll(s, g) : restoreOne(s, act.restore, currentId)));
+      });
     });
+  }
+  function restoreOne(s, fileId, currentId) {
+    UI.toast('Downloading…');
+    return G.fetchBackup(s.client, s.keys, fileId).then((bk) => {
+      UI.restoreFlow(new Blob([JSON.stringify(bk)], { type: 'application/json' }), currentId, { keepId: true });
+      return null;
+    });
+  }
+  /** Newest version of every company that isn't on this computer. Never replaces anything. */
+  function restoreAll(s, g) {
+    const done = [], locked = [], failed = [];
+    return g.companies.reduce((chain, c, i) => chain.then(() => OB.db.listCompanies()).then((here) => {
+      if (here.some((x) => x.id === c.id)) return null;
+      if (c.protected) { locked.push(c.name); return null; }
+      UI.toast(`Restoring ${c.name} (${i + 1} of ${g.companies.length})…`);
+      return G.fetchBackup(s.client, s.keys, c.versions[0].id).then((bk) => {
+        if (bk.encrypted) { locked.push(c.name); return null; }
+        const v = OB.backup.validate(bk);
+        if (!v.ok) throw new Error(v.errors[0] || 'The backup did not pass its checks.');
+        if (v.data.company.id !== c.id) throw new Error('The backup belongs to another company.');
+        return OB.db.writeCompanyData(OB.backup.prepareRestore(v.data, 'replace'), null).then(() => { done.push(c.name); });
+      }).catch((e) => { if (e.code === 'AUTH') throw e; failed.push(c.name + ': ' + e.message); });
+    }), Promise.resolve()).then(() => {
+      const ul = (a) => `<ul>${a.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
+      if (OB.db.requestPersistence) OB.db.requestPersistence();
+      return UI.modal({ title: failed.length ? 'Some companies were not restored' : 'Restore finished',
+        html: `${done.length ? `<div class="banner ok">Restored ${plural(done.length, 'company', 'companies')}. Every backup passed its checks.</div>${ul(done)}` : '<p>Nothing was restored.</p>'}
+          ${locked.length ? `<p>These have their own company password. Restore them one at a time with the Restore button, and type the password:</p>${ul(locked)}` : ''}
+          ${failed.length ? `<div class="banner danger">Not restored. Nothing was changed for these:</div>${ul(failed)}` : ''}` });
+    }).then(() => { if (!UI.book) UI.render(); return null; });
+  }
+  /** The restore screen. Resolves { restore: fileId, keep } | { all, keep } | { unlock: passphrase } | { other } | null. */
+  function pick(s, g, list, here, note) {
+    const who = s.email ? `Signed in as <strong>${esc(s.email)}</strong>.` : 'Signed in with Google.';
+    const other = { label: 'Use another Google account', value: { other: true } };
+    if (!list.length) return UI.modal({ title: 'No backups in this Google account', html: `<p>${who} It has no VaultBook backups. If you used a different Google account on your other computer, choose that one.</p>`, actions: [{ label: 'Close', value: null }, Object.assign({ primary: true }, other)] });
+    const total = g.companies.length + g.locked.length, missing = g.companies.filter((c) => !here.has(c.id));
+    const st = G.state(), canKeep = !!sessionKey(s) && !(st.enabled && st.keyId === sessionKey(s).keyId);
+    const rows = g.companies.map((c) => {
+      const vs = c.versions, newer = list.find((f) => f.locked && f.companyId === c.id && f.createdAt > vs[0].createdAt);
+      return `<tr><td><strong>${esc(c.name)}</strong>${c.protected ? ' <span class="badge">🔒 Protected</span>' : ''}${here.has(c.id) ? ' <span class="badge">On this computer</span>' : ''}<div class="muted small">${plural(vs.length, 'version', 'versions')}${c.counts ? ' · ' + plural(+c.counts.transactions || 0, 'transaction', 'transactions') : ''}</div>${newer ? `<div class="warn-text small">A newer backup (${esc(when(newer.createdAt))}) is locked with a passphrase.</div>` : ''}</td>
+        <td>${esc(when(vs[0].createdAt))}<div class="muted small">${Date.now() - Date.parse(vs[0].createdAt) < 86400000 ? esc(ago(vs[0].createdAt)) : ''}</div></td>
+        <td><select data-cid="${esc(c.id)}" aria-label="Version of ${esc(c.name)}">${vs.map((v, i) => `<option value="${esc(v.id)}">${i === 0 ? 'Newest' : esc(when(v.createdAt))}${v.size ? ' · ' + size(v.size) : ''}</option>`).join('')}</select></td>
+        <td><button type="button" class="btn small${here.has(c.id) ? '' : ' primary'}" data-restore="${esc(c.id)}" aria-label="Restore ${esc(c.name)}">Restore</button></td></tr>`;
+    }).join('');
+    const unlockRow = `${note ? `<div class="banner danger" role="alert">${esc(note)}</div>` : ''}
+        <div class="row gap"><input id="gd-pass" type="password" class="grow" autocomplete="current-password" aria-label="Old backup passphrase" placeholder="Old backup passphrase"><button class="btn" type="button" id="gd-unlock">Unlock</button></div>`;
+    // old versions of companies that are listed anyway: out of the way until asked for
+    const locked = !g.lockedFiles || !s.passFile || s.keys[s.passFile.keyId] ? '' : !g.locked.length
+      ? `<details class="gd-locked"${note ? ' open' : ''}><summary>${plural(g.lockedFiles, 'more version is', 'more versions are')} locked with your old backup passphrase</summary>${unlockRow}</details>`
+      : `<section class="gd-locked" data-testid="gd-locked">
+        <h3>${plural(g.locked.length, 'company is', 'companies are')} locked with your old backup passphrase</h3>
+        ${`<p>Last backup: ${g.locked.map((c) => esc(when(c.newest))).join(' · ')}</p>`}
+        ${unlockRow}
+        <p class="muted small"><strong>Forgot it?</strong> On the computer where you already use VaultBook, open Settings → Backup and restore → <em>Use Google sign-in only</em>. Then come back here: your companies will be listed without a passphrase.</p></section>`;
+    return UI.modal({
+      title: 'Your VaultBook backups', wide: true,
+      html: `<p data-testid="gd-summary">${who} ${plural(total, 'company', 'companies')} backed up. Last backup ${esc(when(list[0].createdAt))}.</p>
+        ${rows ? `<table class="data gd-list"><thead><tr><th>Company</th><th>Last backup</th><th>Version</th><th><span class="sr-only">Restore</span></th></tr></thead><tbody>${rows}</tbody></table>` : ''}
+        ${canKeep ? '<label class="check gd-keep"><input type="checkbox" id="gd-keep" checked> Keep backing up this computer to this Google account</label>' : ''}
+        ${rows ? '<p class="muted small">Nothing on this computer is replaced without asking you first. Work on a company on one computer at a time: backups are copies, they do not merge.</p>' : ''}
+        ${locked}`,
+      actions: [{ label: 'Close', value: null }, other].concat(missing.length > 1 ? [{ label: `Restore all ${missing.length} to this computer`, primary: true, collect: (m) => ({ all: true, keep: keep(m) }) }] : []),
+      onMount: (m, close) => {
+        const unlock = () => close({ unlock: m.querySelector('#gd-pass').value });
+        m.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-restore]');
+          if (btn) close({ restore: m.querySelector(`select[data-cid="${CSS.escape(btn.dataset.restore)}"]`).value, keep: keep(m) });
+          else if (e.target.closest('#gd-unlock')) unlock();
+        });
+        m.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'gd-pass') { e.preventDefault(); unlock(); } });
+      }
+    });
+    function keep(m) { const x = m.querySelector('#gd-keep'); return !!(x && x.checked); }
   }
   function askClientId(why) {
     if (location.protocol === 'file:' || !/client id/i.test(why)) return UI.modal({ title: 'Google Drive is not available here', html: `<p>${esc(why)}</p>` }).then(() => false);
     return UI.modal({
-      title: 'Set up Google sign-in',
-      html: `<p>${esc(why)}</p><p class="muted small">Paste the OAuth client ID for this address (${esc(location.origin)}). See docs/GOOGLE_DRIVE_BACKUP.md in the VaultBook repository.</p>
-        <label class="field"><span>Google OAuth client ID</span><input id="gd-cid2" placeholder="1234567890-abc.apps.googleusercontent.com"></label>`,
-      actions: [{ label: 'Cancel', value: null }, { label: 'Save', primary: true, collect: (m) => m.querySelector('#gd-cid2').value.trim() || false }]
+      title: 'One-time setup on this computer',
+      html: `<p>Paste the Google client ID for this copy of VaultBook. You do this once in each browser; after that you just sign in with Google.</p>
+        <label class="field"><span>Google client ID</span><input id="gd-cid2" placeholder="1234567890-abc.apps.googleusercontent.com"></label>
+        <p id="gd-cid-msg" class="warn-text small" role="alert" hidden></p>
+        <p class="muted small">Easier: on the computer where VaultBook already works, open Settings → Backup and restore → Google OAuth client ID → <em>Copy setup link</em>, and open that link here. This address: ${esc(location.origin)}</p>`,
+      actions: [{ label: 'Cancel', value: null }, { label: 'Continue', primary: true, collect: (m) => {
+        const v = m.querySelector('#gd-cid2').value.trim(), msg = m.querySelector('#gd-cid-msg');
+        if (G.isClientId(v)) return v;
+        msg.textContent = CID_HELP; msg.hidden = false; return false;
+      } }]
     }).then((v) => { if (!v) return false; G.saveState({ clientId: v }); return true; });
+  }
+  /** A link that opens VaultBook on another computer with the client ID filled in. */
+  D.setupLink = () => location.origin + location.pathname + '#/?gdid=' + encodeURIComponent(G.state().clientId);
+  function copyLink() {
+    const url = D.setupLink();
+    const show = () => UI.modal({ title: 'Setup link', html: `<p>Copy this link and open it on the other computer:</p><label class="field"><span>Link</span><input readonly value="${esc(url)}"></label>` }).then(() => null);
+    if (!navigator.clipboard) return show();
+    return navigator.clipboard.writeText(url).then(() => UI.toast('Link copied. Open it on your other computer.'), show);
+  }
+  /** Opened from a setup link: remember the client ID (never over one that is already set) and clean the address bar. */
+  function readSetupLink() {
+    const m = /[?&]gdid=([^&]+)/.exec(location.hash);
+    if (!m) return;
+    let id = ''; try { id = decodeURIComponent(m[1]); } catch (e) { /* not a valid link */ }
+    history.replaceState(null, '', location.pathname + location.search + '#/');
+    if (!G.isClientId(id) || G.clientId()) return;
+    G.saveState({ clientId: id });
+    setTimeout(() => UI.toast('Google sign-in is ready on this computer. Press "Sign in with Google" to see your backups.'), 800);
   }
 
   /* ---------------- start ---------------- */
+  readSetupLink();
   setInterval(tick, TICK_MS);
   window.addEventListener('hashchange', () => setTimeout(paint, 0));
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });

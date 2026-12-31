@@ -739,3 +739,10 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Tests: Node 375/375 (VI-06 failed before the fix); intel_ui 14/14; e2e 191/191; vaultbook_ui 45/45; claude_ui 30/30; both builds --check OK.
 - Status: PASS in automation.
 - Next action: user merges; open PRs that also rebuild the bundle must merge main and rebuild.
+
+## 1.91.0 checkpoint (2026-12-31) — Sign in with Google and restore
+- Branch `claude/project-thread-tyegus` on main 1.88.1 (1.89.0 is PR 30, 1.90.0 is PR 32). User asked for a simple Google login that shows the last backup time and the companies, and restores any of them.
+- Change (DEC-068): `gdrive.js` gets a Google-stored key, `copyNewest`, `groupBackups`, prune per key; `ui-gdrive.js` gets the new restore screen, Restore all, Use Google sign-in only, setup link, wrong-account guard; start screen button in `ui-pages.js`; `UI.busy` takes a label. Passphrase stays as an option. No data format change. The client ID is not in the repository (user's choice).
+- Tests: Node 378/378; gdrive_ui 43/43 (fake Google); e2e 192/192; vaultbook_ui 45/45; tabtitle_ui 7/7; both builds --check OK.
+- Status: PASS in automation; NEEDS VERIFICATION with a real Google account on two computers.
+- Next action: user presses "Use Google sign-in only" on the old computer, then signs in on the new one. PRs 30 and 32 rebuild the same bundle: whichever merges later must merge main and rebuild.

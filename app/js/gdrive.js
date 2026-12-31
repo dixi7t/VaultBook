@@ -4,7 +4,11 @@
  * is uploaded to the hidden "app data" folder of their Google Drive (scope drive.appdata: VaultBook can see only
  * the files it made there, nothing else in the Drive). A fresh browser can sign in and restore from it.
  *
- * Encryption happens here, before upload. Google only ever stores ciphertext:
+ * Encryption happens here, before upload. Two ways to hold the key (1.91.0):
+ *   - Google sign-in only (default): a random 256-bit key is kept in vaultbook-key-google.json in the same hidden
+ *     folder. Signing in to that Google account is all it takes to restore. Whoever can open the Google account can
+ *     open these backups, and Google itself could; the backup files alone can't be read without the key file.
+ *   - Own passphrase (optional, and the only way before 1.91.0): Google only ever stores ciphertext. Details:
  *   - A passphrase the user chooses derives a key with PBKDF2-HMAC-SHA256 (600,000 rounds, random 16-byte salt).
  *   - The salt, round count and an encrypted check value live in vaultbook-key.json in the same hidden folder, so
  *     every browser signed in to that Google account derives the same key from the same passphrase.
@@ -31,6 +35,7 @@
   G.API = 'https://www.googleapis.com/drive/v3';
   G.UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
   G.KEY_FILE = 'vaultbook-key.json';
+  G.GOOGLE_KEY_FILE = 'vaultbook-key-google.json';   // key for "Google sign-in only" backups
   G.KEEP = 30;                       // versions kept per company; older ones are deleted after each upload
   G.ITERATIONS = 600000;
   G.INTERVALS = [5, 10, 15, 30, 60]; // minutes
@@ -103,6 +108,21 @@
       var err = new Error('That passphrase is not correct.'); err.code = 'BAD_SECRET'; throw err;
     });
   };
+
+  /* Google sign-in only: a random key stored in the account's own hidden app folder */
+  function importRaw(raw) { return subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']); }
+  /** New random key for "Google sign-in only" backups. Resolves { key, keyFile }. */
+  G.newGoogleKey = function () {
+    var raw = rand(32), keyId = 'g' + hex(rand(8));
+    return importRaw(raw).then(function (key) {
+      return { key: key, keyFile: { format: G.KEY_FORMAT, v: 2, mode: 'google', keyId: keyId, createdAt: new Date().toISOString(), key: b64(raw) } };
+    });
+  };
+  G.openGoogleKey = function (keyFile) {
+    if (!keyFile || keyFile.format !== G.KEY_FORMAT || keyFile.mode !== 'google' || !keyFile.key) return Promise.reject(new Error('The VaultBook key file in Google Drive is not valid.'));
+    return importRaw(unb64(keyFile.key));
+  };
+  G.isClientId = function (s) { return /^\d[\w-]*\.apps\.googleusercontent\.com$/.test(String(s || '').trim()); };
 
   /* ---------------- sealing a backup ---------------- */
   function pipe(bytes, Stream, mode) {
@@ -219,22 +239,53 @@
   };
 
   /* ---------------- high level ---------------- */
-  G.getKeyFile = function (client) {
-    return client.list("name = '" + G.KEY_FILE + "' and trashed = false").then(function (files) {
+  function firstFile(client, name) {
+    return client.list("name = '" + name + "' and trashed = false").then(function (files) {
       if (!files.length) return null;
       files.sort(function (a, b) { return String(a.createdTime).localeCompare(String(b.createdTime)); });   // the first one made wins
       return client.download(files[0].id).then(function (t) { return JSON.parse(t); });
     });
-  };
+  }
+  /** The passphrase key file, or null. */
+  G.getKeyFile = function (client) { return firstFile(client, G.KEY_FILE); };
+  G.getGoogleKeyFile = function (client) { return firstFile(client, G.GOOGLE_KEY_FILE); };
   G.putKeyFile = function (client, keyFile) {
-    return client.create({ name: G.KEY_FILE, appProperties: { vb: 'key', keyId: keyFile.keyId } }, JSON.stringify(keyFile), 'application/json');
+    return client.create({ name: keyFile.mode === 'google' ? G.GOOGLE_KEY_FILE : G.KEY_FILE, appProperties: { vb: 'key', keyId: keyFile.keyId } }, JSON.stringify(keyFile), 'application/json');
+  };
+  /** The account's Google-sign-in key, made on first use. Read back after writing, so two browsers doing this at once agree. */
+  G.ensureGoogleKey = function (client) {
+    var open = function (kf) { return G.openGoogleKey(kf).then(function (key) { return { key: key, keyId: kf.keyId }; }); };
+    return G.getGoogleKeyFile(client).then(function (kf) {
+      if (kf) return open(kf);
+      return G.newGoogleKey().then(function (r) { return G.putKeyFile(client, r.keyFile); })
+        .then(function () { return G.getGoogleKeyFile(client); }).then(open);
+    });
+  };
+  /** Copy the newest version of every company sealed with `from` so that `to` opens it too ({ key, keyId } each).
+   *  Nothing is deleted. Companies already copied (same version or newer) are skipped, so it can be run again.
+   *  Resolves { copied, failed }. */
+  G.copyNewest = function (client, from, to) {
+    var out = { copied: 0, failed: 0 };
+    return G.listFor(client).then(function (files) {
+      var newest = {}, have = {};
+      files.forEach(function (f) {
+        var p = f.appProperties, m = p.keyId === from.keyId ? newest : p.keyId === to.keyId ? have : null;
+        if (m && !m[p.companyId]) m[p.companyId] = f;   // the list is newest first
+      });
+      return Object.keys(newest).filter(function (id) { return !have[id] || String(have[id].appProperties.createdAt) < String(newest[id].appProperties.createdAt); })
+        .reduce(function (chain, id) {
+          return chain.then(function () { return client.download(newest[id].id); }).then(function (t) { return G.unseal(from.key, t); }).then(function (bk) {
+            return G.upload(client, to.key, to.keyId, bk, { companyId: id, createdAt: newest[id].appProperties.createdAt }).then(function () { out.copied++; });
+          }).catch(function (e) { if (e.code !== 'BAD_SECRET') throw e; out.failed++; });   // one damaged file doesn't stop the others
+        }, Promise.resolve());
+    }).then(function () { return out; });
   };
   /** Upload one company backup and prune its old versions. Resolves the new Drive file. */
   G.upload = function (client, key, keyId, backupObj, opts) {
     opts = opts || {};
     var d = backupObj.data, companyId = (d && d.company && d.company.id) || opts.companyId;
     if (!companyId) return Promise.reject(new Error('The backup has no company id.'));
-    var createdAt = backupObj.createdAt || new Date().toISOString();
+    var createdAt = opts.createdAt || backupObj.createdAt || new Date().toISOString();
     var label = { companyName: backupObj.companyName, appVersion: backupObj.appVersion, createdAt: createdAt, counts: backupObj.counts || null, protected: !!backupObj.encrypted };
     var made;
     return Promise.all([G.seal(key, keyId, companyId, backupObj), G.sealLabel(key, companyId, label)]).then(function (r) {
@@ -242,7 +293,7 @@
     }).then(function (file) {
       made = file;
       file.size = file.size || null;
-      return G.prune(client, companyId, opts.keep).catch(function () { return null; });   // a failed cleanup never fails the backup
+      return G.prune(client, companyId, opts.keep, keyId).catch(function () { return null; });   // a failed cleanup never fails the backup
     }).then(function () { return made; });
   };
   G.listFor = function (client, companyId) {
@@ -251,22 +302,54 @@
       return files.sort(function (a, b) { return String(b.appProperties.createdAt).localeCompare(String(a.appProperties.createdAt)); });
     });
   };
-  G.prune = function (client, companyId, keep) {
+  /** Delete the oldest versions. Only files sealed with keyId count: backups under another key are never touched. */
+  G.prune = function (client, companyId, keep, keyId) {
     return G.listFor(client, companyId).then(function (files) {
+      if (keyId) files = files.filter(function (f) { return f.appProperties.keyId === keyId; });
       return G.toPrune(files, keep).reduce(function (p, f) { return p.then(function () { return client.remove(f.id); }); }, Promise.resolve());
     });
   };
-  /** All backups with their decrypted labels, newest first. */
-  G.listBackups = function (client, key, companyId) {
+  /** keys: one CryptoKey, or a map of keyId → CryptoKey. */
+  function pickKey(keys, keyId) { return keys && keys.type === 'secret' ? keys : (keys || {})[keyId] || null; }
+  /** All backups, newest first, with their decrypted labels. locked: no key given for that file. */
+  G.listBackups = function (client, keys, companyId) {
     return G.listFor(client, companyId).then(function (files) {
       return Promise.all(files.map(function (f) {
-        return G.openLabel(key, f.appProperties.companyId, f.description).then(function (label) {
-          return { id: f.id, size: f.size ? +f.size : null, companyId: f.appProperties.companyId, createdAt: f.appProperties.createdAt, label: label };
+        var p = f.appProperties, key = pickKey(keys, p.keyId);
+        return (key ? G.openLabel(key, p.companyId, f.description) : Promise.resolve(null)).then(function (label) {
+          return { id: f.id, size: f.size ? +f.size : null, companyId: p.companyId, createdAt: p.createdAt, keyId: p.keyId, locked: !key, label: label };
         });
       }));
     });
   };
-  G.fetchBackup = function (client, key, fileId) { return client.download(fileId).then(function (t) { return G.unseal(key, t); }); };
+  /** Group a backup list by company for the restore screen. Pure. Returns
+   *  { companies: [{ id, name, protected, counts, versions }], locked: [{ id, count, newest }] }, both newest first.
+   *  locked: companies with no version that can be opened. A version copied to another key is listed once. */
+  G.groupBackups = function (list) {
+    var open = {}, shut = {}, order = [], seen = {};
+    list.forEach(function (f) {
+      if (f.locked) { (shut[f.companyId] = shut[f.companyId] || []).push(f); return; }
+      var k = f.companyId + '|' + f.createdAt; if (seen[k]) return; seen[k] = 1;
+      if (!open[f.companyId]) { open[f.companyId] = []; order.push(f.companyId); }
+      open[f.companyId].push(f);
+    });
+    return {
+      companies: order.map(function (id) {
+        var vs = open[id], l = vs[0].label || {};
+        return { id: id, name: l.companyName || 'Company ' + id, protected: !!l.protected, counts: l.counts || null, versions: vs };
+      }),
+      locked: Object.keys(shut).filter(function (id) { return !open[id]; }).map(function (id) { return { id: id, count: shut[id].length, newest: shut[id][0].createdAt }; }),
+      lockedFiles: list.filter(function (f) { return f.locked; }).length
+    };
+  };
+  G.fetchBackup = function (client, keys, fileId) {
+    return client.download(fileId).then(function (t) {
+      var env; try { env = JSON.parse(t); } catch (e) { throw new Error('The Drive file is not a VaultBook backup.'); }
+      var key = pickKey(keys, env.keyId);
+      if (!key) { var x = new Error('This backup is locked with a passphrase.'); x.code = 'BAD_SECRET'; throw x; }
+      return G.unseal(key, env);
+    });
+  };
 
   /* ---------------- device state ---------------- */
   var SKEY = 'OfflineBooksUS.gdrive.v1';
@@ -276,7 +359,7 @@
     var raw = null;
     try { raw = root.localStorage && root.localStorage.getItem(SKEY); } catch (e) { raw = null; }
     try { mem = raw ? JSON.parse(raw) : {}; } catch (e) { mem = {}; }
-    mem = Object.assign({ enabled: false, intervalMin: 15, clientId: '', email: '', keyId: '', companies: {} }, mem);
+    mem = Object.assign({ enabled: false, intervalMin: 15, clientId: '', email: '', keyId: '', mode: '', companies: {} }, mem);
     return mem;
   };
   G.saveState = function (patch) {
@@ -344,11 +427,13 @@
     });
     return gisLoading;
   };
-  /** Ask Google for an access token. Must run from a click: Google opens a sign-in window. */
-  G.signIn = function (clientId, hint) {
+  /** Ask Google for an access token (choose: show Google's account list). Must run from a click: Google opens a sign-in window. */
+  G.signIn = function (clientId, hint, choose) {
     return G.loadGis().then(function () {
       return new Promise(function (res, rej) {
         var done = function (r) {
+          if (r && r.error === 'popup_closed') { var pc = new Error('The Google sign-in window was closed before you finished. Press the button to try again.'); pc.code = 'SIGNIN'; rej(pc); return; }
+          if (r && r.error === 'popup_failed_to_open') { var pb = new Error('Your browser blocked the Google sign-in window. Allow pop-ups for this site, then try again.'); pb.code = 'SIGNIN'; rej(pb); return; }
           if (!r || r.error) { var e = new Error(r && r.error === 'access_denied' ? 'Google Drive access was not allowed.' : 'Google sign-in failed' + (r && r.error ? ' (' + r.error + ').' : '.')); e.code = 'SIGNIN'; rej(e); return; }
           if (root.google.accounts.oauth2.hasGrantedAllScopes && !root.google.accounts.oauth2.hasGrantedAllScopes(r, G.SCOPE)) { var d = new Error('VaultBook needs permission to keep its own files in your Google Drive. Tick the box when Google asks.'); d.code = 'SCOPE'; rej(d); return; }
           G._setToken(r.access_token, +r.expires_in || 3600); res(r.access_token);
@@ -359,7 +444,7 @@
           tokenClientId = clientId;
         }
         tokenClient._cb = done;
-        tokenClient.requestAccessToken(hint ? { login_hint: hint, prompt: '' } : {});
+        tokenClient.requestAccessToken(choose ? { prompt: 'select_account' } : hint ? { login_hint: hint, prompt: '' } : {});
       });
     });
   };

@@ -32,7 +32,7 @@ Do **not** reread the entire product specification, every source file, or the fu
 - **Last verified test result:** 2026-11-04 — Node 54/54; workbook_check 48/48 (LibreOffice UNO recalculation); workbook_ui 18/18; designer_ui 40/40; e2e 191/191; vaultbook_ui 40/40; migrate_ui 38/38
 - **Files changed in latest session:** new `workbook.js`, `tests/dev/{workbook_ui,workbook_check,lo_recalc}.py`; `xlsx.js`, `ui-reports.js`, `ui-palette.js`, docs (PROJECT_STATE session 5)
 - **Current blocker:** no Microsoft Excel in the sandbox; npm/CDN blocked
-- **Exact next action:** see PROJECT_STATE "Exact next action".
+- **Exact next action:** see the last checkpoint in PROJECT_STATE (1.91.0: check Google sign-in restore with a real account).
 - **Files likely needed next:** `app/js/workbook.js`, `app/js/xlsx.js`, `app/tests/dev/workbook_check.py`.
 - **Do not do yet:** never rename storage identifiers; keep `R.entries`/`R.statement` the only calculation path (DEC-013, DEC-015); verify formulas with `lo_recalc.py` (plain soffice conversion does not recalculate).
 

@@ -182,10 +182,10 @@
   };
 
   /* ---------- busy guard: prevents double submits ---------- */
-  UI.busy = (btn, fn) => {
+  UI.busy = (btn, fn, text) => {
     if (btn && (btn.disabled || btn.dataset.busy)) return Promise.resolve();
     let label = '';
-    if (btn) { btn.disabled = true; btn.dataset.busy = '1'; label = btn.innerHTML; btn.textContent = 'Saving…'; btn.setAttribute('aria-busy', 'true'); }
+    if (btn) { btn.disabled = true; btn.dataset.busy = '1'; label = btn.innerHTML; btn.textContent = text || 'Saving…'; btn.setAttribute('aria-busy', 'true'); }
     return Promise.resolve().then(fn).finally(() => { if (btn && btn.isConnected) { btn.disabled = false; delete btn.dataset.busy; btn.innerHTML = label; btn.removeAttribute('aria-busy'); } });
   };
 
