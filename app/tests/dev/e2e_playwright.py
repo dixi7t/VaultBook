@@ -5,7 +5,7 @@ full browser restart to prove data persistence.
 Requires: Python 3 + Playwright (pip install playwright; playwright install chromium).
 Usage: python e2e_playwright.py /path/to/OfflineBooks_US/index.html
 """
-import asyncio, json, os, shutil, sys, tempfile, zipfile
+import re, asyncio, json, os, shutil, sys, tempfile, zipfile
 from playwright.async_api import async_playwright
 
 APP = sys.argv[1] if len(sys.argv) > 1 else os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'index.html'))
@@ -843,6 +843,7 @@ async def main():
             await pg.click('#bk-dl')
         dl = await d.value; ep = os.path.join(DL, dl.suggested_filename); await dl.save_as(ep)
         etxt = open(ep).read(); ebk = json.loads(etxt)
+        etxt = re.sub(r'[A-Za-z0-9+/=]{200,}', '', etxt)   # the ciphertext itself: random letters can spell a name by chance
         check(ebk.get('encrypted') and 'Acme' not in etxt and 'Consulting' not in etxt and dl.suggested_filename.endswith('_protected.json'), 'Backup of a protected company is encrypted (no readable data)')
         await ev(pg, 'OB.ui.closeCompany()')
         await pg.wait_for_selector('#restore-file', state='attached')

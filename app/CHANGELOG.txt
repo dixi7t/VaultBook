@@ -1,6 +1,19 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.92.0  (2026-12-31)  Sync button; delete old Google backups
+------------------------------------------------------------
+  * New cloud button at the top right. One click saves your latest books to
+    Google Drive. The first click offers to sign in. A green dot means backed
+    up, red means it needs you.
+  * If another computer backed up the same company since, the button asks
+    which copy to keep before anything changes. Copies are never merged.
+  * Delete backups: first screen > Sign in with Google > Delete backups.
+    Tick single versions or a whole company, check the list, then type the
+    time now on your computer to confirm (12:43 is 1243). Books on the
+    computer are not touched.
+  * No data format change.
+
 1.91.0  (2026-12-31)  Sign in with Google and get your companies back
 ---------------------------------------------------------------------
   * New computer? Press "Sign in with Google" on the first screen. VaultBook

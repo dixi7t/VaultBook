@@ -1252,6 +1252,17 @@ Forgot an old backup passphrase? On the old PC press "Use Google sign-in only"
 in the same place, then sign in on the new PC again.
 Work on a company on one PC at a time: backups are copies, they don't merge.
 
+SYNC BUTTON: the cloud at the top right saves the open company to Google Drive
+now. If another computer saved a copy since, VaultBook asks: "Get the other
+copy" (replaces what is here, after asking again) or "Keep this computer's
+copy" (the other one stays in Drive as an older version).
+
+DELETE GOOGLE BACKUPS: first screen -> Sign in with Google -> Delete backups.
+Tick versions, or everything for one company, press Continue and check what
+goes. To confirm, type the time now on this computer: 12:43 is 1243. 12-hour
+and 24-hour times both work. This only guards against mistakes. Deleted
+backups can't be brought back; the books on this computer are not touched.
+
 MOVING TO A NEW PC WITHOUT GOOGLE: back up on the old PC, copy the backup file and the app ZIP
 to the new PC, extract, open index.html, Restore from backup.
 
