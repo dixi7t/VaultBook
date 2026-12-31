@@ -23,9 +23,11 @@
               <button class="btn ghost small" data-del="${esc(c.id)}" data-name="${esc(c.name)}" title="Delete company">Delete</button></li>`).join('')}</ul>`
               : '<p class="muted">No companies yet. Create one to start bookkeeping, or restore a backup file.</p>'}
             ${list.length ? '<p class="co-keys muted small"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>Enter</kbd> open · type a name to jump · <kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore · <kbd>Alt+Q</kbd> from QuickBooks files · <kbd>Alt+L</kbd> demo company · <kbd>Del</kbd> delete</p>' : '<p class="co-keys muted small"><kbd>Alt+C</kbd> create · <kbd>Alt+R</kbd> restore a backup · <kbd>Alt+Q</kbd> create from QuickBooks files · <kbd>Alt+L</kbd> load the demo company</p>'}
+            <div class="gd-start"><div><strong>${list.length ? 'Get a company from Google Drive' : 'Used VaultBook on another computer?'}</strong>
+              <p class="muted small">Sign in to see your backed-up companies and when each was last saved. Then restore the ones you want.</p></div>
+              <button type="button" class="btn${list.length ? '' : ' primary'}" id="restore-gdrive" data-testid="restore-gdrive">Sign in with Google</button></div>
             <div class="row gap">
               <label class="btn">Restore from backup… <kbd>Alt+R</kbd><input type="file" id="restore-file" accept=".json,application/json" hidden></label>
-              <button type="button" class="btn" id="restore-gdrive" data-testid="restore-gdrive" title="Sign in with Google and restore an encrypted backup from your Drive">Restore from Google Drive…</button>
               <label class="btn" title="Choose all the files a client sent from QuickBooks: VaultBook names the company from them and shows what it will import">Create from QuickBooks files… <kbd>Alt+Q</kbd><input type="file" id="qb-newco" data-testid="qb-newco" multiple accept=".qbw,.QBW,.xlsx,.xlsm,.xls,.csv,.iif,.txt,.pdf,.json,.XLSX,.XLS,.CSV,.IIF,.TXT,.PDF,.JSON" hidden></label>
             </div>
             <div class="mg-drop co-qbw" id="co-qbw" tabindex="0" role="button" data-testid="co-qbw" aria-label="Open a QuickBooks Desktop company file: drop the .qbw file here or press Enter to choose it">
@@ -65,7 +67,7 @@
           Clearing this site's data, using a private window, or switching browsers means you won't see them here.</p>
           <p>Keep a copy somewhere else in either of two ways (both in Settings → Backup and restore):</p>
           <ul>
-            <li><strong>Google Drive backup:</strong> VaultBook encrypts your books with a passphrase only you know and saves them to your own Google Drive every few minutes while it's open. On a new browser or computer, press <em>Restore from Google Drive</em>.</li>
+            <li><strong>Google Drive backup:</strong> VaultBook saves an encrypted copy of your books to your own Google Drive every few minutes while it's open. On a new browser or computer, press <em>Sign in with Google</em> on this page and restore. You can add your own passphrase for extra privacy.</li>
             <li><strong>Backup file:</strong> download one regularly and keep copies on a USB drive or another computer.</li>
           </ul>
           ${OB.gdrive && OB.gdrive.state().keyId ? `<p class="muted small">Google Drive backup is set up on this browser${OB.gdrive.state().email ? ' for ' + esc(OB.gdrive.state().email) : ''}.</p>` : ''}
@@ -87,7 +89,7 @@
       const nf = el.querySelector('#newco');
       nf.addEventListener('change', (e) => { const o = { sample: 'qb', qb: 'sample' }[e.target.name]; if (o && e.target.checked) nf.querySelector(`[name="${o}"]`).checked = false; });
       el.querySelector('#restore-file').addEventListener('change', (e) => UI.restoreFlow(e.target.files[0], null));
-      el.querySelector('#restore-gdrive').addEventListener('click', (e) => UI.busy(e.target, () => UI.gdrive.restoreFlow(null)).catch(UI.error));
+      el.querySelector('#restore-gdrive').addEventListener('click', (e) => UI.busy(e.target, () => UI.gdrive.restoreFlow(null), 'Signing in…').catch(UI.error));
       el.querySelector('#load-demo').addEventListener('click', (e) => loadDemo(e.currentTarget, list));
       el.querySelector('#qb-newco').addEventListener('change', (e) => {
         const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;

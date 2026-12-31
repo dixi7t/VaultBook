@@ -625,6 +625,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Impact on requirements/tasks: new page; no schema change (DATA_VERSION 8). Release steps now include `python3 app/tools/build-mcpb.py` before `build-site.py`.
 - Verification needed: install in the real Claude desktop app on Windows; choose the folder in real Chrome.
 
+### DEC-068 — Google sign-in alone opens Drive backups; a passphrase is optional
+- Date: 2026-12-31
+- Status: Accepted (user asked: "those are too much techinically thing so can you build something simple where user can login to that exact google ac and from there can get backup"). DEC-067 is used by PR 30.
+- Context: the passphrase of DEC-058 stopped the user on a new computer; they typed the client ID into it.
+- Decision: default key is random and stored in the account's own app-data folder (`vaultbook-key-google.json`). The passphrase way stays as an option. Existing passphrase accounts change only when the user presses "Use Google sign-in only"; the newest version per company is re-sealed with the new key and nothing old is deleted. The client ID stays out of the repository (user's choice, asked again 2026-12-31); a setup link carries it to another computer.
+- Alternatives considered: no encryption at all (rejected: a stray file would be readable); storing the user's passphrase in Drive (rejected: passphrases get reused elsewhere).
+- Risks: access to the Google account is access to the books; the screen says so and suggests 2-Step Verification. Company passwords still protect their own companies inside the backup.
+- Impact on requirements/tasks: gdrive.js, ui-gdrive.js, start screen; no data format change.
+- Verification needed: real Google account on two computers.
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded

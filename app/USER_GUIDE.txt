@@ -1235,7 +1235,24 @@ fails, nothing is changed and you see the reasons. If it passes you choose:
   - Replace "<company>": overwrites that company's current data with the backup.
 Backups from older versions are upgraded automatically.
 
-MOVING TO A NEW PC: back up on the old PC, copy the backup file and the app ZIP
+GOOGLE DRIVE BACKUP (optional): Settings and backup -> Backup and restore ->
+Sign in with Google. VaultBook then saves a copy of the open company to a
+hidden folder in your own Google Drive every few minutes. Anyone who can open
+that Google account can open these backups, so turn on Google's 2-Step
+Verification. To keep even Google out, choose "lock backups with my own
+passphrase" instead; you must then type it on every new computer, and nobody
+can recover it.
+
+NEW PC WITH GOOGLE: open VaultBook, press "Sign in with Google" on the first
+screen and choose the same Google account. You see each company and when it was
+last backed up. Press Restore, or Restore all. The first time in each browser
+VaultBook asks for the Google client ID; "Copy setup link" on the old PC
+(Settings -> Backup and restore -> Google OAuth client ID) fills it in for you.
+Forgot an old backup passphrase? On the old PC press "Use Google sign-in only"
+in the same place, then sign in on the new PC again.
+Work on a company on one PC at a time: backups are copies, they don't merge.
+
+MOVING TO A NEW PC WITHOUT GOOGLE: back up on the old PC, copy the backup file and the app ZIP
 to the new PC, extract, open index.html, Restore from backup.
 
 

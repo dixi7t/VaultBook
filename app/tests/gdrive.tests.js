@@ -162,6 +162,67 @@
     });
   });
 
+  test('gdrive: Google sign-in only: a new browser needs just the account; made once', function () {
+    var d = fakeDrive(), c = d.client(), b, k1;
+    return book('Simple Co').then(function (x) { b = x; return G.ensureGoogleKey(c); })
+      .then(function (k) { k1 = k; return G.upload(c, k.key, k.keyId, OB.backup.create(b)); })
+      .then(function () { return G.ensureGoogleKey(c); })   // "new browser": no passphrase, nothing remembered
+      .then(function (k2) {
+        eq(k2.keyId, k1.keyId, 'same key found again');
+        eq(Object.keys(d.files).filter(function (id) { return d.files[id].appProperties.vb === 'key'; }).length, 1, 'one key file');
+        var keys = {}; keys[k2.keyId] = k2.key;
+        return G.listBackups(c, keys).then(function (list) {
+          eq(list[0].label.companyName, 'Simple Co'); eq(list[0].locked, false);
+          return G.fetchBackup(c, keys, list[0].id);
+        });
+      }).then(function (bk) { ok(OB.backup.validate(bk).ok, 'restorable'); });
+  });
+
+  test('gdrive: moving passphrase backups to Google sign-in copies the newest and deletes nothing', function () {
+    var d = fakeDrive(), c = d.client(), a, b, old, neu, before;
+    function up(bk, day) { var o = OB.backup.create(bk); o.createdAt = '2026-12-0' + day + 'T10:00:00.000Z'; return G.upload(c, old.key, old.keyId, o); }
+    return Promise.all([book('Alpha'), book('Beta')]).then(function (r) { a = r[0]; b = r[1]; return G.newKeyFile('old passphrase', ITER); })
+      .then(function (r) { old = { key: r.key, keyId: r.keyFile.keyId }; return G.putKeyFile(c, r.keyFile); })
+      .then(function () { return up(a, 1); }).then(function () { return up(a, 2); }).then(function () { return up(b, 3); })
+      .then(function () {
+        var id = Object.keys(d.files).filter(function (k) { return d.files[k].appProperties.vb === 'backup'; })[0];
+        before = Object.keys(d.files); ok(id);
+        return G.ensureGoogleKey(c);
+      }).then(function (k) { neu = k; return G.copyNewest(c, old, neu); })
+      .then(function (r) {
+        eq(r.copied, 2); eq(r.failed, 0);
+        ok(before.every(function (id) { return d.files[id]; }), 'every old file still there');
+        return G.copyNewest(c, old, neu);
+      }).then(function (r) {
+        eq(r.copied, 0, 'running it again copies nothing');
+        var keys = {}; keys[neu.keyId] = neu.key;
+        return G.listBackups(c, keys).then(function (list) {
+          var g = G.groupBackups(list);
+          eq(g.companies.map(function (x) { return x.name; }).join(), 'Beta,Alpha', 'newest backup first');
+          eq(g.companies[1].versions[0].createdAt, '2026-12-02T10:00:00.000Z', 'the copy keeps the original backup time');
+          eq(g.lockedFiles, 3); eq(g.locked.length, 0);
+          keys[old.keyId] = old.key;
+          return G.listBackups(c, keys);
+        });
+      }).then(function (list) {
+        var g = G.groupBackups(list);
+        eq(g.companies[1].versions.length, 2, 'a copied version is listed once');
+        // pruning the new key's versions never removes passphrase backups
+        return G.prune(c, a.company.id, 1, neu.keyId);
+      }).then(function () { ok(before.every(function (id) { return d.files[id]; }), 'pruning left the old key alone'); 
+        return G.listBackups(c, {}); })
+      .then(function (list) {
+        var g = G.groupBackups(list);
+        eq(g.companies.length, 0); eq(g.locked.length, 2); eq(g.locked[0].newest, '2026-12-03T10:00:00.000Z', 'time shown without any key');
+        return rejects(G.fetchBackup(c, {}, list[0].id), 'BAD_SECRET');
+      });
+  });
+
+  test('gdrive: client ID check', function () {
+    ok(G.isClientId(' 1234567890-abc.apps.googleusercontent.com '));
+    ['', 'my passphrase', 'abc.apps.googleusercontent.com', '1-a.apps.googleusercontent.com.evil.com'].forEach(function (x) { ok(!G.isClientId(x), x); });
+  });
+
   test('gdrive: schedule and pruning rules', function () {
     var now = Date.parse('2026-12-11T12:00:00Z');
     eq(G.isDue({ enabled: false, intervalMin: 5 }, {}, now), false, 'off means never');

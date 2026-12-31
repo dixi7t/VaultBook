@@ -728,6 +728,17 @@ table.dc-inbox td.dc-name { width: 13rem; } table.dc-inbox td.dc-name a { displa
 #gd-card .gd-adv { margin-top: 1rem; }
 #gd-card .gd-adv summary { cursor: pointer; color: var(--text-3, #667085); }
 .gd-list select { max-width: 100%; }
+.gd-start { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: .8rem 0; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: 10px; }
+.gd-start p { margin: .15rem 0 0; }
+.gd-start .btn { flex: none; }
+.gd-keep { margin: .8rem 0 .2rem; }
+@media (max-width: 560px) { .gd-list thead { display: none; } .gd-list tr { display: block; padding: .5rem 0; } .gd-list td { display: block; border: 0; } }
+.gd-locked { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.gd-locked summary { cursor: pointer; color: var(--text-3, #667085); }
+.gd-locked[open] summary { margin-bottom: .6rem; }
+.gd-locked h3 { font-size: 1rem; margin: 0 0 .35rem; }
+.gd-locked .grow { flex: 1 1 14rem; min-width: 0; }
+@media (max-width: 560px) { .gd-start { flex-direction: column; align-items: stretch; } }
 @media (max-width: 760px) { .gd-chip span + span { display: none; } }
 /* Claude (ui-claude.js): connect steps, and the list of prepared changes to approve */
 .gd-chip.wait { color: var(--accent); border-color: currentColor; font-weight: 600; }
