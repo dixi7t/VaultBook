@@ -644,6 +644,16 @@ Record important decisions here. Add new entries at the top. Do not silently rev
 - Risks: the time code stops mistakes, not a person who means to delete.
 - Verification needed: real Google account on two computers.
 
+### DEC-070 — Budget vs. actual upgrades the existing Budgets screen and report, not a second mode
+- Date: 2027-01-02
+- Status: Accepted (user approved the preview, "approved", in answer to the suggestion to upgrade the existing screens)
+- Context: a standalone preview showed budget entry by five period lengths and a Budget | Actual | Difference $ | Difference % report. VaultBook already had a budget editor and `#/report/bva`.
+- Decision: extend both. Budgets stay 12 monthly amounts per account, so every other entry mode only divides into months (whole cents, sum kept). The split and last entry mode are display choices in `OB.prefs`. `R.statement` gets the new columns only when asked (`layout: 'diff'`); other callers keep `cur, bud, var, pbud`.
+- Alternatives considered: adding the standalone page as its own mode (rejected: two budgets and two sets of actuals to keep equal); storing quarter or year amounts (rejected: needs a data format change).
+- Risks: a quarter or half-year amount replaces the month amounts under it (undo is there, and nothing is saved until Save). Charts are not in the printed PDF.
+- Impact on requirements/tasks: SCR-025a; DATA_VERSION unchanged.
+- Verification needed: use on a real company's budget.
+
 ### DEC-XXX — Title
 - Date:
 - Status: Proposed / Accepted / Superseded

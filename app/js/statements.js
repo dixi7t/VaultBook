@@ -127,7 +127,20 @@
     return U.fmtDate(from) + ' – ' + U.fmtDate(to);
   };
   var VARIANT_ORDER = ['cur', 'bud', 'var', 'pbud', 'py', 'pp', 'mtd', 'qtd', 'ytd', 'pyytd', 'chg', 'pchg', 'row', 'col', 'inc', 'exp'];
-  R.COMPARE_LABELS = { py: 'Previous year (PY)', pp: 'Previous period (PP)', mtd: 'Month-to-date (MTD)', qtd: 'Quarter-to-date (QTD)', ytd: 'Year-to-date (YTD)', pyytd: 'Previous year-to-date (PY YTD)', chg: '$ Change', pchg: '% Change', row: '% of Row', col: '% of Column', inc: '% of Income', exp: '% of Expense' };
+  R.COMPARE_LABELS = { py: 'Previous year (PY)', pp: 'Previous period (PP)', mtd: 'Month-to-date (MTD)', qtd: 'Quarter-to-date (QTD)', ytd: 'Year-to-date (YTD)', pyytd: 'Previous year-to-date (PY YTD)', chg: '$ Change', pchg: '% Change', row: '% of Row', col: '% of Column', inc: '% of Income', exp: '% of Expense', pbud: '% of Budget' };
+
+  /* Budget vs. Actuals with o.layout 'diff' (1.93): Budget | Actual | Difference $ | Difference % | Flag. Difference = actual - budget. */
+  var DIFF_ORDER = ['bud', 'cur', 'var', 'pvar', 'pbud', 'row', 'col', 'inc', 'exp', 'flag'];
+  /** +1: more than budget is favorable (income, profit). -1: more than budget is unfavorable (costs). */
+  var GOOD = { income: 1, oi: 1, cogs: -1, expense: -1, oe: -1 };
+  R.NO_BUDGET = 'No budget';
+  /** 'Favorable' | 'Unfavorable' when the difference reaches the limit { v, unit: '%' | '$' }, else ''. */
+  R.budgetFlag = function (bud, cur, good, limit) {
+    var d = cur - bud;
+    if (!d || !limit || !(limit.v > 0)) return '';
+    if (limit.unit === '$' ? Math.abs(d) < limit.v * 100 : bud && Math.abs(d / bud) * 100 < limit.v) return '';
+    return d * good > 0 ? 'Favorable' : 'Unfavorable';
+  };
 
   var TIME_VARIANT = { py: 1, pp: 1, mtd: 1, qtd: 1, ytd: 1, pyytd: 1 };
   /** First day of the fiscal quarter that contains date d. */
@@ -234,6 +247,7 @@
    *  o.from, o.to, o.basis, o.columns ('total'|'day'|'week'|'month'|'quarter'|'year'|'class'|'customer'|'vendor')
    *  o.compare: ['py','pp','ytd','pyytd','chg','pchg','row','col','inc','exp']
    *  o.classId (filter), o.contactId (filter), o.accountTypes (filter), o.budgetId (bva)
+   *  o.layout: 'diff' (bva) for Budget, Actual, Difference $, Difference % and Flag; o.flag: { v, unit }; o.show: keep only one of bud|cur|var|pvar
    *  o.rows: 'active' | 'all' | 'nonzero', o.cols: 'active' | 'all' | 'nonzero', o.titles: {sectionKey: title}
    */
   R.statement = function (book, o) {
@@ -242,7 +256,9 @@
     var basis = R.basis(book, o);
     var cmp = (o.compare || []).filter(function (x) { return R.COMPARE_LABELS[x]; });
     if (kind === 'bs') cmp = cmp.filter(function (x) { return ['mtd', 'qtd', 'ytd', 'pyytd', 'inc', 'exp'].indexOf(x) < 0; });
-    if (kind === 'bva') cmp = cmp.filter(function (x) { return ['row', 'col', 'inc', 'exp'].indexOf(x) >= 0; });
+    if (kind === 'bva') cmp = cmp.filter(function (x) { return ['row', 'col', 'inc', 'exp', 'pbud'].indexOf(x) >= 0; });
+    else cmp = cmp.filter(function (x) { return x !== 'pbud'; });
+    var diff = kind === 'bva' && o.layout === 'diff', ORDER = diff ? DIFF_ORDER : VARIANT_ORDER;
     var budget = kind === 'bva' ? (book.budgets || []).find(function (b) { return b.id === o.budgetId && !b.deleted; }) || book.activeBudgets()[0] : null;
     var gf = mergeFilter(o.classId ? { cls: R.classFilter(book, o.classId) } : null, o.contactId !== undefined && o.contactId !== '' ? { contactId: o.contactId } : null);
     if (o.accountTypes && o.accountTypes.length) {
@@ -266,18 +282,20 @@
     var cols = [], groups = [];
     bases.forEach(function (bc, gi) {
       var f = mergeFilter(gf, bc.f);
-      var variants = kind === 'bva' ? ['cur', 'bud', 'var', 'pbud'] : ['cur'];
+      var variants = diff ? ['bud', 'cur', 'var', 'pvar', 'flag'] : kind === 'bva' ? ['cur', 'bud', 'var', 'pbud'] : ['cur'];
       cmp.forEach(function (x) { if (variants.indexOf(x) < 0) variants.push(x); });
-      variants.sort(function (a, b) { return VARIANT_ORDER.indexOf(a) - VARIANT_ORDER.indexOf(b); });
+      variants.sort(function (a, b) { return ORDER.indexOf(a) - ORDER.indexOf(b); });
       var firstCmp = variants.filter(function (v) { return TIME_VARIANT[v]; })[0];
       if (!firstCmp) variants = variants.filter(function (v) { return v !== 'chg' && v !== 'pchg'; });
       if (bases.length === 1) variants = variants.filter(function (v) { return v !== 'row'; });
       var start = cols.length;
       variants.forEach(function (v) {
-        var c = { id: gi + ':' + v, group: gi, variant: v, pct: ['pchg', 'row', 'col', 'inc', 'exp', 'pbud'].indexOf(v) >= 0, from: bc.from, to: bc.to, f: f, base: bc };
+        var c = { id: gi + ':' + v, group: gi, variant: v, pct: ['pchg', 'row', 'col', 'inc', 'exp', 'pbud', 'pvar'].indexOf(v) >= 0, text: v === 'flag', tone: diff && (v === 'var' || v === 'pvar' || v === 'flag'), from: bc.from, to: bc.to, f: f, base: bc };
         if (v === 'cur') c.label = variants.length > 1 ? (kind === 'bva' ? 'Actual' : 'Current') : bc.label;
         else if (v === 'bud') { c.label = 'Budget'; c.bud = true; }
-        else if (v === 'var') c.label = kind === 'bva' ? 'Over budget' : '';
+        else if (v === 'var') c.label = diff ? 'Difference $' : kind === 'bva' ? 'Over budget' : '';
+        else if (v === 'pvar') c.label = 'Difference %';
+        else if (v === 'flag') c.label = 'Flag';
         else if (v === 'pbud') c.label = '% of Budget';
         else if (v === 'py') { c.from = shiftYear(bc.from, -1); c.to = shiftYear(bc.to, -1); c.label = (kind === 'bs' ? 'As of ' + U.fmtDate(c.to) : R.rangeLabel(c.from, c.to)) + ' (PY)'; }
         else if (v === 'pp') { var pp = prevPeriod(bc.from, bc.to); c.from = pp.from; c.to = pp.to; c.label = (kind === 'bs' ? 'As of ' + U.fmtDate(c.to) : R.rangeLabel(c.from, c.to)) + ' (PP)'; }
@@ -367,6 +385,7 @@
         if (c.value) return;
         var cur = out[groupCol(c.group, 'cur')], ref, d;
         if (c.variant === 'var') out[i] = cur - out[groupCol(c.group, 'bud')];
+        else if (c.variant === 'pvar') { d = out[groupCol(c.group, 'bud')]; out[i] = d ? (cur - d) / Math.abs(d) * 100 : cur ? R.NO_BUDGET : null; }
         else if (c.variant === 'pbud') { d = out[groupCol(c.group, 'bud')]; out[i] = d ? cur / d * 100 : null; }
         else if (c.variant === 'chg') { ref = out[groupCol(c.group, c.ref)]; out[i] = cur - ref; }
         else if (c.variant === 'pchg') { ref = out[groupCol(c.group, c.ref)]; out[i] = ref ? (cur - ref) / Math.abs(ref) * 100 : null; }
@@ -377,8 +396,12 @@
       });
       return out;
     }
-    function walk(n) { n.cells = expand(n.vals); (n.children || []).forEach(walk); }
-    tree.forEach(walk);
+    function walk(n, good) {
+      n.cells = expand(n.vals);
+      if (diff) { n.good = good; cols.forEach(function (c, i) { if (c.variant === 'flag') n.cells[i] = R.budgetFlag(n.cells[groupCol(c.group, 'bud')], n.cells[groupCol(c.group, 'cur')], good, o.flag); }); }
+      (n.children || []).forEach(function (x) { walk(x, good); });
+    }
+    tree.forEach(function (n) { walk(n, GOOD[n.section] || 1); });
     tree.forEach(function (n) { deepen(n, 0); });
 
     /* hide display columns with no amounts (class/customer/vendor columns default to active only) */
@@ -392,12 +415,13 @@
       tree.forEach(scan);
       if (!any) hideGroup[gi] = true;
     });
-    if (Object.keys(hideGroup).length) {
-      var keep = keepCol = cols.map(function (c) { return !hideGroup[c.group]; });
+    var only = diff && o.show ? o.show : '';
+    if (Object.keys(hideGroup).length || only) {
+      var keep = keepCol = cols.map(function (c) { return !hideGroup[c.group] && (!only || c.variant === only); });
       var strip = function (n) { n.cells = n.cells.filter(function (x, i) { return keep[i]; }); (n.children || []).forEach(strip); };
       tree.forEach(strip);
       var newCols = [], newGroups = [];
-      groups.forEach(function (g, gi) { if (hideGroup[gi]) return; var st = newCols.length; for (var i = g.start; i < g.start + g.span; i++) newCols.push(cols[i]); newGroups.push(Object.assign({}, g, { start: st })); });
+      groups.forEach(function (g, gi) { if (hideGroup[gi]) return; var st = newCols.length; for (var i = g.start; i < g.start + g.span; i++) if (keep[i]) { if (only) cols[i].label = g.label; newCols.push(cols[i]); } newGroups.push(Object.assign({}, g, { start: st, span: newCols.length - st })); });
       cols = newCols; groups = newGroups;
     }
 
@@ -409,6 +433,38 @@
       out.balanced = cols.every(function (c, i) { return !c.value || sections.assets.cells[i] === sections.le.cells[i]; });
     }
     return out;
+  };
+
+  /* ---------- Budget vs. Actuals views (1.93) ---------- */
+  /** The same statement with each section as its one total line: Total Income, Gross Profit, Total Expenses, Net Income. */
+  R.statementTotals = function (st) {
+    return Object.assign({}, st, { template: true, tree: st.tree.map(function (n) {
+      return n.kind !== 'group' ? n : { key: n.key, kind: 'net', section: n.section, label: n.totalLabel, depth: 0, children: [], vals: n.vals, cells: n.cells, good: n.good };
+    }) });
+  };
+  var findNode = function (tree, key) { for (var i = 0; i < tree.length; i++) { if (tree[i].key === key) return tree[i]; var c = findNode(tree[i].children || [], key); if (c) return c; } return null; };
+  /**
+   * One line of Budget vs. Actuals, a row per month with a total. key: 's:income', 'n:net', 'a:<account id>' …
+   *  o: R.statement options. Returns a statement-shaped object (or null when the line is not there).
+   */
+  R.budgetLine = function (book, o, key) {
+    var st = R.statement(book, Object.assign({}, o, { kind: 'bva', layout: 'diff', columns: 'month', rows: 'all', compare: [], show: '' }));
+    var n = findNode(st.tree, key); if (!n) return null;
+    var span = st.groups[0].span, last = st.groups.length - 1, name = n.totalLabel || n.label, tree = [];
+    var row = function (g, x) { return Object.assign({ cells: n.cells.slice(g.start, g.start + span), vals: [], children: [], depth: 0, good: n.good, from: g.base.from, to: g.base.to, source: n }, x); };
+    st.groups.forEach(function (g, i) { if (!g.total || !last) tree.push(row(g, { key: 'm:' + i, kind: 'account', label: g.label })); });
+    tree.push(row(st.groups[last], { key: 'm:total', kind: 'net', label: 'Total', grand: true, terms: tree.map(function (m) { return [m.key, 1]; }) }));
+    return Object.assign({}, st, { cols: st.cols.slice(0, span), groups: [Object.assign({}, st.groups[last], { start: 0, label: name })], multiHeader: false, tree: tree, template: true, lineLabel: name, sections: {} });
+  };
+  /** Budget and actual per month for statement lines (the charts). { points: [{ label, from, to }], lines: { key: { label, bud: [], cur: [] } } } */
+  R.budgetSeries = function (book, o, keys) {
+    var st = R.statement(book, Object.assign({}, o, { kind: 'bva', layout: 'diff', columns: 'month', rows: 'all', compare: [], show: '' }));
+    var gs = st.groups.length > 1 ? st.groups.filter(function (g) { return !g.total; }) : st.groups, lines = {};
+    keys.forEach(function (k) {
+      var n = findNode(st.tree, k); if (!n) return;
+      lines[k] = { label: n.totalLabel || n.label, bud: gs.map(function (g) { return n.cells[g.start]; }), cur: gs.map(function (g) { return n.cells[g.start + 1]; }) };
+    });
+    return { points: gs.map(function (g) { return { label: g.label, from: g.base.from, to: g.base.to }; }), lines: lines };
   };
 
   /** Flatten a statement into rows for export / tests: [{label, depth, cells, kind}] with "Total" lines. */

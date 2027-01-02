@@ -65,13 +65,17 @@
       <table class="data"><thead><tr><th>Budget</th><th>Fiscal year</th><th>Class</th><th class="num">Income</th><th class="num">Expenses</th><th class="num">Net income</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
       ${list.map((x) => { const t = budgetTotals(b, x); return `<tr><td><a href="#/budget/${esc(x.id)}">${esc(x.name)}</a></td><td>${esc(fyLabel(b, x.fyStart))}</td><td>${esc(x.classId ? b.classFullName(x.classId) : 'All')}</td>
         <td class="num">${UI.money(t.income + t.oi)}</td><td class="num">${UI.money(t.cogs + t.expense + t.oe)}</td><td class="num">${UI.money(t.net)}</td>
-        <td class="actions-cell"><a class="btn ghost small" href="#/budget/${esc(x.id)}">Edit</a><a class="btn ghost small" href="#/report/bva?${UI.qs({ budget: x.id, range: 'custom', from: x.fyStart, to: U.addDays(U.addMonths(x.fyStart, 12), -1), by: 'month', class: x.classId })}">Budget vs. actuals</a><button class="btn ghost small" data-copy="${esc(x.id)}">Copy</button><button class="btn ghost small" data-del="${esc(x.id)}">Delete</button></td></tr>`; }).join('')}</tbody></table>`
+        <td class="actions-cell"><a class="btn ghost small" href="#/budget/${esc(x.id)}">Edit</a><a class="btn ghost small" href="#/report/bva?${UI.qs({ budget: x.id, range: 'custom', from: x.fyStart, to: U.addDays(U.addMonths(x.fyStart, 12), -1), class: x.classId })}">Budget vs. actuals</a><button class="btn ghost small" data-ren="${esc(x.id)}">Rename</button><button class="btn ghost small" data-copy="${esc(x.id)}">Copy</button><button class="btn ghost small" data-del="${esc(x.id)}">Delete</button></td></tr>`; }).join('')}</tbody></table>`
       : UI.empty('A budget sets a monthly target for each income and expense account. Start from zero, from last year’s actual results, or from another budget.', '<button class="btn primary" id="bd-new2">Create your first budget</button>'),
     'Compare plans with results in <a href="#/report/bva">Budget vs. Actuals</a>.');
     const nw = (copyOf) => newBudget(copyOf).then((x) => { if (x) UI.go('#/budget/' + x.id); });
     el.querySelector('#bd-new').addEventListener('click', () => nw());
     const n2 = el.querySelector('#bd-new2'); if (n2) n2.addEventListener('click', () => nw());
     el.querySelectorAll('[data-copy]').forEach((x) => x.addEventListener('click', () => nw(x.dataset.copy)));
+    el.querySelectorAll('[data-ren]').forEach((x) => x.addEventListener('click', () => {
+      const bud = b.budgets.find((y) => y.id === x.dataset.ren);
+      UI.prompt('Rename budget', 'Name', bud.name, { ok: 'Rename' }).then((n) => n && b.saveBudget(Object.assign({}, bud, { name: n })).then(() => { UI.toast('Budget renamed.'); UI.render(); }, UI.error));
+    }));
     el.querySelectorAll('[data-del]').forEach((x) => x.addEventListener('click', () => {
       const bud = b.budgets.find((y) => y.id === x.dataset.del);
       UI.confirm('Delete budget', `<p>Delete the budget “${esc(bud.name)}”? Your transactions are not affected.</p>`, { danger: true, ok: 'Delete budget' }).then((ok) => ok && b.deleteBudget(bud.id).then(() => { UI.toast('Budget deleted.'); UI.render(); }));
@@ -109,105 +113,222 @@
     }).catch((e) => { UI.error(e); return null; });
   }
 
+  /* The budget editor (1.93): one working copy of the amounts, shown by month, quarter, single month, 6 months or full year. */
+  const BE = OB.budget;
+  const MODES = [['months', 'Month by month'], ['quarters', 'Quarter'], ['single', 'Single month'], ['half', '6 months'], ['year', 'Full year']];
+  const MODE_HINT = {
+    months: 'Type an amount for each month. A yearly amount typed in <strong>Total</strong> spreads evenly over the months.',
+    quarters: 'Type one amount per quarter. It is split evenly over its 3 months, so the quarter total stays exactly what you typed.',
+    single: 'Only the month you pick changes. The other months stay as they are, which is zero in a blank budget.',
+    half: 'Type one amount for the 6 months. It is split evenly over them. The other 6 months do not change.',
+    year: 'Type one amount for the year. It is divided over the months with the split you choose.'
+  };
+  const SPLITS = [['12', 'Evenly by 12 months'], ['q', 'By 4 quarters'], ['m', 'Custom % per month']];
+  const readPct = (v) => { v = String(v).trim().replace(/%$/, ''); return v === '' ? 0 : /^[-+]?\d*\.?\d+$/.test(v) && +v >= -100 && +v <= 10000 ? +v : NaN; };
+
   routes.budget = (el, r) => {
     const b = UI.book, bud = b.budgets.find((x) => x.id === r.id && !x.deleted);
     if (!b.feature('budgets')) return budgetsOff(el);
     if (!bud) { el.innerHTML = UI.page('Budget not found', '', UI.empty('This budget does not exist.', '<a class="btn" href="#/budgets">Back to budgets</a>')); return; }
-    const months = Array.from({ length: 12 }, (_, k) => U.addMonths(bud.fyStart, k));
-    const rows = [];
-    PL_GROUPS.forEach(([type, label]) => {
-      const accs = b.sortedAccounts((a) => a.type === type && (a.active || bud.amounts[a.id]));
-      if (accs.length) rows.push({ group: type, label, accs });
-    });
-    const val = (id, k) => bud.amounts[id] ? bud.amounts[id][k] : 0;
-    const inp = (id, k) => { const v = val(id, k); return `<input class="money bd-in" inputmode="decimal" data-acc="${esc(id)}" data-m="${k}" value="${v ? U.fmtInput(v) : ''}" placeholder="0" aria-label="${esc(b.accountLabel(id))} ${esc(U.monthLabel(months[k]))}">`; };
+    const months = BE.range(0, 11).map((k) => U.addMonths(bud.fyStart, k)), lab = (k) => U.monthLabel(months[k]), short = (k) => lab(k).slice(0, 3);
+    const accs = BE.accounts(b, bud.amounts), rows = PL_GROUPS.map(([type, label]) => ({ group: type, label, accs: accs.filter((a) => a.type === type) })).filter((g) => g.accs.length);
+    const work = {}; accs.forEach((a) => { work[a.id] = (bud.amounts[a.id] || new Array(12).fill(0)).slice(); });
+    const view = Object.assign({ mode: 'months', month: 0, half: 0 }, OB.prefs.get('budgetEntry') || {}), splitKey = 'budgetSplit:' + bud.id;
+    const split = Object.assign(BE.newSplit(), OB.prefs.get(splitKey) || {}), undo = [];
+    const sumOf = (id, ms) => ms.reduce((t, k) => t + work[id][k], 0);
+    const cents = (x) => { try { return U.toCents(x || 0); } catch (e) { return NaN; } };
+    const columns = () => {
+      const all = BE.range(0, 11), q = (i) => BE.range(i * 3, i * 3 + 2), m = view.mode;
+      const cols = m === 'months' ? all.map((k) => ({ label: lab(k), months: [k], edit: true })) : m === 'quarters' ? [0, 1, 2, 3].map((i) => ({ label: 'Q' + (i + 1), sub: short(i * 3) + ' – ' + short(i * 3 + 2), months: q(i), edit: true }))
+        : m === 'single' ? [{ label: lab(view.month), months: [view.month], edit: true }] : m === 'half' ? [{ label: view.half ? 'H2' : 'H1', sub: short(view.half * 6) + ' – ' + short(view.half * 6 + 5), months: BE.range(view.half * 6, view.half * 6 + 5), edit: true }]
+        : [{ label: 'Full year', months: all, edit: true, split: true }].concat([0, 1, 2, 3].map((i) => ({ label: 'Q' + (i + 1), sub: short(i * 3) + ' – ' + short(i * 3 + 2), months: q(i) })));
+      return m === 'year' ? cols : cols.concat([{ label: 'Total', months: all, edit: m === 'months', total: true }]);
+    };
+    const seg = (name, list, cur) => `<div class="sb-seg" role="radiogroup" aria-label="${name}">${list.map(([k, l]) => `<button type="button" role="radio" aria-checked="${String(k) === String(cur)}" data-bd-${name}="${k}">${esc(l)}</button>`).join('')}</div>`;
+    const monthOpts = (cur) => months.map((_, k) => `<option value="${k}"${k === cur ? ' selected' : ''}>${esc(lab(k))}</option>`).join('');
+    let cols = columns();
+
     el.innerHTML = `<div class="page fill bd-page">
       <div class="page-head"><div><a href="#/budgets" class="back">Budgets</a><h1>${esc(bud.name)}</h1><p class="sub">${esc(fyLabel(b, bud.fyStart))}${bud.classId ? ' · Class: ' + esc(b.classFullName(bud.classId)) : ''} · amounts in each account’s normal direction (income and expenses both positive)</p></div>
-        <div class="actions"><button type="button" class="btn" id="bd-tools" aria-haspopup="menu" data-key="j,d">Adjust…</button><a class="btn" href="#/report/bva?${UI.qs({ budget: bud.id, range: 'custom', from: bud.fyStart, to: U.addDays(U.addMonths(bud.fyStart, 12), -1), by: 'month', class: bud.classId })}">Budget vs. actuals</a>
+        <div class="actions"><button type="button" class="btn" id="bd-undo" disabled>Undo</button><button type="button" class="btn" id="bd-copym">Copy month…</button><button type="button" class="btn" id="bd-tools" data-key="j,d">Adjust…</button>
+          <div class="menu-wrap"><button type="button" class="btn" id="bd-csv" aria-haspopup="menu" aria-expanded="false">CSV ▾</button><div class="menu" role="menu" hidden><button type="button" role="menuitem" data-csv="import">Import CSV…</button><button type="button" role="menuitem" data-csv="template">Download template</button><button type="button" role="menuitem" data-csv="export">Export this budget</button></div></div>
+          <a class="btn" href="#/report/bva?${UI.qs({ budget: bud.id, range: 'custom', from: bud.fyStart, to: U.addDays(U.addMonths(bud.fyStart, 12), -1), class: bud.classId })}">Budget vs. actuals</a>
           <button type="button" class="btn" data-act="close" data-key="l,o">Close</button><button type="button" class="btn primary" id="bd-save" data-key="s">Save</button><span class="form-status" aria-live="off"></span></div></div>
-      <p class="muted small no-print">A yearly amount typed in <strong>Total</strong> spreads evenly over the months.</p>
-      <form id="bd-form" class="scroll-area table-wrap" autocomplete="off"><table class="data bd-grid"><thead><tr><th class="bd-acc">Account</th>${months.map((mm) => `<th class="num">${esc(U.monthLabel(mm))}</th>`).join('')}<th class="num">Total</th><th><span class="sr-only">Row actions</span></th></tr></thead><tbody>
-        ${rows.map((g) => `<tr class="group"><td colspan="15">${esc(g.label)}</td></tr>` + g.accs.map((a) => `<tr data-row="${esc(a.id)}" data-type="${g.group}"><td class="bd-acc">${esc(b.accountLabel(a.id))}</td>${months.map((_, k) => `<td class="num">${inp(a.id, k)}</td>`).join('')}
-          <td class="num"><input class="money bd-tot" inputmode="decimal" data-tot="${esc(a.id)}" aria-label="${esc(b.accountLabel(a.id))} total for the year"></td>
+      <div class="bd-entry no-print" id="bd-entry"></div>
+      <form id="bd-form" class="scroll-area table-wrap" autocomplete="off"></form></div>`;
+    const form = el.querySelector('#bd-form'), entry = el.querySelector('#bd-entry');
+
+    const drawEntry = () => {
+      entry.innerHTML = `<div class="bva-row"><span class="bva-l">Enter by</span>${seg('mode', MODES, view.mode)}${view.mode === 'single' ? `<select id="bd-month" aria-label="Month to enter">${monthOpts(view.month)}</select>` : ''}${view.mode === 'half' ? seg('half', [[0, `H1 (${short(0)} – ${short(5)})`], [1, `H2 (${short(6)} – ${short(11)})`]], view.half) : ''}</div>
+        ${view.mode !== 'year' ? '' : `<div class="bva-row"><span class="bva-l">Split</span>${seg('split', SPLITS, split.type)}<button type="button" class="btn small" id="bd-resplit">Apply split to all accounts</button></div>
+          ${split.type === '12' ? '' : `<div class="bva-row bd-pcts">${split[split.type].map((v, i) => `<label><span>${split.type === 'q' ? 'Q' + (i + 1) : esc(short(i))} %</span><input inputmode="decimal" data-pct="${i}" value="${v}"></label>`).join('')}<span id="bd-pcttot" aria-live="polite"></span></div>`}`}
+        <p class="muted small">${MODE_HINT[view.mode]}${view.mode === 'year' ? ' A new split applies to amounts you type from now on; “Apply split to all accounts” divides the existing totals again.' : ''}</p>`;
+      pctState();
+    };
+    const pctState = () => {
+      const bad = view.mode === 'year' && (!BE.splitOk(split) || !!entry.querySelector('[data-pct].invalid')), t = entry.querySelector('#bd-pcttot');
+      if (t) { t.textContent = `Total ${BE.splitTotal(split)}%` + (bad ? '. It must be exactly 100% before you can enter amounts.' : ''); t.className = bad ? 'warn-text' : 'muted'; }
+      const rs = entry.querySelector('#bd-resplit'); if (rs) rs.disabled = bad;
+      if (view.mode === 'year') form.querySelectorAll('.bd-in').forEach((x) => { x.disabled = bad; });
+    };
+    const drawGrid = () => {
+      cols = columns();
+      const blank = cols.map((c, i) => `<td class="num" data-c="${i}"></td>`).join('');
+      form.innerHTML = `<table class="data bd-grid${view.mode === 'months' ? '' : ' bd-few'}"><thead><tr><th class="bd-acc">Account</th>${cols.map((c) => `<th class="num">${esc(c.label)}${c.sub ? `<small>${esc(c.sub)}</small>` : ''}</th>`).join('')}<th><span class="sr-only">Row actions</span></th></tr></thead><tbody>
+        ${rows.map((g) => `<tr class="group"><td colspan="${cols.length + 2}">${esc(g.label)}</td></tr>` + g.accs.map((a) => `<tr data-row="${esc(a.id)}" data-type="${g.group}"><td class="bd-acc">${esc(b.accountLabel(a.id))}</td>${cols.map((c, i) => c.edit
+          ? `<td class="num"><input class="money bd-in${c.total ? ' bd-tot' : ''}" inputmode="decimal" data-c="${i}" placeholder="0" aria-label="${esc(b.accountLabel(a.id))} ${esc(c.total ? 'total for the year' : c.label)}"></td>` : `<td class="num" data-c="${i}"></td>`).join('')}
           <td class="rm"><div class="menu-wrap"><button type="button" class="btn ghost small icon" data-rowmenu aria-haspopup="menu" aria-label="Row actions for ${esc(a.name)}">⋯</button><div class="menu" role="menu" hidden>
             <button type="button" role="menuitem" data-ra="across">Copy first month across</button><button type="button" role="menuitem" data-ra="spread">Spread total evenly</button><button type="button" role="menuitem" data-ra="clear">Clear row</button></div></div></td></tr>`).join('') +
-          `<tr class="subtotal" data-sub="${g.group}"><td class="bd-acc">Total ${esc(g.label)}</td>${months.map((_, k) => `<td class="num" data-sm="${k}"></td>`).join('')}<td class="num" data-sm="t"></td><td></td></tr>`).join('')}
-        <tr class="grand" data-net><td class="bd-acc">Net income</td>${months.map((_, k) => `<td class="num" data-nm="${k}"></td>`).join('')}<td class="num" data-nm="t"></td><td></td></tr>
-      </tbody></table></form></div>`;
-    const form = el.querySelector('#bd-form');
-    const cents = (x) => { try { return U.toCents(x || 0); } catch (e) { return NaN; } };
-    const rowVals = (tr) => [...tr.querySelectorAll('.bd-in')].map((x) => cents(x.value) || 0);
-    const recalc = () => {
-      const sums = {}; PL_GROUPS.forEach(([t]) => { sums[t] = new Array(13).fill(0); });
-      form.querySelectorAll('tr[data-row]').forEach((tr) => {
-        const v = rowVals(tr), tot = U.sum(v);
-        const ti = tr.querySelector('.bd-tot'); if (document.activeElement !== ti) ti.value = tot ? U.fmtInput(tot) : '';
-        v.forEach((c, k) => { sums[tr.dataset.type][k] += c; }); sums[tr.dataset.type][12] += tot;
-      });
-      PL_GROUPS.forEach(([t]) => { const sub = form.querySelector(`[data-sub="${t}"]`); if (sub) sub.querySelectorAll('[data-sm]').forEach((td) => { td.innerHTML = UI.money(sums[t][td.dataset.sm === 't' ? 12 : +td.dataset.sm]); }); });
-      form.querySelectorAll('[data-nm]').forEach((td) => { const k = td.dataset.nm === 't' ? 12 : +td.dataset.nm; td.innerHTML = UI.money(sums.income[k] - sums.cogs[k] - sums.expense[k] + sums.oi[k] - sums.oe[k], { strong: true }); });
+          `<tr class="subtotal" data-sub="${g.group}"><td class="bd-acc">Total ${esc(g.label)}</td>${blank}<td></td></tr>`).join('')}
+        <tr class="grand" data-net><td class="bd-acc">Net income</td>${blank}<td></td></tr>
+      </tbody></table>`;
+      recalc();
     };
-    const spread = (tr, total) => {
-      const ins = [...tr.querySelectorAll('.bd-in')];
-      const base = Math.trunc(total / 12), rem = total - base * 12;
-      ins.forEach((x, k) => { const c = base + (k === 11 ? rem : 0); x.value = c ? U.fmtInput(c) : ''; });
+    /** Totals and every box except the one being typed in. */
+    const recalc = () => {
+      const sums = {}; PL_GROUPS.forEach(([t]) => { sums[t] = cols.map(() => 0); });
+      form.querySelectorAll('tr[data-row]').forEach((tr) => {
+        const vals = cols.map((c) => sumOf(tr.dataset.row, c.months));
+        vals.forEach((v, i) => { sums[tr.dataset.type][i] += v; });
+        tr.querySelectorAll('[data-c]').forEach((x) => { const v = vals[+x.dataset.c]; if (x.tagName !== 'INPUT') x.innerHTML = UI.money(v); else if (x !== document.activeElement && !x.classList.contains('invalid')) x.value = v ? U.fmtInput(v) : ''; });
+      });
+      PL_GROUPS.forEach(([t]) => { form.querySelectorAll(`[data-sub="${t}"] [data-c]`).forEach((td) => { td.innerHTML = UI.money(sums[t][+td.dataset.c]); }); });
+      form.querySelectorAll('[data-net] [data-c]').forEach((td) => { const k = +td.dataset.c; td.innerHTML = UI.money(sums.income[k] - sums.cogs[k] - sums.expense[k] + sums.oi[k] - sums.oe[k], { strong: true }); });
+      el.querySelector('#bd-undo').disabled = !undo.length;
+    };
+    const remember = () => { const s = JSON.stringify(work); if (undo[undo.length - 1] !== s) undo.push(s); if (undo.length > 50) undo.shift(); };
+    /** One change to the working copy: undoable, redrawn, and the unsaved mark kept right. */
+    const change = (fn) => { remember(); fn(); form.querySelectorAll('.invalid').forEach((x) => x.classList.remove('invalid')); recalc(); tracker.refresh(); };
+    const write = (x) => {
+      const id = x.closest('tr').dataset.row, c = cols[+x.dataset.c], v = cents(x.value);
+      x.classList.toggle('invalid', isNaN(v)); if (isNaN(v)) return false;
+      if (v !== sumOf(id, c.months)) { remember(); work[id] = BE.spread(work[id], c.months, v, c.split ? split : null); }
+      return true;
     };
     form.addEventListener('change', (e) => {
-      const t = e.target;
-      if (t.classList.contains('bd-in')) { const c = cents(t.value); if (isNaN(c)) { t.classList.add('invalid'); return; } t.classList.remove('invalid'); t.value = c ? U.fmtInput(c) : ''; }
-      if (t.classList.contains('bd-tot')) { const c = cents(t.value); if (isNaN(c)) { t.classList.add('invalid'); return; } t.classList.remove('invalid'); spread(t.closest('tr'), c); }
+      const t = e.target; if (!t.classList.contains('bd-in')) return;
+      if (write(t)) { const v = sumOf(t.closest('tr').dataset.row, cols[+t.dataset.c].months); t.value = v ? U.fmtInput(v) : ''; }
       recalc();
     });
-    form.addEventListener('input', (e) => { if (e.target.classList.contains('bd-in')) recalc(); });
     form.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || !e.target.matches('input')) return;
       e.preventDefault();
-      const all = [...form.querySelectorAll('input')]; const i = all.indexOf(e.target);
       e.target.dispatchEvent(new Event('change', { bubbles: true }));
-      const tr = e.target.closest('tr'), next = tr.nextElementSibling && tr.nextElementSibling.dataset.row !== undefined ? tr.nextElementSibling : null;
-      const col = [...tr.querySelectorAll('input')].indexOf(e.target);
-      const target = e.shiftKey ? all[i - 1] : next ? next.querySelectorAll('input')[col] : all[i + 1];
+      const col = [...form.querySelectorAll(`input[data-c="${e.target.dataset.c}"]`)], i = col.indexOf(e.target), all = [...form.querySelectorAll('input')];
+      const target = col[i + (e.shiftKey ? -1 : 1)] || (e.shiftKey ? null : all[all.indexOf(e.target) + 1]);
       if (target) { target.focus(); target.select(); }
     });
+    form.addEventListener('submit', (e) => e.preventDefault());
     form.addEventListener('click', (e) => {
       const rm = e.target.closest('[data-rowmenu]');
       if (rm) { const m = rm.nextElementSibling, open = m.hidden; document.querySelectorAll('.bd-grid .menu').forEach((x) => { x.hidden = true; }); m.hidden = !open; if (open) m.querySelector('button').focus(); return; }
       const ra = e.target.closest('[data-ra]');
       if (ra) {
-        const tr = ra.closest('tr'), ins = [...tr.querySelectorAll('.bd-in')];
-        if (ra.dataset.ra === 'across') ins.forEach((x) => { x.value = ins[0].value; });
-        if (ra.dataset.ra === 'spread') spread(tr, U.sum(rowVals(tr)));
-        if (ra.dataset.ra === 'clear') ins.forEach((x) => { x.value = ''; });
-        ra.closest('.menu').hidden = true; recalc(); form.dispatchEvent(new Event('input'));
+        const id = ra.closest('tr').dataset.row, a = ra.dataset.ra;
+        ra.closest('.menu').hidden = true;
+        change(() => { work[id] = a === 'across' ? new Array(12).fill(work[id][0]) : a === 'spread' ? BE.spread(null, BE.range(0, 11), U.sum(work[id])) : new Array(12).fill(0); });
       }
     });
-    const gather = () => { const amounts = {}; form.querySelectorAll('tr[data-row]').forEach((tr) => { amounts[tr.dataset.row] = rowVals(tr); }); return amounts; };
+    const hasInvalid = () => { const x = form.querySelector('.invalid'); if (x) { UI.toast('Fix the highlighted amounts first.', 'error'); x.focus(); } return !!x; };
+    const keep = () => OB.prefs.set('budgetEntry', view);
+    entry.addEventListener('click', (e) => {
+      const x = e.target.closest('button'); if (!x) return; const d = x.dataset;
+      if (x.id === 'bd-resplit') { change(() => { Object.keys(work).forEach((id) => { work[id] = BE.spread(work[id], BE.range(0, 11), U.sum(work[id]), split); }); }); return UI.toast('Year totals divided again with this split.'); }
+      if (hasInvalid()) return;
+      if (d.bdMode) view.mode = d.bdMode; else if (d.bdHalf) view.half = +d.bdHalf; else if (d.bdSplit) { split.type = d.bdSplit; OB.prefs.set(splitKey, split); } else return;
+      keep(); drawGrid(); drawEntry();
+      const again = entry.querySelector('[aria-checked=true]' + (d.bdMode ? '[data-bd-mode]' : d.bdHalf ? '[data-bd-half]' : '[data-bd-split]')); if (again) again.focus();
+    });
+    entry.addEventListener('change', (e) => { if (e.target.id === 'bd-month') { if (hasInvalid()) { e.target.value = view.month; return; } view.month = +e.target.value; keep(); drawGrid(); } });
+    entry.addEventListener('input', (e) => {
+      const x = e.target; if (x.dataset.pct === undefined) return;
+      const v = x.value.trim().replace(/%$/, ''), ok = /^(\d+\.?\d*|\.\d+)$/.test(v); x.classList.toggle('invalid', !ok);
+      if (ok) { split[split.type][+x.dataset.pct] = +v; if (BE.splitOk(split)) OB.prefs.set(splitKey, split); }
+      pctState();
+    });
+
     const save = () => {
       if (form.querySelector('.invalid')) { UI.setStatus('failed', 'Fix the highlighted amounts.'); return Promise.resolve(false); }
-      return b.saveBudget(Object.assign({}, bud, { amounts: gather() }));
+      return b.saveBudget(Object.assign({}, b.budgets.find((x) => x.id === bud.id), { amounts: U.clone(work) }));
     };
-    const submit = () => UI.runSave(el.querySelector('#bd-save'), save, 'Budget saved').then((ok) => { if (ok) tracker.reset(); return ok; });
-    const tracker = UI.trackForm(form, { snapshot: () => JSON.stringify(gather()), save: submit });
+    const submit = () => {
+      const f = document.activeElement; if (f && form.contains(f) && f.classList.contains('bd-in')) write(f);   // Ctrl+S while still in a box
+      return UI.runSave(el.querySelector('#bd-save'), save, 'Budget saved').then((ok) => { if (ok) tracker.reset(); return ok; });
+    };
+    const typing = () => { const f = document.activeElement; return f && form.contains(f) && f.classList.contains('bd-in') && cents(f.value) !== sumOf(f.closest('tr').dataset.row, cols[+f.dataset.c].months) ? f.value : ''; };
+    drawGrid(); drawEntry();
+    const tracker = UI.trackForm(form, { snapshot: () => JSON.stringify(work) + typing(), save: submit });
     el.querySelector('#bd-save').addEventListener('click', submit);
     el.querySelector('[data-act="close"]').addEventListener('click', () => UI.go('#/budgets'));
-    el.querySelector('#bd-tools').addEventListener('click', () => UI.modal({
+    el.querySelector('#bd-undo').addEventListener('click', () => { const s = undo.pop(); if (!s) return; Object.assign(work, JSON.parse(s)); form.querySelectorAll('.invalid').forEach((x) => x.classList.remove('invalid')); recalc(); tracker.refresh(); });
+
+    /* ---------- tools ---------- */
+    const scope = `<label class="field"><span>Accounts</span><select id="bt-scope"><option value="all">All accounts</option>${rows.map((g) => `<option value="${g.group}">${esc(g.label)} only</option>`).join('')}</select></label>`;
+    const inScope = (v) => accs.filter((a) => v === 'all' || a.type === v).map((a) => a.id);
+    const pctErr = () => { UI.toast('Enter a % of -100 or more, such as 5 or -5.', 'error'); return false; };
+    el.querySelector('#bd-copym').addEventListener('click', () => { if (hasInvalid()) return; UI.modal({
+      title: 'Copy a month forward',
+      html: `<div class="form-grid"><label class="field"><span>Copy this month</span><select id="bt-from">${monthOpts(view.mode === 'single' ? Math.min(view.month, 10) : 0)}</select></label><label class="field"><span>To every month after it, through</span><select id="bt-to">${monthOpts(11)}</select></label>${scope}
+        <label class="field"><span>Change by (%)</span><input id="bt-pct" inputmode="decimal" value="0"></label></div>
+        <label class="check"><input type="checkbox" id="bt-comp"> Apply the % again each month (each month grows from the one before)</label><label class="check"><input type="checkbox" id="bt-round" checked> Round changed amounts to whole dollars</label>`,
+      actions: [{ label: 'Cancel', value: null }, { label: 'Copy', primary: true, collect: (m) => {
+        const v = { from: +m.querySelector('#bt-from').value, to: +m.querySelector('#bt-to').value, pct: readPct(m.querySelector('#bt-pct').value), compound: m.querySelector('#bt-comp').checked, whole: m.querySelector('#bt-round').checked, w: m.querySelector('#bt-scope').value };
+        if (v.to <= v.from) { UI.toast('The last month must be after the month you copy.', 'error'); return false; }
+        return isNaN(v.pct) ? pctErr() : v;
+      } }]
+    }).then((v) => { if (!v) return; change(() => inScope(v.w).forEach((id) => { work[id] = BE.copyForward(work[id], v.from, v.to, v); })); UI.toast(`${lab(v.from)} copied through ${lab(v.to)}.`); }); });
+    el.querySelector('#bd-tools').addEventListener('click', () => { if (hasInvalid()) return; UI.modal({
       title: 'Adjust budget',
-      html: `<label class="field"><span>Change every amount by (%)</span><input id="adj-pct" inputmode="decimal" value="5"></label><label class="check"><input type="checkbox" id="adj-round" checked> Round to whole dollars</label>
-        <fieldset class="cz-types"><legend>Apply to</legend><label class="check"><input type="radio" name="adj-w" value="all" checked> All accounts</label><label class="check"><input type="radio" name="adj-w" value="income"> Income accounts only</label><label class="check"><input type="radio" name="adj-w" value="exp"> Expense accounts only</label></fieldset>`,
-      actions: [{ label: 'Cancel', value: null }, { label: 'Apply', primary: true, collect: (m) => ({ pct: parseFloat(m.querySelector('#adj-pct').value) || 0, round: m.querySelector('#adj-round').checked, w: m.querySelector('[name="adj-w"]:checked').value }) }]
-    }).then((v) => {
-      if (!v) return;
-      form.querySelectorAll('tr[data-row]').forEach((tr) => {
-        const inc = tr.dataset.type === 'income' || tr.dataset.type === 'oi';
-        if ((v.w === 'income' && !inc) || (v.w === 'exp' && inc)) return;
-        tr.querySelectorAll('.bd-in').forEach((x) => { let c = cents(x.value) || 0; c = c * (1 + v.pct / 100); c = v.round ? Math.round(c / 100) * 100 : Math.round(c); x.value = c ? U.fmtInput(c) : ''; });
+      html: `<div class="form-grid"><label class="field"><span>Change every amount by (%)</span><input id="adj-pct" inputmode="decimal" value="5"></label>${scope}<label class="field"><span>From</span><select id="bt-from">${monthOpts(0)}</select></label><label class="field"><span>Through</span><select id="bt-to">${monthOpts(11)}</select></label></div>
+        <label class="check"><input type="checkbox" id="adj-round" checked> Round to whole dollars</label>`,
+      actions: [{ label: 'Cancel', value: null }, { label: 'Apply', primary: true, collect: (m) => {
+        const v = { pct: readPct(m.querySelector('#adj-pct').value), round: m.querySelector('#adj-round').checked, w: m.querySelector('#bt-scope').value, from: +m.querySelector('#bt-from').value, to: +m.querySelector('#bt-to').value };
+        if (v.to < v.from) { UI.toast('The last month must not be before the first.', 'error'); return false; }
+        return isNaN(v.pct) ? pctErr() : v;
+      } }]
+    }).then((v) => { if (v) change(() => inScope(v.w).forEach((id) => { work[id] = work[id].map((c, k) => k >= v.from && k <= v.to ? BE.change(c, v.pct, v.round) : c); })); }); });
+
+    const csvBtn = el.querySelector('#bd-csv'), csvMenu = csvBtn.nextElementSibling;
+    csvBtn.addEventListener('click', (e) => { e.stopPropagation(); csvMenu.hidden = !csvMenu.hidden; csvBtn.setAttribute('aria-expanded', String(!csvMenu.hidden)); if (!csvMenu.hidden) csvMenu.querySelector('button').focus(); });
+    csvMenu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); csvMenu.hidden = true; csvBtn.setAttribute('aria-expanded', 'false'); csvBtn.focus(); } });
+    csvMenu.addEventListener('click', (e) => {
+      const x = e.target.closest('[data-csv]'); if (!x) return; csvMenu.hidden = true; csvBtn.setAttribute('aria-expanded', 'false');
+      const file = (name, data) => { const f = U.safeFileName(name) + '.csv'; U.download(f, '\uFEFF' + U.toCSV(BE.csvRows(b, bud.fyStart, data)), 'text/csv;charset=utf-8'); UI.toast('Exported ' + f); };
+      if (x.dataset.csv === 'template') return file(b.company.name + '_Budget_template');
+      if (x.dataset.csv === 'export') return hasInvalid() ? null : file(b.company.name + '_' + bud.name, work);
+      if (!hasInvalid()) importCsv();
+    });
+    const importCsv = () => {
+      let res = null;
+      return UI.modal({
+        title: 'Import budget from CSV', wide: true,
+        html: `<p class="muted">Columns can be Jan to Dec, Q1 to Q4, or one column named Annual. Blank cells leave the budget as it is. From Excel, save the sheet as CSV first. Nothing is saved until you press Save on the budget.</p>
+          <label class="field"><span>CSV file</span><input type="file" id="bi-file" accept=".csv,.txt,text/csv"></label><label class="field"><span>Or paste the rows, with headings</span><textarea id="bi-text" rows="5"></textarea></label><div id="bi-res" aria-live="polite"></div>`,
+        actions: [{ label: 'Cancel', value: null }, { label: 'Import', primary: true, collect: () => { if (res && res.rows.length && !res.errors.length) return res; UI.toast('Choose a file that reads without errors first.', 'error'); return false; } }],
+        onMount: (m) => {
+          const list = (x) => `<ul>${x.slice(0, 12).map((t) => `<li>${esc(t)}</li>`).join('')}${x.length > 12 ? `<li>and ${x.length - 12} more</li>` : ''}</ul>`;
+          const read = (text) => {
+            res = text.trim() ? BE.readCsv(text, b, bud.fyStart) : null;
+            if (res && res.kind === 'year' && !BE.splitOk(split)) res.errors.push('The full-year split does not total 100%. Fix it first.');
+            m.querySelector('#bi-res').innerHTML = !res ? '' : `<p><strong>${res.rows.length} ${res.rows.length === 1 ? 'account' : 'accounts'}</strong> with amounts${res.kind ? ' by ' + res.kind : ''}.</p>` + (res.errors.length ? `<p class="warn-text">Fix these, then try again:</p>${list(res.errors)}` : '') + (res.unknown.length ? `<p>Not income or expense accounts in this company, so they will be skipped:</p>${list(res.unknown)}` : '');
+          };
+          m.querySelector('#bi-text').addEventListener('input', (e) => read(e.target.value));
+          m.querySelector('#bi-file').addEventListener('change', (e) => {
+            const f = e.target.files[0]; if (!f) return;
+            if (/\.xls[xmb]?$/i.test(f.name)) return UI.toast('This is an Excel file. Save it as CSV in Excel first.', 'error');
+            f.text().then((t) => { m.querySelector('#bi-text').value = t; read(t); });
+          });
+        }
+      }).then((v) => {
+        if (!v) return;
+        const off = v.rows.filter((x) => !work[x.id]);   // an inactive account the file names
+        change(() => v.rows.forEach((x) => { if (work[x.id]) x.cells.forEach((c) => { work[x.id] = BE.spread(work[x.id], c.months, c.cents, split); }); }));
+        UI.toast(`${v.rows.length - off.length} ${v.rows.length - off.length === 1 ? 'account' : 'accounts'} imported. Press Save to keep them.` + (off.length ? ` Skipped ${off.length} inactive.` : ''));
       });
-      recalc(); tracker.refresh();
-    }));
-    recalc();
+    };
   };
 
-  document.addEventListener('click', (e) => { if (!e.target.closest || !e.target.closest('.bd-grid .menu-wrap')) document.querySelectorAll('.bd-grid .menu').forEach((x) => { x.hidden = true; }); });
+  document.addEventListener('click', (e) => { if (!e.target.closest || !e.target.closest('.bd-grid .menu-wrap')) document.querySelectorAll('.bd-grid .menu').forEach((x) => { x.hidden = true; }); if (!e.target.closest || !e.target.closest('.bd-page .actions .menu-wrap')) document.querySelectorAll('.bd-page .actions .menu').forEach((x) => { x.hidden = true; }); });
 
   /* =============== 1099 setup =============== */
   routes['1099'] = (el) => {

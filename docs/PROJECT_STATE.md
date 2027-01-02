@@ -754,3 +754,10 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Status: PASS in automation; NEEDS VERIFICATION with a real Google account on two computers.
 - Note: one e2e run failed because random ciphertext contained the letters "Acme"; the check now skips the ciphertext.
 - Next action: user tries the cloud button and a delete.
+
+### 2027-01-02 — BVA — Budget entry modes and Budget vs. Actuals views (1.93.0)
+- New `app/js/budget.js` (pure helpers: splits, copy, CSV) and `app/js/ui-bva.js` (periods, views, flag, charts); budget editor in `ui-planning.js`; `R.statement` `layout:'diff'`, `R.budgetFlag`, `R.statementTotals`, `R.budgetSeries` in `statements.js`; tones in `report-model.js`. DATA_VERSION unchanged. See DEC-070.
+- Verification (Chromium only): Node 387 passed, 1 failed; budget_ui 44/44; e2e 192/192; vaultbook_ui 45/45; designer_ui 40/40; tally_ui 32/32; mis_ui 22/22; period_ui 18/18; menubar_ui 17/17. axe, light and dark, on Budgets, the editor and the three report views: only the top bar search button's name mismatch, which is not part of this change.
+- Known failures, the same on main 726ca6e: Node VI-06 ("books are closed through 12/31/2026"); `customize_ui` waits for over 1000 demo transactions and the demo has 981 on 2027-01-02. With that limit lowered it fails the same way on both (CZ-01, then a timeout), so its later checks did not run. Both look tied to the new calendar year; the cause was not investigated.
+- Status: PASS for the checks above; NEEDS VERIFICATION on a real company.
+- Next: user reviews the pull request. Then fix the date-dependent tests (VI-06, customize_ui).

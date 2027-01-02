@@ -30,6 +30,8 @@
     if (neg) s = nf.neg === 'paren' ? '(' + s + ')' : nf.neg === 'trail' ? s + '-' : '-' + s;
     return s;
   };
+  /** A difference above budget shows its "+" (Budget vs. Actuals), except when the figure rounds to zero. */
+  M.plus = function (col, v, nf) { return col.tone && typeof v === 'number' && (col.pct ? v >= 0.05 : v >= (nf && nf.d1000 === '1' ? 50000 : nf && nf.dec === '0' ? 50 : 1)) ? '+' : ''; };
   /** The Excel number format that displays a dollar value exactly like M.fmtNumber shows its cents. */
   M.excelMoneyFormat = function (nf, symbol, zeroEmpty) {
     nf = nf || {};
@@ -91,7 +93,7 @@
   M.fromStatement = function (st, meta) {
     meta = meta || {};
     var collapsed = meta.collapsed || {}, rows = [], byKey = {};
-    var columns = st.cols.map(function (c) { return { label: c.label, pct: !!c.pct, num: true, value: !!c.value }; });
+    var columns = st.cols.map(function (c) { return { label: c.label, pct: !!c.pct, num: !c.text, value: !!c.value, tone: !!c.tone }; });
     var push = function (r) { rows.push(r); return rows.length - 1; };
     var style = function (n, r) {
       var s = n.style || {};
@@ -101,6 +103,7 @@
       if (s.pageBreak) r.pageBreak = true;
       if (s.italic) r.italic = true;
       if (n.cond) r.cond = n.cond;
+      if (n.good) r.good = n.good;
       if (n.fmt) r.fmt = n.fmt;
       return r;
     };
@@ -185,10 +188,15 @@
     if (typeof v === 'string') return v;
     if (typeof v === 'object') return v.f === 'num' ? String(v.v) : String(v.v);
     var pct = col.pct || row.fmt === 'pct', ratio = row.fmt === 'ratio';
-    return M.fmtNumber(v, model.nf, { pct: pct, ratio: ratio && !col.pct, empty: row.emptyZero && v === 0, symbol: !pct && !ratio && row.kind !== 'account' && model.kind !== 'table' });
+    return M.plus(col, v, model.nf) + M.fmtNumber(v, model.nf, { pct: pct, ratio: ratio && !col.pct, empty: row.emptyZero && v === 0, symbol: !pct && !ratio && row.kind !== 'account' && model.kind !== 'table' });
   };
   /** Conditional style for a cell: 'bad' | 'good' | ''. cond: { op: 'lt'|'gt'|'le'|'ge', value (dollars, % or ratio), style } */
   M.condClass = function (row, v, col) {
+    // Budget vs. Actuals differences: green when favorable, red when not
+    if (row.good && col && col.tone) {
+      if (typeof v === 'string') return v === 'Favorable' ? 'good' : v === 'Unfavorable' ? 'bad' : '';
+      return !v ? '' : v * row.good > 0 ? 'good' : 'bad';
+    }
     if (!row.cond || typeof v !== 'number' || (col && col.pct && row.fmt !== 'pct')) return '';
     var x = row.fmt === 'pct' || row.fmt === 'ratio' ? v : v / 100, t = +row.cond.value;
     var hit = row.cond.op === 'lt' ? x < t : row.cond.op === 'le' ? x <= t : row.cond.op === 'ge' ? x >= t : x > t;

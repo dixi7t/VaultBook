@@ -585,3 +585,7 @@ Next: the user loads the demo company from the start screen (Alt+L) and reviews 
 
 ### 2026-12-30 — VI — Top expenses count each amount once (1.88.1)
 - `plAccounts` in `app/js/intel.js` lists only statement nodes without children; a parent's `cells` include its sub-accounts. Regression check: Node VI-06. Details in `docs/PROJECT_STATE.md` "1.88.1 checkpoint".
+
+### 2027-01-02 — BVA — Budget entry modes and Budget vs. Actuals views (1.93.0)
+- New `app/js/budget.js` (pure helpers: splits, copy, CSV) and `app/js/ui-bva.js` (periods, views, flag, charts); budget editor in `ui-planning.js`; `R.statement` `layout:'diff'`, `R.budgetFlag`, `R.statementTotals`, `R.budgetSeries` in `statements.js`; tones in `report-model.js`. DATA_VERSION unchanged. See DEC-070.
+- Next: user reviews the pull request; then the date-dependent tests VI-06 and customize_ui, which also fail on main.

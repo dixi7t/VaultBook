@@ -16,13 +16,13 @@
   const TITLES = { pnl: 'Profit and Loss', bs: 'Balance Sheet', bva: 'Budget vs. Actuals' };
   const BY = [['total', 'Total'], ['day', 'Days'], ['week', 'Weeks'], ['month', 'Months'], ['quarter', 'Quarters'], ['year', 'Years'], ['class', 'Class'], ['customer', 'Customer'], ['vendor', 'Vendor']];
   const CMP_TIME = { pl: ['py', 'pp', 'mtd', 'qtd', 'ytd', 'pyytd'], bs: ['py', 'pp'], bva: [] };
-  const CMP_CALC = { pl: ['chg', 'pchg', 'row', 'col', 'inc', 'exp'], bs: ['chg', 'pchg', 'row', 'col'], bva: ['row', 'col', 'inc', 'exp'] };
+  const CMP_CALC = { pl: ['chg', 'pchg', 'row', 'col', 'inc', 'exp'], bs: ['chg', 'pchg', 'row', 'col'], bva: ['pbud', 'row', 'col', 'inc', 'exp'] };
   const VIEW = { density: ['compact', 'normal', 'cozy', 'comfort'], zoom: [75, 90, 100, 125, 150] };
   const RM = OB.reportModel;
   const DENSITY_LABEL = { compact: 'Compact', normal: 'Normal', cozy: 'Cozy', comfort: 'Comfort' };
   const SECTION_KEYS = {
     pl: R.PL_SECTION_TITLES,
-    bva: R.PL_SECTION_TITLES,
+    bva: R.PL_SECTION_TITLES.map((x) => [x[0], UI.bva.TITLES[x[0]] || x[1]]),
     bs: [['assets', 'ASSETS'], ['ca', 'Current Assets'], ['bank', 'Checking/Savings'], ['ar', 'Accounts Receivable'], ['oca', 'Other Current Assets'], ['fa', 'Fixed Assets'], ['oa', 'Other Assets'], ['le', 'LIABILITIES & EQUITY'], ['liab', 'Liabilities'], ['cl', 'Current Liabilities'], ['ap', 'Accounts Payable'], ['cc', 'Credit Cards'], ['ocl', 'Other Current Liabilities'], ['ltl', 'Long-Term Liabilities'], ['equity', 'Equity']]
   };
   const HIDE_KEYS = ['co', 'title', 'period', 'date', 'time', 'basis'];
@@ -61,7 +61,7 @@
     const s = OB.reportModel.fmtNumber(v, p, opts);
     return s && !opts.pct && !opts.ratio && v < 0 && p.red === '1' ? `<span class="neg-red">${s}</span>` : s;
   }
-  const plain = (v, opts) => (v === null || v === undefined || (v === 0 && opts.empty)) ? '' : opts.pct ? (isFinite(v) ? (Math.round(v * 10) / 10).toFixed(1) + '%' : '') : UI.m(v, opts.bold);
+  const plain = (v, opts) => typeof v === 'string' ? v : (v === null || v === undefined || (v === 0 && opts.empty)) ? '' : opts.pct ? (isFinite(v) ? (Math.round(v * 10) / 10).toFixed(1) + '%' : '') : UI.m(v, opts.bold);
 
   /* ---------- page ---------- */
   UI.renderStatementPage = (el, key, rawParams) => {
@@ -74,13 +74,15 @@
     }
     const titles = {}; Object.keys(p).forEach((k) => { if (k.indexOf('t_') === 0 && p[k]) titles[k.slice(2)] = p[k]; });
     const t0 = performance.now();
-    let st;
+    if (kind === 'bva') p.budget = UI.bva.pick(b, p).id;
+    let st, bva = null;
     try {
-      st = R.statement(b, { kind, from: p.from, to: p.to, basis: p.basis, columns: p.by, compare: p.cmpList, classId: p.class || '', contactId: p.contact || undefined,
-        accountTypes: p.atypes ? p.atypes.split(',') : null, budgetId: p.budget, rows: p.rows || 'active', cols: p.cols || 'active', titles });
+      const so = { kind, from: p.from, to: p.to, basis: p.basis, columns: p.by, compare: p.cmpList, classId: p.class || '', contactId: p.contact || undefined,
+        accountTypes: p.atypes ? p.atypes.split(',') : null, budgetId: p.budget, rows: p.rows || 'active', cols: p.cols || 'active', titles };
+      if (kind === 'bva') { bva = UI.bva.build(b, p, so); st = bva.st; } else st = R.statement(b, so);
     } catch (e) { console.error(e); el.innerHTML = UI.page(TITLES[key], '', `<div class="banner danger">${esc(e.message)}</div>`); return; }
     const ms = Math.round(performance.now() - t0);
-    const title = p.title || (saved ? saved.name : TITLES[key]);
+    const title = p.title || (saved ? saved.name : TITLES[key]) + (bva && bva.line ? ': ' + st.lineLabel : '');
     const ranges = UI.ranges();
     const v = view();
     const vbudget = kind === 'bva' ? st.budget : null;
@@ -109,7 +111,7 @@
           ${v.hdr === 'none' || p.hideList.indexOf('title') >= 0 ? `<h1 class="sr-only">${esc(title)}</h1>` : ''}${saved ? `<span class="sb-tag" title="Saved report based on ${esc(TITLES[key])}">${esc(title)}</span>` : ''}
 ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</span>
           <span class="spacer"></span>
-          <button type="button" class="btn small${chartOn ? ' on' : ''}" id="st-chart" aria-pressed="${chartOn}" data-testid="st-chart-btn" title="Show a chart above the report">Chart</button>
+          ${bva && (bva.view === 'summary' || bva.line) ? '' : `<button type="button" class="btn small${chartOn ? ' on' : ''}" id="st-chart" aria-pressed="${chartOn}" data-testid="st-chart-btn" title="Show a chart above the report">Chart</button>`}
           <button type="button" class="btn small" id="st-customize" data-key="u" data-testid="st-customize">Customize</button>
           <button type="button" class="btn small" id="st-save" data-key="s">${saved ? 'Save' : 'Save customization'}</button>
           <button type="button" class="icon-btn" id="st-print" data-key="p" title="Print" aria-label="Print">${icon('<path d="M5.5 7.5V3h9v4.5M5.5 14H3.5v-6.5h13V14h-2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="5.5" y="11.5" width="9" height="5.5" fill="none" stroke="currentColor" stroke-width="1.5"/>')}</button>
@@ -151,7 +153,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
           ${kind === 'bs' ? '' : `<label class="sb-f"><span>From</span><input type="date" id="st-from" value="${esc(p.from)}"></label>`}
           <label class="sb-f"><span>${kind === 'bs' ? 'As of' : 'To'}</span><input type="date" id="st-to" value="${esc(p.to)}"></label>
           <label class="sb-f"><span>Show Columns</span><select id="st-by">${BY.filter((x) => (kind !== 'bs' || ['class', 'customer', 'vendor'].indexOf(x[0]) < 0) && (x[0] !== 'class' || b.feature('classes') || p.by === 'class')).map(([k, l]) => `<option value="${k}"${p.by === k ? ' selected' : ''}>${k === 'total' ? 'Total only' : l}</option>`).join('')}</select></label>
-          <label class="sb-f"><span>Sort By</span><select id="st-sortby" data-testid="st-sortby"><option value="">Default</option>${st.cols.map((c, i) => `<option value="${i}"${parseSort(p.sort) && parseSort(p.sort).col === i ? ' selected' : ''}>${esc(c.label || 'Total')}</option>`).join('')}</select></label>
+          <label class="sb-f"><span>Sort By</span><select id="st-sortby" data-testid="st-sortby"><option value="">Default</option>${st.cols.map((c, i) => c.text ? '' : `<option value="${i}"${parseSort(p.sort) && parseSort(p.sort).col === i ? ' selected' : ''}>${esc(c.label || 'Total')}</option>`).join('')}</select></label>
           ${parseSort(p.sort) ? `<button type="button" class="btn small cz-dir" id="st-sortdir" data-testid="st-sortdir" aria-label="${parseSort(p.sort).dir === 'asc' ? 'Ascending order' : 'Descending order'}" title="Click to reverse the order">${parseSort(p.sort).dir === 'asc' ? 'Low→High ↑' : 'High→Low ↓'}</button>` : ''}
           ${kind === 'bva' ? `<label class="sb-f"><span>Budget</span><select id="st-budget">${b.activeBudgets().map((x) => `<option value="${esc(x.id)}"${vbudget && vbudget.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
           <div class="sb-f sb-cmp"><span id="st-cmp-l">${kind === 'bva' ? 'Show' : 'Compare to'}</span>
@@ -165,7 +167,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
           <div class="sb-f sb-look"><span id="st-look-l">Layout</span><div class="sb-seg" role="radiogroup" aria-labelledby="st-look-l">${lookBtns.map((k) => `<button type="button" role="radio" aria-checked="${look === k}" data-look="${k}"${k === coLook ? ' title="Company layout (Settings > Company)"' : ''}>${esc(lookName(k))}</button>`).join('')}</div></div>
           <div class="sb-f sb-basis"><span id="st-basis-l">Report Basis:</span><div class="qb-radios" role="radiogroup" aria-labelledby="st-basis-l">
             <button type="button" role="radio" aria-checked="${p.basis === 'accrual'}" data-basis="accrual">Accrual</button><button type="button" role="radio" aria-checked="${p.basis === 'cash'}" data-basis="cash">Cash</button></div></div>
-        </form>
+        ${bva ? UI.bva.bar(b, p, vbudget, bva) : ''}</form>
       </div>
       <div class="sb-frame scroll-area" id="st-frame">
         <article class="report sb-report look-${esc((look === 'two' || look === 'step') && (st.cols.length !== 1 || st.template) ? 'classic' : look)} d-${esc(v.density)}${p.band === '1' ? ' banded' : ''} grid-${esc(p.grid || 'none')}${lineHdr ? ' hdr-line' : ''}" aria-label="${esc(title)}">
@@ -175,7 +177,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
             ${p.hideList.indexOf('period') < 0 ? `<p>${esc(periodText)}${p.class ? ' · Class: ' + esc(p.class === '__none' ? 'Not specified' : b.classFullName(p.class)) : ''}${vbudget ? ' · ' + esc(vbudget.name) : ''}</p>` : ''}
           </header>`}
           ${kind === 'bs' && !st.balanced ? '<div class="banner danger">The balance sheet does not balance. Run Settings → Data integrity.</div>' : ''}
-          ${chartOn ? `<div class="sb-chart" id="st-chartbox" data-testid="st-chart">${chartHtml(st)}</div>` : ''}
+          ${bva ? UI.bva.notes(p, vbudget, bva) + UI.bva.head(b, p, bva, modern && chartOn) : chartOn ? `<div class="sb-chart" id="st-chartbox" data-testid="st-chart">${chartHtml(st)}</div>` : ''}
           <div class="sb-table-wrap" id="st-table"></div>
           ${p.note ? `<div class="sb-note"><strong>Note:</strong> ${esc(p.note)}</div>` : ''}
           ${corner ? '' : `<footer class="al-${esc(p.falign)}">${footerText(p, ms)}</footer>`}
@@ -224,6 +226,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
     /* --- interactions --- */
     const nav = (changes) => {
+      if (bva && changes.by && changes.by !== 'total' && !changes.bview) changes.bview = 'detail';   // other columns belong to the full table
       const np = Object.assign({}, p, changes);
       if (saved) np.saved = saved.id;
       UI.go('#/report/' + key + '?' + paramString(np) + (saved ? '&saved=' + encodeURIComponent(saved.id) : ''));
@@ -241,7 +244,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     // Sort By (1.76): the same sort as the column header buttons, kept with the report and its saved view
     el.querySelector('#st-sortby').addEventListener('change', (e) => nav({ sort: e.target.value === '' ? '' : e.target.value + ':desc' }));
     const sdir = el.querySelector('#st-sortdir'); if (sdir) sdir.addEventListener('click', () => { const cur = parseSort(p.sort); nav({ sort: cur.col + ':' + (cur.dir === 'asc' ? 'desc' : 'asc') }); });
-    const bsel = el.querySelector('#st-budget'); if (bsel) bsel.addEventListener('change', () => nav({ budget: bsel.value }));
+    const bsel = el.querySelector('#st-budget'); if (bsel) bsel.addEventListener('change', () => nav(UI.bva.changeBudget(b, p, vbudget, bsel.value)));
+    if (bva) UI.bva.wire(el, p, vbudget, nav);
     const csel = el.querySelector('#st-class'); if (csel) csel.addEventListener('change', () => nav({ class: csel.value }));
     el.querySelector('#st-form').addEventListener('submit', (e) => e.preventDefault());
     // TallyPrime-style button panel (F2 Period, Alt+N Auto column, Alt+C New column, Ctrl+B Basis, Alt+F5 Detailed, F12 Configure)
@@ -401,13 +405,15 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     if (!state.sort || !n.children) return n.children;
     const ci = state.sort.col, d = state.sort.dir === 'asc' ? 1 : -1;
     const own = n.children.filter((c) => c.ownRow), rest = n.children.filter((c) => !c.ownRow);
-    rest.sort((a, z) => ((a.cells[ci] || 0) - (z.cells[ci] || 0)) * d);
+    const val = (n) => typeof n.cells[ci] === 'number' ? n.cells[ci] : 0;
+    rest.sort((a, z) => (val(a) - val(z)) * d);
     return own.concat(rest);
   }
   /** The statement table, reused by the statement designer preview (same drill-down, collapse and sort). */
   UI.statementTable = (state) => tableHtml(state);
   function tableHtml(state) {
-    const { st, p } = state, cols = st.cols, b = UI.book;
+    const { st, p } = state, cols = st.cols, b = UI.book, starts = {};
+    st.groups.forEach((g) => { starts[g.start] = true; });
     const ncol = cols.length + 1;
     let head = '';
     const sortBtn = (i, label) => {
@@ -416,17 +422,18 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     };
     if (st.multiHeader) {
       head = `<tr class="grp"><th class="lbl"><span class="sr-only">Account</span></th>${st.groups.map((g) => `<th colspan="${g.span}" class="gh">${esc(g.label)}</th>`).join('')}</tr>
-        <tr><th class="lbl"><span class="sr-only">Account</span></th>${cols.map((c, i) => `<th class="num${c.variant === 'cur' ? ' gstart' : ''}">${sortBtn(i, c.label)}${esc(c.label)}</th>`).join('')}</tr>`;
-    } else head = `<tr><th class="lbl"><span class="sr-only">Account</span></th>${cols.map((c, i) => `<th class="num">${sortBtn(i, c.label)}${esc(c.label)}</th>`).join('')}</tr>`;
+        <tr><th class="lbl"><span class="sr-only">Account</span></th>${cols.map((c, i) => `<th class="num${starts[i] ? ' gstart' : ''}">${c.text ? '' : sortBtn(i, c.label)}${esc(c.label)}</th>`).join('')}</tr>`;
+    } else head = `<tr><th class="lbl"><span class="sr-only">Account</span></th>${cols.map((c, i) => `<th class="num">${c.text ? '' : sortBtn(i, c.label)}${esc(c.label)}</th>`).join('')}</tr>`;
     let body = '';
     const one = cols.length === 1 && !st.template, step = state.look === 'step' && one;   // stepped and two-sided need a single amount column
     const drill = (n, c, inner) => {
       if (!inner || c.pct || !c.value || c.bud) return inner;
+      if (n.source) { const src = Object.assign({}, n.source, n.source.kind === 'group' && /^s:/.test(n.source.key) ? { accountId: '' } : {}); return drill(src, Object.assign({}, c, { from: n.from, to: n.to }), inner); }   // one line by month
       if (n.netIncome) return `<a href="#/report/pnl?${UI.qs({ range: 'custom', from: U.fiscalYearStart(c.to, b.company.fiscalYearStartMonth), to: c.to, basis: p.basis })}">${inner}</a>`;
       // totals, groups and computed lines (Total Income, Gross Profit, Net Income…) open Transaction Detail By Account
       if (!n.accountId || n.accGroup) {
         if (!state.key || !/^(pnl|bs|bva)$/.test(state.key)) return inner;
-        const node = n.kind === 'net' ? (n.section ? 'net:' + n.section : '') : n.kind === 'group' ? n.key : '';
+        const node = /^s:/.test(n.key) ? n.key : n.kind === 'net' ? (n.section ? 'net:' + n.section : '') : n.kind === 'group' ? n.key : '';
         if (!node) return inner;
         const q = { src: st.kind === 'bs' ? 'bs' : 'pnl', node, range: 'custom', from: st.kind === 'bs' ? U.fiscalYearStart(c.to, b.company.fiscalYearStartMonth) : c.from, to: c.to, basis: p.basis };
         if (c.f && c.f.clsExact !== undefined) q.class = c.f.clsExact || '__none'; else if (p.class) q.class = p.class;
@@ -447,10 +454,10 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     const cellsHtml = (n, opts) => n.cells.map((v, i) => {
       const c = cols[i];
       const pct = c.pct || n.fmt === 'pct', ratio = n.fmt === 'ratio' && !c.pct;
-      const txt = fmt(v, p, { pct, ratio, empty: v === 0, symbol: opts.total && !pct && !ratio });
-      const cc = n.cond ? OB.reportModel.condClass(n, v, c) : '';
+      const txt = typeof v === 'string' ? esc(v) : RM.plus(c, v, p) + fmt(v, p, { pct, ratio, empty: v === 0, symbol: opts.total && !pct && !ratio });
+      const cc = n.cond || n.good ? OB.reportModel.condClass(n, v, c) : '';
       const inner = opts.link ? drill(n, c, txt) : txt;
-      return `<td class="num${c.variant === 'cur' && st.multiHeader ? ' gstart' : ''}${pct ? ' pct' : ''}${cc ? ' c-' + cc : ''}${txt ? '' : ' nil'}">${step && inner ? `<span class="stp">${inner}</span>` : inner}</td>`;
+      return `<td class="num${starts[i] && st.multiHeader ? ' gstart' : ''}${c.text ? ' txt' : ''}${pct ? ' pct' : ''}${cc ? ' c-' + cc : ''}${txt ? '' : ' nil'}">${step && inner ? `<span class="stp">${inner}</span>` : inner}</td>`;
     }).join('');
     const rowCls = (n) => { const s = n.style || {}; return (s.bold ? ' r-bold' : '') + (s.italic ? ' r-italic' : '') + (s.line === 'above' ? ' r-line' : s.line === 'double' ? ' r-dline' : '') + (s.pageBreak ? ' r-break' : ''); };
     const pad = (d) => `style="padding-left:${0.6 + d * 1.05}rem"`;
