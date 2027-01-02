@@ -1165,6 +1165,9 @@ copy) and press Edit.
   quarter or 6-month amount is split evenly over its months. A full-year
   amount is split evenly, by 4 quarter percentages or by your own month
   percentages, which must add to 100%.
+- Keys: the arrow keys move between boxes. Enter goes down, Shift+Enter up,
+  Tab right. While you type, Left and Right move inside the amount until you
+  reach its end. If no box is selected, press an arrow key to start.
 - Copy month copies one month to later months, with a % change if you want.
   Adjust changes amounts by a %. Undo takes back the last change.
 - CSV: download the template, fill it in and import it, or export the budget.

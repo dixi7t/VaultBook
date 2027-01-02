@@ -761,3 +761,9 @@ Transform the existing application into a coherent, Tally Prime–inspired, keyb
 - Known failures, the same on main 726ca6e: Node VI-06 ("books are closed through 12/31/2026"); `customize_ui` waits for over 1000 demo transactions and the demo has 981 on 2027-01-02. With that limit lowered it fails the same way on both (CZ-01, then a timeout), so its later checks did not run. Both look tied to the new calendar year; the cause was not investigated.
 - Status: PASS for the checks above; NEEDS VERIFICATION on a real company.
 - Next: user reviews the pull request. Then fix the date-dependent tests (VI-06, customize_ui).
+
+### 2027-01-02 — BVA — Keyboard movement in the budget grid (1.93.1)
+- User report: "NOT ABLE TO MOVE BETWEEN BOXES THROUGH KEYBOARD". Cause: the grid handled only Enter and Tab, and with no box focused the arrow keys moved the list row cursor (`ui-keys.js` `rowList`) over the heading and total rows.
+- `ui-planning.js`: arrow keys between boxes, entry into the grid, scrolling clear of the fixed headings. `ui-keys.js`: `.bd-grid` rows are not in `rowList`.
+- Verification (Chromium only): budget_ui 75/75 (27 new checks failed before the fix); Node 387 passed, 1 failed (VI-06, fails on main too); e2e 192/192; vaultbook_ui 45/45; tally_ui 32/32; menubar_ui 17/17; both build checks pass.
+- Next: user reviews the pull request; then the date-dependent tests VI-06 and customize_ui.

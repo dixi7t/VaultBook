@@ -420,7 +420,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.93.0';
+  S.APP_VERSION = '1.93.1';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -25190,7 +25190,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       entry.innerHTML = `<div class="bva-row"><span class="bva-l">Enter by</span>${seg('mode', MODES, view.mode)}${view.mode === 'single' ? `<select id="bd-month" aria-label="Month to enter">${monthOpts(view.month)}</select>` : ''}${view.mode === 'half' ? seg('half', [[0, `H1 (${short(0)} – ${short(5)})`], [1, `H2 (${short(6)} – ${short(11)})`]], view.half) : ''}</div>
         ${view.mode !== 'year' ? '' : `<div class="bva-row"><span class="bva-l">Split</span>${seg('split', SPLITS, split.type)}<button type="button" class="btn small" id="bd-resplit">Apply split to all accounts</button></div>
           ${split.type === '12' ? '' : `<div class="bva-row bd-pcts">${split[split.type].map((v, i) => `<label><span>${split.type === 'q' ? 'Q' + (i + 1) : esc(short(i))} %</span><input inputmode="decimal" data-pct="${i}" value="${v}"></label>`).join('')}<span id="bd-pcttot" aria-live="polite"></span></div>`}`}
-        <p class="muted small">${MODE_HINT[view.mode]}${view.mode === 'year' ? ' A new split applies to amounts you type from now on; “Apply split to all accounts” divides the existing totals again.' : ''}</p>`;
+        <p class="muted small">${MODE_HINT[view.mode]}${view.mode === 'year' ? ' A new split applies to amounts you type from now on; “Apply split to all accounts” divides the existing totals again.' : ''} Arrow keys, Enter and Tab move between the boxes.</p>`;
       pctState();
     };
     const pctState = () => {
@@ -25238,14 +25238,44 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       if (write(t)) { const v = sumOf(t.closest('tr').dataset.row, cols[+t.dataset.c].months); t.value = v ? U.fmtInput(v) : ''; }
       recalc();
     });
+    /* ---------- moving between the boxes: arrows, Enter, Tab ---------- */
+    let lastBox = null;
+    const boxes = (q) => [...form.querySelectorAll('.bd-in' + (q || ''))].filter((x) => !x.disabled);
+    /** Focus a box, select its amount, and keep it clear of the fixed headings and account names. */
+    const goTo = (x) => {
+      if (!x) return; x.focus(); x.select();
+      const r = x.getBoundingClientRect(), f = form.getBoundingClientRect(), head = form.querySelector('thead').getBoundingClientRect(), name = x.closest('tr').firstElementChild.getBoundingClientRect();
+      if (r.left < name.right + 6) form.scrollLeft -= name.right + 6 - r.left; else if (r.right > f.left + form.clientWidth - 6) form.scrollLeft += r.right - f.left - form.clientWidth + 6;
+      if (r.top < head.bottom + 4) form.scrollTop -= head.bottom + 4 - r.top;
+    };
+    form.addEventListener('focusin', (e) => { if (e.target.classList.contains('bd-in')) lastBox = e.target; });
     form.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' || !e.target.matches('input')) return;
-      e.preventDefault();
-      e.target.dispatchEvent(new Event('change', { bubbles: true }));
-      const col = [...form.querySelectorAll(`input[data-c="${e.target.dataset.c}"]`)], i = col.indexOf(e.target), all = [...form.querySelectorAll('input')];
-      const target = col[i + (e.shiftKey ? -1 : 1)] || (e.shiftKey ? null : all[all.indexOf(e.target) + 1]);
-      if (target) { target.focus(); target.select(); }
+      const t = e.target; if (!t.classList.contains('bd-in') || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+      const col = boxes(`[data-c="${t.dataset.c}"]`), i = col.indexOf(t);
+      if (e.key === 'Enter') {
+        e.preventDefault(); t.dispatchEvent(new Event('change', { bubbles: true }));
+        const all = boxes(); return goTo(col[i + (e.shiftKey ? -1 : 1)] || (e.shiftKey ? null : all[all.indexOf(t) + 1]));
+      }
+      if (e.shiftKey) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); return goTo(col[i + (e.key === 'ArrowDown' ? 1 : -1)]); }
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      // Left and Right move to the next box from the edge of the text, or when the whole amount is selected; otherwise they move the text cursor
+      const right = e.key === 'ArrowRight', n = t.value.length, a = t.selectionStart, z = t.selectionEnd;
+      if (!(a === 0 && z === n) && !(a === z && a === (right ? n : 0))) return;
+      const row = boxes().filter((x) => x.closest('tr') === t.closest('tr'));
+      e.preventDefault(); goTo(row[row.indexOf(t) + (right ? 1 : -1)]);
     });
+    // With no box selected, an arrow key (Down from a button) goes into the grid: the last box used, or the first
+    const enter = (e) => {
+      if (!form.isConnected) return document.removeEventListener('keydown', enter);
+      const t = e.target, idle = t === document.body || t.id === 'main' || t === form;
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !(idle ? /^Arrow/ : /^ArrowDown$/).test(e.key)) return;
+      if (!idle && !(el.contains(t) && /^(A|BUTTON)$/.test(t.tagName) && !t.closest('.menu-wrap'))) return;
+      if (form.offsetParent === null || document.querySelector('.modal-backdrop, .palette-backdrop, .drawer')) return;
+      const x = lastBox && lastBox.isConnected && !lastBox.disabled ? lastBox : boxes()[0];
+      if (x) { e.preventDefault(); goTo(x); }
+    };
+    document.addEventListener('keydown', enter);
     form.addEventListener('submit', (e) => e.preventDefault());
     form.addEventListener('click', (e) => {
       const rm = e.target.closest('[data-rowmenu]');
@@ -29796,7 +29826,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
   // rows that only hold tick boxes (deposits, reconcile, pay bills…) take the cursor too; Space ticks them
   const TEXTY = 'input:not([type=checkbox]):not([type=radio]), select, textarea';
   const rowList = () => [...document.querySelectorAll('#main table.data tbody tr, #main table.statement tbody tr, #main table.sb-table tbody tr:not(.r-gap), #main table.tbl tbody tr, #main .ledger-table tbody tr, #main table.bf-table tbody tr, #main ul.report-links > li, #main [data-kbrow]')]
-    .filter((tr) => tr.offsetParent !== null && !tr.querySelector(TEXTY) && !tr.closest('form.txform') && !tr.classList.contains('vr-line') && !tr.closest('.modal'));
+    .filter((tr) => tr.offsetParent !== null && !tr.querySelector(TEXTY) && !tr.closest('form.txform') && !tr.closest('.bd-grid') && !tr.classList.contains('vr-line') && !tr.closest('.modal'));
   function cursorIndex() { return rowList().findIndex((tr) => tr.classList.contains('kb-row')); }
   function setCursor(i, focusScroll) {
     const rows = rowList(); if (!rows.length) return false;

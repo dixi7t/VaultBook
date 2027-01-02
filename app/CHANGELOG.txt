@@ -1,6 +1,13 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.93.1  (2027-01-02)  Budgets: move between boxes with the keyboard
+-------------------------------------------------------------------
+  * Arrow keys now move between the amount boxes in every "Enter by" choice.
+    Enter goes down, Shift+Enter up, Tab right. With no box selected, an arrow
+    key goes into the grid.
+  * The yellow row cursor no longer lands on budget heading and total rows.
+
 1.93.0  (2027-01-02)  Budgets: more ways to enter; Budget vs. Actuals: difference, charts
 -----------------------------------------------------------------------------------------
   * Budgets: enter by month, quarter, one month, 6 months or full year. A full
