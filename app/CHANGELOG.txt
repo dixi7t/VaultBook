@@ -1,6 +1,24 @@
 VaultBook (formerly OfflineBooks US) — Changelog
 ================================================
 
+1.93.0  (2027-01-02)  Budgets: more ways to enter; Budget vs. Actuals: difference, charts
+-----------------------------------------------------------------------------------------
+  * Budgets: enter by month, quarter, one month, 6 months or full year. A full
+    year splits evenly, by quarter % or by your own month %. The cents always
+    add back to what you typed.
+  * Budgets: copy a month forward (with a % change if you like), change by a %
+    for some accounts or months, undo, rename, and CSV template, import and
+    export. Nothing is saved until you press Save.
+  * Budget vs. Actuals: pick a month, Q1 to Q4, H1, H2, 6 months, full year,
+    year to date or custom dates of the budget year.
+  * Three views: Summary and charts, Every account, Monthly breakdown. They
+    show Budget, Actual, Difference $ and Difference %. Green is good for
+    profit and red is bad, so an expense over budget is red. "No budget" is
+    shown where there is nothing to divide by.
+  * Flag differences at or over a limit you choose, in % or $.
+  * Charts are on screen only; they are not in the printed PDF.
+  * No data format change. Saved budgets open as before.
+
 1.92.0  (2026-12-31)  Sync button; delete old Google backups
 ------------------------------------------------------------
   * New cloud button at the top right. One click saves your latest books to

@@ -420,7 +420,7 @@
   var OB = root.OB = root.OB || {};
   var S = OB.schema = {};
 
-  S.APP_VERSION = '1.92.0';
+  S.APP_VERSION = '1.93.0';
   S.DATA_VERSION = 8;        // company data schema version (see migrations below)
   S.BACKUP_FORMAT = 'OfflineBooksUS-Backup';
 
@@ -3283,7 +3283,20 @@
     return U.fmtDate(from) + ' – ' + U.fmtDate(to);
   };
   var VARIANT_ORDER = ['cur', 'bud', 'var', 'pbud', 'py', 'pp', 'mtd', 'qtd', 'ytd', 'pyytd', 'chg', 'pchg', 'row', 'col', 'inc', 'exp'];
-  R.COMPARE_LABELS = { py: 'Previous year (PY)', pp: 'Previous period (PP)', mtd: 'Month-to-date (MTD)', qtd: 'Quarter-to-date (QTD)', ytd: 'Year-to-date (YTD)', pyytd: 'Previous year-to-date (PY YTD)', chg: '$ Change', pchg: '% Change', row: '% of Row', col: '% of Column', inc: '% of Income', exp: '% of Expense' };
+  R.COMPARE_LABELS = { py: 'Previous year (PY)', pp: 'Previous period (PP)', mtd: 'Month-to-date (MTD)', qtd: 'Quarter-to-date (QTD)', ytd: 'Year-to-date (YTD)', pyytd: 'Previous year-to-date (PY YTD)', chg: '$ Change', pchg: '% Change', row: '% of Row', col: '% of Column', inc: '% of Income', exp: '% of Expense', pbud: '% of Budget' };
+
+  /* Budget vs. Actuals with o.layout 'diff' (1.93): Budget | Actual | Difference $ | Difference % | Flag. Difference = actual - budget. */
+  var DIFF_ORDER = ['bud', 'cur', 'var', 'pvar', 'pbud', 'row', 'col', 'inc', 'exp', 'flag'];
+  /** +1: more than budget is favorable (income, profit). -1: more than budget is unfavorable (costs). */
+  var GOOD = { income: 1, oi: 1, cogs: -1, expense: -1, oe: -1 };
+  R.NO_BUDGET = 'No budget';
+  /** 'Favorable' | 'Unfavorable' when the difference reaches the limit { v, unit: '%' | '$' }, else ''. */
+  R.budgetFlag = function (bud, cur, good, limit) {
+    var d = cur - bud;
+    if (!d || !limit || !(limit.v > 0)) return '';
+    if (limit.unit === '$' ? Math.abs(d) < limit.v * 100 : bud && Math.abs(d / bud) * 100 < limit.v) return '';
+    return d * good > 0 ? 'Favorable' : 'Unfavorable';
+  };
 
   var TIME_VARIANT = { py: 1, pp: 1, mtd: 1, qtd: 1, ytd: 1, pyytd: 1 };
   /** First day of the fiscal quarter that contains date d. */
@@ -3390,6 +3403,7 @@
    *  o.from, o.to, o.basis, o.columns ('total'|'day'|'week'|'month'|'quarter'|'year'|'class'|'customer'|'vendor')
    *  o.compare: ['py','pp','ytd','pyytd','chg','pchg','row','col','inc','exp']
    *  o.classId (filter), o.contactId (filter), o.accountTypes (filter), o.budgetId (bva)
+   *  o.layout: 'diff' (bva) for Budget, Actual, Difference $, Difference % and Flag; o.flag: { v, unit }; o.show: keep only one of bud|cur|var|pvar
    *  o.rows: 'active' | 'all' | 'nonzero', o.cols: 'active' | 'all' | 'nonzero', o.titles: {sectionKey: title}
    */
   R.statement = function (book, o) {
@@ -3398,7 +3412,9 @@
     var basis = R.basis(book, o);
     var cmp = (o.compare || []).filter(function (x) { return R.COMPARE_LABELS[x]; });
     if (kind === 'bs') cmp = cmp.filter(function (x) { return ['mtd', 'qtd', 'ytd', 'pyytd', 'inc', 'exp'].indexOf(x) < 0; });
-    if (kind === 'bva') cmp = cmp.filter(function (x) { return ['row', 'col', 'inc', 'exp'].indexOf(x) >= 0; });
+    if (kind === 'bva') cmp = cmp.filter(function (x) { return ['row', 'col', 'inc', 'exp', 'pbud'].indexOf(x) >= 0; });
+    else cmp = cmp.filter(function (x) { return x !== 'pbud'; });
+    var diff = kind === 'bva' && o.layout === 'diff', ORDER = diff ? DIFF_ORDER : VARIANT_ORDER;
     var budget = kind === 'bva' ? (book.budgets || []).find(function (b) { return b.id === o.budgetId && !b.deleted; }) || book.activeBudgets()[0] : null;
     var gf = mergeFilter(o.classId ? { cls: R.classFilter(book, o.classId) } : null, o.contactId !== undefined && o.contactId !== '' ? { contactId: o.contactId } : null);
     if (o.accountTypes && o.accountTypes.length) {
@@ -3422,18 +3438,20 @@
     var cols = [], groups = [];
     bases.forEach(function (bc, gi) {
       var f = mergeFilter(gf, bc.f);
-      var variants = kind === 'bva' ? ['cur', 'bud', 'var', 'pbud'] : ['cur'];
+      var variants = diff ? ['bud', 'cur', 'var', 'pvar', 'flag'] : kind === 'bva' ? ['cur', 'bud', 'var', 'pbud'] : ['cur'];
       cmp.forEach(function (x) { if (variants.indexOf(x) < 0) variants.push(x); });
-      variants.sort(function (a, b) { return VARIANT_ORDER.indexOf(a) - VARIANT_ORDER.indexOf(b); });
+      variants.sort(function (a, b) { return ORDER.indexOf(a) - ORDER.indexOf(b); });
       var firstCmp = variants.filter(function (v) { return TIME_VARIANT[v]; })[0];
       if (!firstCmp) variants = variants.filter(function (v) { return v !== 'chg' && v !== 'pchg'; });
       if (bases.length === 1) variants = variants.filter(function (v) { return v !== 'row'; });
       var start = cols.length;
       variants.forEach(function (v) {
-        var c = { id: gi + ':' + v, group: gi, variant: v, pct: ['pchg', 'row', 'col', 'inc', 'exp', 'pbud'].indexOf(v) >= 0, from: bc.from, to: bc.to, f: f, base: bc };
+        var c = { id: gi + ':' + v, group: gi, variant: v, pct: ['pchg', 'row', 'col', 'inc', 'exp', 'pbud', 'pvar'].indexOf(v) >= 0, text: v === 'flag', tone: diff && (v === 'var' || v === 'pvar' || v === 'flag'), from: bc.from, to: bc.to, f: f, base: bc };
         if (v === 'cur') c.label = variants.length > 1 ? (kind === 'bva' ? 'Actual' : 'Current') : bc.label;
         else if (v === 'bud') { c.label = 'Budget'; c.bud = true; }
-        else if (v === 'var') c.label = kind === 'bva' ? 'Over budget' : '';
+        else if (v === 'var') c.label = diff ? 'Difference $' : kind === 'bva' ? 'Over budget' : '';
+        else if (v === 'pvar') c.label = 'Difference %';
+        else if (v === 'flag') c.label = 'Flag';
         else if (v === 'pbud') c.label = '% of Budget';
         else if (v === 'py') { c.from = shiftYear(bc.from, -1); c.to = shiftYear(bc.to, -1); c.label = (kind === 'bs' ? 'As of ' + U.fmtDate(c.to) : R.rangeLabel(c.from, c.to)) + ' (PY)'; }
         else if (v === 'pp') { var pp = prevPeriod(bc.from, bc.to); c.from = pp.from; c.to = pp.to; c.label = (kind === 'bs' ? 'As of ' + U.fmtDate(c.to) : R.rangeLabel(c.from, c.to)) + ' (PP)'; }
@@ -3523,6 +3541,7 @@
         if (c.value) return;
         var cur = out[groupCol(c.group, 'cur')], ref, d;
         if (c.variant === 'var') out[i] = cur - out[groupCol(c.group, 'bud')];
+        else if (c.variant === 'pvar') { d = out[groupCol(c.group, 'bud')]; out[i] = d ? (cur - d) / Math.abs(d) * 100 : cur ? R.NO_BUDGET : null; }
         else if (c.variant === 'pbud') { d = out[groupCol(c.group, 'bud')]; out[i] = d ? cur / d * 100 : null; }
         else if (c.variant === 'chg') { ref = out[groupCol(c.group, c.ref)]; out[i] = cur - ref; }
         else if (c.variant === 'pchg') { ref = out[groupCol(c.group, c.ref)]; out[i] = ref ? (cur - ref) / Math.abs(ref) * 100 : null; }
@@ -3533,8 +3552,12 @@
       });
       return out;
     }
-    function walk(n) { n.cells = expand(n.vals); (n.children || []).forEach(walk); }
-    tree.forEach(walk);
+    function walk(n, good) {
+      n.cells = expand(n.vals);
+      if (diff) { n.good = good; cols.forEach(function (c, i) { if (c.variant === 'flag') n.cells[i] = R.budgetFlag(n.cells[groupCol(c.group, 'bud')], n.cells[groupCol(c.group, 'cur')], good, o.flag); }); }
+      (n.children || []).forEach(function (x) { walk(x, good); });
+    }
+    tree.forEach(function (n) { walk(n, GOOD[n.section] || 1); });
     tree.forEach(function (n) { deepen(n, 0); });
 
     /* hide display columns with no amounts (class/customer/vendor columns default to active only) */
@@ -3548,12 +3571,13 @@
       tree.forEach(scan);
       if (!any) hideGroup[gi] = true;
     });
-    if (Object.keys(hideGroup).length) {
-      var keep = keepCol = cols.map(function (c) { return !hideGroup[c.group]; });
+    var only = diff && o.show ? o.show : '';
+    if (Object.keys(hideGroup).length || only) {
+      var keep = keepCol = cols.map(function (c) { return !hideGroup[c.group] && (!only || c.variant === only); });
       var strip = function (n) { n.cells = n.cells.filter(function (x, i) { return keep[i]; }); (n.children || []).forEach(strip); };
       tree.forEach(strip);
       var newCols = [], newGroups = [];
-      groups.forEach(function (g, gi) { if (hideGroup[gi]) return; var st = newCols.length; for (var i = g.start; i < g.start + g.span; i++) newCols.push(cols[i]); newGroups.push(Object.assign({}, g, { start: st })); });
+      groups.forEach(function (g, gi) { if (hideGroup[gi]) return; var st = newCols.length; for (var i = g.start; i < g.start + g.span; i++) if (keep[i]) { if (only) cols[i].label = g.label; newCols.push(cols[i]); } newGroups.push(Object.assign({}, g, { start: st, span: newCols.length - st })); });
       cols = newCols; groups = newGroups;
     }
 
@@ -3565,6 +3589,38 @@
       out.balanced = cols.every(function (c, i) { return !c.value || sections.assets.cells[i] === sections.le.cells[i]; });
     }
     return out;
+  };
+
+  /* ---------- Budget vs. Actuals views (1.93) ---------- */
+  /** The same statement with each section as its one total line: Total Income, Gross Profit, Total Expenses, Net Income. */
+  R.statementTotals = function (st) {
+    return Object.assign({}, st, { template: true, tree: st.tree.map(function (n) {
+      return n.kind !== 'group' ? n : { key: n.key, kind: 'net', section: n.section, label: n.totalLabel, depth: 0, children: [], vals: n.vals, cells: n.cells, good: n.good };
+    }) });
+  };
+  var findNode = function (tree, key) { for (var i = 0; i < tree.length; i++) { if (tree[i].key === key) return tree[i]; var c = findNode(tree[i].children || [], key); if (c) return c; } return null; };
+  /**
+   * One line of Budget vs. Actuals, a row per month with a total. key: 's:income', 'n:net', 'a:<account id>' …
+   *  o: R.statement options. Returns a statement-shaped object (or null when the line is not there).
+   */
+  R.budgetLine = function (book, o, key) {
+    var st = R.statement(book, Object.assign({}, o, { kind: 'bva', layout: 'diff', columns: 'month', rows: 'all', compare: [], show: '' }));
+    var n = findNode(st.tree, key); if (!n) return null;
+    var span = st.groups[0].span, last = st.groups.length - 1, name = n.totalLabel || n.label, tree = [];
+    var row = function (g, x) { return Object.assign({ cells: n.cells.slice(g.start, g.start + span), vals: [], children: [], depth: 0, good: n.good, from: g.base.from, to: g.base.to, source: n }, x); };
+    st.groups.forEach(function (g, i) { if (!g.total || !last) tree.push(row(g, { key: 'm:' + i, kind: 'account', label: g.label })); });
+    tree.push(row(st.groups[last], { key: 'm:total', kind: 'net', label: 'Total', grand: true, terms: tree.map(function (m) { return [m.key, 1]; }) }));
+    return Object.assign({}, st, { cols: st.cols.slice(0, span), groups: [Object.assign({}, st.groups[last], { start: 0, label: name })], multiHeader: false, tree: tree, template: true, lineLabel: name, sections: {} });
+  };
+  /** Budget and actual per month for statement lines (the charts). { points: [{ label, from, to }], lines: { key: { label, bud: [], cur: [] } } } */
+  R.budgetSeries = function (book, o, keys) {
+    var st = R.statement(book, Object.assign({}, o, { kind: 'bva', layout: 'diff', columns: 'month', rows: 'all', compare: [], show: '' }));
+    var gs = st.groups.length > 1 ? st.groups.filter(function (g) { return !g.total; }) : st.groups, lines = {};
+    keys.forEach(function (k) {
+      var n = findNode(st.tree, k); if (!n) return;
+      lines[k] = { label: n.totalLabel || n.label, bud: gs.map(function (g) { return n.cells[g.start]; }), cur: gs.map(function (g) { return n.cells[g.start + 1]; }) };
+    });
+    return { points: gs.map(function (g) { return { label: g.label, from: g.base.from, to: g.base.to }; }), lines: lines };
   };
 
   /** Flatten a statement into rows for export / tests: [{label, depth, cells, kind}] with "Total" lines. */
@@ -3737,6 +3793,93 @@
     var tot = function (ls) { return { debit: U.sum(ls, function (l) { return l.debit; }), credit: U.sum(ls, function (l) { return l.credit; }), amount: U.sum(ls, function (l) { return l.amount; }), count: ls.length }; };
     groups.forEach(function (g) { g.totals = tot(g.lines); });
     return { basis: basis, lines: lines, groups: groups, totals: tot(lines), columns: (cfg.columns && cfg.columns.length ? cfg.columns : ['date', 'type', 'number', 'name', 'account', 'memo', 'amount']) };
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+;
+/* == js/budget.js == */
+/* VaultBook — budget entry helpers (1.93.0): split one amount over months, copy a month forward, change by %, read and
+ * write budget CSV files. Pure functions, no screen code. Money is integer cents; a row is 12 amounts in fiscal order. */
+(function (root) {
+  'use strict';
+  var OB = root.OB = root.OB || {}, U = OB.util, S = OB.schema;
+  var B = OB.budget = {};
+  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var ones = function (n) { return new Array(n).fill(1); };
+  B.range = function (a, z) { var r = []; for (var i = a; i <= z; i++) r.push(i); return r; };
+  B.SECTIONS = [['income', 'Income'], ['cogs', 'Cost of Goods Sold'], ['expense', 'Expenses'], ['oi', 'Other Income'], ['oe', 'Other Expenses']];
+
+  /** Split cents over weights; the parts always add back to the total exactly. */
+  B.allocate = function (total, weights) {
+    var w = U.sum(weights), cum = 0, done = 0;
+    return weights.map(function (x) { if (!w) return 0; cum += x; var v = Math.round(total * cum / w) - done; done += v; return v; });
+  };
+  B.newSplit = function () { return { type: '12', q: [25, 25, 25, 25], m: [8, 8, 8, 8, 8, 8, 8, 8, 9, 9, 9, 9] }; };
+  B.splitTotal = function (s) { return s.type === '12' ? 100 : Math.round(U.sum(s[s.type]) * 1e4) / 1e4; };
+  B.splitOk = function (s) { return s.type === '12' || (B.splitTotal(s) === 100 && s[s.type].every(function (x) { return x >= 0; })); };
+  /** Month weights of a full-year amount: evenly ('12'), by quarter % ('q', each quarter evenly over its months) or by month % ('m'). */
+  B.weights = function (s) { return s.type === 'm' ? s.m : s.type === 'q' ? B.range(0, 11).map(function (k) { return s.q[Math.floor(k / 3)] / 3; }) : ones(12); };
+  /** A copy of the row with one amount put over some months; the other months are not touched. */
+  B.spread = function (row, months, cents, split) {
+    var out = (row || new Array(12).fill(0)).slice();
+    B.allocate(cents, months.length === 12 && split ? B.weights(split) : ones(months.length)).forEach(function (v, i) { out[months[i]] = v; });
+    return out;
+  };
+  B.change = function (cents, pct, whole) { var v = cents * (1 + pct / 100); return whole ? Math.round(v / 100) * 100 : Math.round(v); };
+  /** Copy month `from` to every month after it, through `to`; pct applies once, or again each month (compound). */
+  B.copyForward = function (row, from, to, o) {
+    o = o || {}; var out = row.slice();
+    for (var k = from + 1; k <= to; k++) out[k] = o.pct ? B.change(row[from] * (o.compound ? Math.pow(1 + o.pct / 100, k - from - 1) : 1), o.pct, o.whole) : row[from];
+    return out;
+  };
+
+  var monthNo = function (fyStart, k) { return (+fyStart.slice(5, 7) - 1 + k) % 12; };
+  B.accounts = function (book, amounts) { return book.sortedAccounts(function (a) { return S.isPL(a.type) && (a.active || (amounts && amounts[a.id])); }); };
+  /** Rows of the CSV template (amounts omitted) or of a budget export. */
+  B.csvRows = function (book, fyStart, amounts) {
+    var rows = [['Account No.', 'Account', 'Section'].concat(B.range(0, 11).map(function (k) { return MON[monthNo(fyStart, k)]; }))], accs = B.accounts(book, amounts);
+    B.SECTIONS.forEach(function (s) { accs.forEach(function (a) {
+      if (a.type === s[0]) rows.push([a.number || '', book.accountFullName(a), s[1]].concat(B.range(0, 11).map(function (k) { return amounts ? U.fmtPlain((amounts[a.id] || [])[k] || 0) : ''; })));
+    }); });
+    return rows;
+  };
+  /**
+   * Read a budget CSV: columns Jan to Dec, or Q1 to Q4, or one named Annual. A blank cell leaves the budget as it is.
+   * Returns { rows: [{ id, label, cells: [{ months, cents }] }], kind, unknown: [names], errors: [text] }.
+   */
+  B.readCsv = function (text, book, fyStart) {
+    var out = { rows: [], kind: '', unknown: [], errors: [] };
+    var norm = function (s) { return String(s === undefined ? '' : s).trim().toLowerCase().replace(/\s+/g, ' '); };
+    var head1 = String(text).split(/\r?\n/).find(function (l) { return /account/i.test(l); }) || '';
+    var rows = U.parseCSV(head1.indexOf('\t') >= 0 ? String(text).split(/\r?\n/).map(function (l) { return U.toCSV([l.split('\t').map(function (x) { return x.replace(/^"(.*)"$/, '$1'); })]); }).join('\n') : String(text));
+    var h = rows.findIndex(function (r) { return r.some(function (x) { return norm(x) === 'account' || norm(x) === 'account name'; }); });
+    if (h < 0) { out.errors.push('No heading row with "Account" was found. Use the template.'); return out; }
+    var head = rows[h].map(norm), col = function (re) { return head.findIndex(function (x) { return re.test(x); }); }, cols = [];
+    var cNo = col(/^account (no\.?|number|#)$/), cName = col(/^account( name)?$/);
+    var look = function (kind, list) { if (cols.length) return; cols = list.map(function (x) { return { i: col(x[0]), months: x[1], label: x[2] }; }).filter(function (x) { return x.i >= 0; }); if (cols.length) out.kind = kind; };
+    look('month', B.range(0, 11).map(function (k) { var m = monthNo(fyStart, k); return [new RegExp('^(' + MON[m] + '|' + FULL[m] + ')( \\d{4})?$', 'i'), [k], MON[m]]; }));
+    look('quarter', B.range(0, 3).map(function (q) { return [new RegExp('^q' + (q + 1) + '( \\d{4})?$'), B.range(q * 3, q * 3 + 2), 'Q' + (q + 1)]; }));
+    look('year', [[/^(annual|year|full year|year total)$/, B.range(0, 11), 'Annual']]);
+    if (!cols.length) { out.errors.push('No amount columns were found. Use Jan to Dec, or Q1 to Q4, or one column named Annual.'); return out; }
+    var accs = book.accounts.filter(function (a) { return S.isPL(a.type); }), seen = {};
+    rows.slice(h + 1).forEach(function (r) {
+      var no = cNo >= 0 ? norm(r[cNo]) : '', name = norm(r[cName]), shown = ((cNo >= 0 && r[cNo] ? String(r[cNo]).trim() + ' ' : '') + String(r[cName] || '').trim()).trim();
+      if (!no && !name) return;
+      var hit = accs.filter(function (a) { return no ? norm(a.number) === no : norm(book.accountFullName(a)) === name; });
+      if (!hit.length && name) hit = accs.filter(function (a) { return norm(book.accountFullName(a)) === name || norm(a.name) === name; });
+      if (!hit.length) { if (no || !/^(total\b|gross profit$|net )/.test(name)) out.unknown.push(shown); return; }
+      if (hit.length > 1) { out.errors.push(shown + ' matches more than one account. Use the full name or the account number.'); return; }
+      var a = hit[0], cells = [];
+      if (seen[a.id]) { out.errors.push(shown + ' is in the file twice.'); return; }
+      seen[a.id] = 1;
+      cols.forEach(function (c) {
+        var t = String(r[c.i] === undefined ? '' : r[c.i]).trim(); if (!t) return;
+        try { cells.push({ months: c.months, cents: U.toCents(t) }); } catch (e) { out.errors.push(shown + ', ' + c.label + ': "' + t + '" is not an amount.'); }
+      });
+      if (cells.length) out.rows.push({ id: a.id, label: book.accountFullName(a), cells: cells });
+    });
+    return out;
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -5218,6 +5361,8 @@
     if (neg) s = nf.neg === 'paren' ? '(' + s + ')' : nf.neg === 'trail' ? s + '-' : '-' + s;
     return s;
   };
+  /** A difference above budget shows its "+" (Budget vs. Actuals), except when the figure rounds to zero. */
+  M.plus = function (col, v, nf) { return col.tone && typeof v === 'number' && (col.pct ? v >= 0.05 : v >= (nf && nf.d1000 === '1' ? 50000 : nf && nf.dec === '0' ? 50 : 1)) ? '+' : ''; };
   /** The Excel number format that displays a dollar value exactly like M.fmtNumber shows its cents. */
   M.excelMoneyFormat = function (nf, symbol, zeroEmpty) {
     nf = nf || {};
@@ -5279,7 +5424,7 @@
   M.fromStatement = function (st, meta) {
     meta = meta || {};
     var collapsed = meta.collapsed || {}, rows = [], byKey = {};
-    var columns = st.cols.map(function (c) { return { label: c.label, pct: !!c.pct, num: true, value: !!c.value }; });
+    var columns = st.cols.map(function (c) { return { label: c.label, pct: !!c.pct, num: !c.text, value: !!c.value, tone: !!c.tone }; });
     var push = function (r) { rows.push(r); return rows.length - 1; };
     var style = function (n, r) {
       var s = n.style || {};
@@ -5289,6 +5434,7 @@
       if (s.pageBreak) r.pageBreak = true;
       if (s.italic) r.italic = true;
       if (n.cond) r.cond = n.cond;
+      if (n.good) r.good = n.good;
       if (n.fmt) r.fmt = n.fmt;
       return r;
     };
@@ -5373,10 +5519,15 @@
     if (typeof v === 'string') return v;
     if (typeof v === 'object') return v.f === 'num' ? String(v.v) : String(v.v);
     var pct = col.pct || row.fmt === 'pct', ratio = row.fmt === 'ratio';
-    return M.fmtNumber(v, model.nf, { pct: pct, ratio: ratio && !col.pct, empty: row.emptyZero && v === 0, symbol: !pct && !ratio && row.kind !== 'account' && model.kind !== 'table' });
+    return M.plus(col, v, model.nf) + M.fmtNumber(v, model.nf, { pct: pct, ratio: ratio && !col.pct, empty: row.emptyZero && v === 0, symbol: !pct && !ratio && row.kind !== 'account' && model.kind !== 'table' });
   };
   /** Conditional style for a cell: 'bad' | 'good' | ''. cond: { op: 'lt'|'gt'|'le'|'ge', value (dollars, % or ratio), style } */
   M.condClass = function (row, v, col) {
+    // Budget vs. Actuals differences: green when favorable, red when not
+    if (row.good && col && col.tone) {
+      if (typeof v === 'string') return v === 'Favorable' ? 'good' : v === 'Unfavorable' ? 'bad' : '';
+      return !v ? '' : v * row.good > 0 ? 'good' : 'bad';
+    }
     if (!row.cond || typeof v !== 'number' || (col && col.pct && row.fmt !== 'pct')) return '';
     var x = row.fmt === 'pct' || row.fmt === 'ratio' ? v : v / 100, t = +row.cond.value;
     var hit = row.cond.op === 'lt' ? x < t : row.cond.op === 'le' ? x <= t : row.cond.op === 'ge' ? x >= t : x > t;
@@ -24066,6 +24217,184 @@
 })();
 
 ;
+/* == js/ui-bva.js == */
+/* VaultBook — Budget vs. Actuals controls (1.93.0): period buttons that follow the budget's fiscal year, the three views
+ * (summary with charts, every account, monthly breakdown), the "flag differences" limit and the charts.
+ * ui-statements.js draws the report; every figure comes from R.statement. All choices live in the URL:
+ *   bview summary|detail|monthly · bline row key or '' (all lines) · bshow var|pvar|cur|bud · lim, limu (%|$) · bp period button */
+(function () {
+  'use strict';
+  const OB = window.OB, U = OB.util, R = OB.reports, UI = OB.ui, esc = U.esc;
+  const B = UI.bva = {};
+  const PERIODS = [['month', 'Month'], ['q1', 'Q1'], ['q2', 'Q2'], ['q3', 'Q3'], ['q4', 'Q4'], ['h1', 'H1'], ['h2', 'H2'], ['six', '6 months'], ['full', 'Full year'], ['ytd', 'YTD'], ['custom', 'Custom']];
+  const SHOW = [['var', 'Difference $'], ['pvar', 'Difference %'], ['cur', 'Actual'], ['bud', 'Budget']];
+  const MAX_MONTHS = 36;
+  B.TITLES = { expense: 'Expenses', netop: 'Net Operating Income' };
+
+  const monthsBetween = (a, z) => (+z.slice(0, 4) - +a.slice(0, 4)) * 12 + (+z.slice(5, 7) - +a.slice(5, 7));
+  const at = (bud, k) => U.addMonths(bud.fyStart, k);
+  const fyEnd = (bud) => U.monthEnd(at(bud, 11));
+  const fyText = (bud) => bud.fyStart.slice(5) === '01-01' ? bud.fyStart.slice(0, 4) : U.monthLabel(bud.fyStart) + ' – ' + U.monthLabel(at(bud, 11));
+
+  /** The budget to show: the one asked for, else one that covers the start of the period, company-wide before class budgets. */
+  B.pick = (b, p) => {
+    const all = b.activeBudgets(), asked = all.find((x) => x.id === p.budget); if (asked) return asked;
+    const covers = all.filter((x) => x.fyStart <= p.from && fyEnd(x) >= p.from), list = covers.length ? covers : all, cls = p.class || '';
+    return list.find((x) => (x.classId || '') === cls) || list.find((x) => !x.classId) || list[0];
+  };
+  B.options = (p) => ({
+    view: ['summary', 'detail', 'monthly'].indexOf(p.bview) >= 0 ? p.bview : p.by !== 'total' ? 'detail' : 'summary',
+    line: p.bline || '', show: SHOW.some((x) => x[0] === p.bshow) ? p.bshow : 'var',
+    limit: { v: p.lim !== undefined && p.lim !== '' && isFinite(+p.lim) && +p.lim >= 0 ? +p.lim : 10, unit: p.limu === '$' ? '$' : '%' }
+  });
+
+  /** First and last month (0 to 11) of the report inside the budget year, or null when it does not line up with whole months. */
+  const span = (bud, p) => {
+    const a = monthsBetween(bud.fyStart, p.from), z = monthsBetween(bud.fyStart, p.to);
+    return p.from.slice(8) === '01' && p.to === U.monthEnd(p.to) && a >= 0 && z <= 11 && a <= z ? [a, z] : null;
+  };
+  const fits = (kind, s) => {
+    const q = /^q([1-4])$/.exec(kind); if (q) return s[0] === (q[1] - 1) * 3 && s[1] === s[0] + 2;
+    return kind === 'month' ? s[0] === s[1] : kind === 'h1' ? s[0] === 0 && s[1] === 5 : kind === 'h2' ? s[0] === 6 && s[1] === 11 : kind === 'six' ? s[1] - s[0] === 5 : kind === 'full' ? s[0] === 0 && s[1] === 11 : kind === 'ytd' ? s[0] === 0 : kind === 'custom';
+  };
+  const kindOf = (bud, p) => {
+    const s = span(bud, p); if (!s) return 'custom';
+    if (p.bp && fits(p.bp, s)) return p.bp;
+    return (['month', 'q1', 'q2', 'q3', 'q4', 'h1', 'h2', 'full'].find((k) => fits(k, s))) || 'custom';
+  };
+  const thisMonth = (bud) => { const k = monthsBetween(bud.fyStart, UI.workDate()); return k >= 0 && k <= 11 ? k : null; };
+  const dates = (bud, a, z, bp) => ({ range: 'custom', from: at(bud, a), to: U.monthEnd(at(bud, z)), bp });
+
+  /** Statement(s) for the chosen view. */
+  B.build = (b, p, base) => {
+    const o = B.options(p), opts = Object.assign({}, base, { layout: 'diff', flag: o.limit });
+    opts.titles = Object.assign({}, B.TITLES, base.titles);
+    const many = monthsBetween(p.from, p.to) >= MAX_MONTHS;
+    o.many = many; o.opts = opts;
+    if (o.view === 'summary') o.st = R.statementTotals(R.statement(b, Object.assign({}, opts, { columns: 'total', rows: 'all' })));
+    else if (o.view === 'monthly' && !many) {
+      if (o.line) o.st = R.budgetLine(b, opts, o.line);
+      if (!o.st) { o.line = ''; o.st = R.statement(b, Object.assign({}, opts, { columns: 'month', compare: [], show: o.show })); o.st.template = o.st.cols.length === 1 && o.st.tree.some((n) => n.children.length); }
+    } else o.st = R.statement(b, opts);
+    return o;
+  };
+
+  const seg = (name, list, cur) => `<div class="sb-seg" role="radiogroup" aria-label="${esc(name)}">${list.map((x) => `<button type="button" role="radio" aria-checked="${x[0] === cur}" data-bva-${name}="${x[0]}"${x[2] ? ` title="${esc(x[2])}"` : ''}>${esc(x[1])}</button>`).join('')}</div>`;
+  B.bar = (b, p, bud, o) => {
+    const k = kindOf(bud, p), s = span(bud, p), mopt = (cur) => Array.from({ length: 12 }, (_, i) => `<option value="${i}"${i === cur ? ' selected' : ''}>${esc(U.monthLabel(at(bud, i)))}</option>`).join('');
+    const hint = (a, z) => U.monthLabel(at(bud, a)) + ' – ' + U.monthLabel(at(bud, z));
+    const list = PERIODS.map(([x, l]) => { const q = /^q(\d)$/.exec(x); return [x, l, q ? hint((q[1] - 1) * 3, (q[1] - 1) * 3 + 2) : x === 'h1' ? hint(0, 5) : x === 'h2' ? hint(6, 11) : x === 'six' ? 'Any 6 months in a row' : x === 'full' ? hint(0, 11) : x === 'ytd' ? 'From the start of the budget year' : '']; });
+    const extra = k === 'month' ? `<select data-bva-m="month" aria-label="Month">${mopt(s[0])}</select>`
+      : k === 'ytd' ? `<label class="bva-in"><span>through</span><select data-bva-m="ytd">${mopt(s[1])}</select></label>`
+      : k === 'six' ? `<select data-bva-m="six" aria-label="6 months">${Array.from({ length: 7 }, (_, i) => `<option value="${i}"${i === s[0] ? ' selected' : ''}>${esc(hint(i, i + 5))}</option>`).join('')}</select>`
+      : k === 'custom' ? `<select data-bva-m="from" aria-label="First month">${mopt(s ? s[0] : 0)}</select><span>to</span><select data-bva-m="to" aria-label="Last month">${mopt(s ? s[1] : 11)}</select>` : '';
+    const secs = [['s:income', 'Total Income'], ['s:cogs', 'Total Cost of Goods Sold'], ['n:gross', 'Gross Profit'], ['s:expense', 'Total Expenses'], ['n:netop', 'Net Operating Income'], ['s:oi', 'Total Other Income'], ['s:oe', 'Total Other Expense'], ['n:netother', 'Net Other Income'], ['n:net', 'Net Income']];
+    const accs = o.view === 'monthly' ? b.sortedAccounts((a) => OB.schema.isPL(a.type) && (a.active || bud.amounts[a.id])) : [];
+    const lines = secs.concat(accs.map((a) => ['a:' + a.id, b.accountLabel(a.id)]));
+    return `<div class="bva-bar" data-testid="bva-bar">
+      <div class="bva-row"><span class="bva-l">${esc('Budget year ' + fyText(bud))}</span>${seg('period', list, k)}${extra}</div>
+      <div class="bva-row"><span class="bva-l">View</span>${seg('view', [['summary', 'Summary and charts'], ['detail', 'Every account'], ['monthly', 'Monthly breakdown']], o.view)}
+        ${o.view === 'monthly' ? `<label class="bva-in"><span>Line</span><select id="bva-line"><option value="">All lines</option>${lines.map((x) => `<option value="${esc(x[0])}"${x[0] === o.line ? ' selected' : ''}>${esc(x[1])}</option>`).join('')}</select></label>${o.line ? '' : `<label class="bva-in"><span>Show</span><select id="bva-show">${SHOW.map((x) => `<option value="${x[0]}"${x[0] === o.show ? ' selected' : ''}>${x[1]}</option>`).join('')}</select></label>`}` : ''}
+        ${o.view === 'monthly' && !o.line ? '' : `<label class="bva-in"><span>Flag differences of at least</span><input id="bva-lim" inputmode="decimal" value="${esc(String(o.limit.v))}"></label><select id="bva-limu" aria-label="Percent or dollars"><option value="%"${o.limit.unit === '%' ? ' selected' : ''}>%</option><option value="$"${o.limit.unit === '$' ? ' selected' : ''}>$</option></select>`}</div></div>`;
+  };
+  /** Things the reader should know about this period, as plain lines. */
+  B.notes = (p, bud, o) => {
+    const out = [], end = fyEnd(bud);
+    if (p.to < bud.fyStart || p.from > end) out.push(`“${esc(bud.name)}” covers ${esc(fyText(bud))}, which is outside this period, so Budget is zero. <button type="button" class="btn ghost small" data-bva-period="full">Show ${esc(fyText(bud))}</button>`);
+    else if (p.from < bud.fyStart || p.to > end) out.push(`“${esc(bud.name)}” covers ${esc(fyText(bud))} only. Months outside it have no budget.`);
+    else if (p.from.slice(8) !== '01' || p.to !== U.monthEnd(p.to)) out.push('Budgets are monthly, so a part month is compared with the whole month’s budget.');
+    if ((bud.classId || '') !== (p.class || '')) out.push(bud.classId ? 'This budget is for one class, but Actual covers a different selection. Choose the same class to compare like with like.' : 'This budget is company-wide, but Actual covers one class only.');
+    if (o.many && o.view !== 'detail') out.push('Choose 3 years or less to see charts and months.');
+    return out.map((x) => `<p class="bva-note no-print">${x}</p>`).join('');
+  };
+  B.wire = (el, p, bud, nav) => {
+    const k0 = span(bud, p), cur = thisMonth(bud);
+    const go = (a, z, bp) => nav(dates(bud, a, z, bp));
+    el.querySelectorAll('[data-bva-period]').forEach((x) => x.addEventListener('click', () => {
+      const k = x.dataset.bvaPeriod, q = /^q([1-4])$/.exec(k), m = cur === null ? 11 : cur;
+      if (q) return go((q[1] - 1) * 3, (q[1] - 1) * 3 + 2, k);
+      if (k === 'month') return go(cur === null ? 0 : cur, cur === null ? 0 : cur, k);
+      if (k === 'h1' || k === 'six') return go(0, 5, k);
+      if (k === 'h2') return go(6, 11, k);
+      if (k === 'full') return go(0, 11, k);
+      if (k === 'ytd') return go(0, m, k);
+      return go(k0 ? k0[0] : 0, k0 ? k0[1] : 11, 'custom');
+    }));
+    el.querySelectorAll('[data-bva-m]').forEach((x) => x.addEventListener('change', () => {
+      const v = +x.value, k = x.dataset.bvaM;
+      if (k === 'month') return go(v, v, k);
+      if (k === 'ytd') return go(0, v, k);
+      if (k === 'six') return go(v, v + 5, k);
+      const f = +el.querySelector('[data-bva-m=from]').value, t = +el.querySelector('[data-bva-m=to]').value;
+      go(k === 'to' ? Math.min(f, t) : f, k === 'from' ? Math.max(f, t) : t, 'custom');
+    }));
+    el.querySelectorAll('[data-bva-view]').forEach((x) => x.addEventListener('click', () => nav({ bview: x.dataset.bvaView, by: 'total', sort: '' })));
+    const on = (id, fn) => { const x = el.querySelector(id); if (x) x.addEventListener('change', () => fn(x)); };
+    on('#bva-line', (x) => nav({ bview: 'monthly', bline: x.value, sort: '' }));
+    on('#bva-show', (x) => nav({ bview: 'monthly', bshow: x.value, sort: '' }));
+    on('#bva-limu', (x) => nav({ limu: x.value }));
+    on('#bva-lim', (x) => { const v = x.value.replace(/[%$,\s]/g, ''); if (v === '' || !isFinite(+v) || +v < 0) { x.classList.add('invalid'); return UI.toast('Enter a number, such as 10.', 'error'); } nav({ lim: String(+v) }); });
+    const chart = el.querySelector('.bva-charts'); if (chart) hover(chart);
+  };
+  /** Another budget was chosen: keep the same months of its own year, and its class. */
+  B.changeBudget = (b, p, old, id) => {
+    const nb = b.budgets.find((x) => x.id === id), s = span(old, p), ch = { budget: id };
+    if (!nb) return ch;
+    if (nb.fyStart !== old.fyStart && s) Object.assign(ch, dates(nb, s[0], s[1], p.bp));
+    if ((nb.classId || '') !== (old.classId || '')) ch.class = nb.classId || '';
+    return ch;
+  };
+
+  /* ---------- charts ---------- */
+  const whole = (c) => (c < 0 ? '-' : '') + '$' + Math.round(Math.abs(c) / 100).toLocaleString('en-US');
+  const tiles = (st) => `<div class="bva-tiles">${['s:income', 's:cogs', 'n:gross', 's:expense', 'n:netop', 'n:net'].map((k) => {
+    const n = st.tree.find((x) => x.key === k); if (!n) return '';
+    const at2 = (v) => n.cells[st.cols.findIndex((c) => c.variant === v)], d = at2('var'), pc = at2('pvar'), good = d * n.good > 0;
+    return `<div class="bva-tile"><span>${esc(n.label)}</span><b>${whole(at2('cur'))}</b><span>Budget ${whole(at2('bud'))}</span><em class="${!d ? '' : good ? 'c-good' : 'c-bad'}">${(d > 0 ? '+' : '') + whole(d)}${typeof pc === 'number' ? ' (' + (pc > 0 ? '+' : '') + pc.toFixed(1) + '%)' : ''} ${!d ? 'On budget' : good ? 'Favorable' : 'Unfavorable'}</em></div>`;
+  }).join('')}</div>`;
+  B.head = (b, p, o, chartOn) => {
+    const keys = o.view === 'monthly' && o.line ? [o.line] : o.view === 'summary' || chartOn ? ['s:income', 's:expense', 'n:net'] : [];
+    const top = o.view === 'summary' ? tiles(o.st) : '';
+    if (!keys.length || o.many) return top;
+    const s = R.budgetSeries(b, o.opts, keys);
+    return top + `<div class="bva-charts${keys.length === 1 ? ' one' : ''}" data-testid="bva-charts">${keys.filter((k) => s.lines[k]).map((k) => chart(s.points, s.lines[k], keys.length === 1)).join('')}<div class="bva-tip" hidden></div></div>`;
+  };
+  function chart(points, line, wide) {
+    const n = points.length, W = wide ? 900 : 440, H = 210, L = 50, Rt = 6, T = 20, Bt = 22, slot = (W - L - Rt) / n, bw = Math.min(24, (slot - 5) / 2 - 1);
+    let lo = Math.min(0, ...line.bud, ...line.cur), hi = Math.max(0, ...line.bud, ...line.cur); if (lo === hi) hi = 10000;
+    const raw = (hi - lo) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), step = Math.max(1, [1, 2, 2.5, 5, 10].map((k) => k * mag).find((x) => x >= raw));
+    lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+    const y = (v) => T + (hi - v) / (hi - lo) * (H - T - Bt), big = Math.max(-lo, hi) / 100;
+    const tick = (v) => { const d = v / 100; return Math.abs(v) < step / 2 ? '0' : big >= 1e6 ? +(d / 1e6).toFixed(2) + 'M' : big >= 1e4 ? +(d / 1e3).toFixed(2) + 'K' : d.toLocaleString('en-US', { maximumFractionDigits: 2 }); };
+    const bar = (x, v, c) => { if (!v) return ''; const y0 = y(0), y1 = y(v), r = Math.min(4, Math.abs(y1 - y0), bw / 2), s = v > 0 ? r : -r; return `<path class="${c}" d="M${x} ${y0}V${y1 + s}Q${x} ${y1} ${x + r} ${y1}H${x + bw - r}Q${x + bw} ${y1} ${x + bw} ${y1 + s}V${y0}Z"/>`; };
+    let g = '';
+    for (let v = lo; v <= hi + step / 2; v += step) g += `<line class="${Math.abs(v) < step / 2 ? 'zero' : 'grid'}" x1="${L}" x2="${W - Rt}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${tick(v)}</text>`;
+    const every = Math.ceil(n / (wide ? 24 : 12));
+    points.forEach((pt, i) => {
+      const cx = L + slot * (i + .5), bu = line.bud[i], cu = line.cur[i], name = n > 12 ? pt.label.replace(/ \d\d(\d\d)$/, ' $1') : pt.label.replace(/ \d{4}$/, '');
+      g += bar(cx - bw - 1, bu, 'bud') + bar(cx + 1, cu, 'act') + (i % every ? '' : `<text x="${cx}" y="${H - 5}" text-anchor="middle">${esc(n > 12 ? name.slice(0, 3) : name)}</text>`);
+      if (n === 1) g += `<text class="val" x="${cx - 3}" y="${y(Math.max(0, bu)) - 5}" text-anchor="end">${whole(bu)}</text><text class="val" x="${cx + 3}" y="${y(Math.max(0, cu)) - 5}">${whole(cu)}</text>`;
+      g += `<rect class="hit" tabindex="0" role="img" x="${cx - slot / 2}" y="${T}" width="${slot}" height="${H - T - Bt}" data-m="${esc(pt.label)}" data-b="${bu}" data-c="${cu}" aria-label="${esc(pt.label + ': budget ' + U.fmt(bu) + ', actual ' + U.fmt(cu))}"/>`;
+    });
+    return `<figure><figcaption><strong>${esc(line.label)}</strong><span class="bva-key"><i class="bud"></i>Budget ${whole(U.sum(line.bud))}</span><span class="bva-key"><i class="act"></i>Actual ${whole(U.sum(line.cur))}</span></figcaption><svg viewBox="0 0 ${W} ${H}" role="group" aria-label="${esc(line.label)}, budget and actual by month">${g}</svg></figure>`;
+  }
+  function hover(box) {
+    const tip = box.querySelector('.bva-tip');
+    box.querySelectorAll('.hit').forEach((h) => {
+      const show = () => {
+        const d = h.dataset, r = h.getBoundingClientRect(), o = box.getBoundingClientRect(), z = o.width / box.offsetWidth || 1;
+        tip.innerHTML = `<div>${esc(d.m)}</div><div><i class="bud"></i><b>${U.fmt(+d.b)}</b> Budget</div><div><i class="act"></i><b>${U.fmt(+d.c)}</b> Actual</div><div><b>${+d.c > +d.b ? '+' : ''}${U.fmt(d.c - d.b)}</b> Difference</div>`;
+        tip.hidden = false;
+        tip.style.left = Math.max(0, Math.min(box.offsetWidth - tip.offsetWidth, (r.left + r.width / 2 - o.left) / z - tip.offsetWidth / 2)) + 'px';
+        tip.style.top = (r.top - o.top) / z - tip.offsetHeight - 2 + 'px';
+      };
+      h.addEventListener('pointerenter', show); h.addEventListener('focus', show);
+      ['pointerleave', 'blur'].forEach((e) => h.addEventListener(e, () => { tip.hidden = true; }));
+    });
+  }
+})();
+
+;
 /* == js/ui-statements.js == */
 /* OfflineBooks US — financial statement screen (Profit and Loss, Balance Sheet, Budget vs. Actuals).
  * Modeled on QuickBooks Online's modern report view:
@@ -24085,13 +24414,13 @@
   const TITLES = { pnl: 'Profit and Loss', bs: 'Balance Sheet', bva: 'Budget vs. Actuals' };
   const BY = [['total', 'Total'], ['day', 'Days'], ['week', 'Weeks'], ['month', 'Months'], ['quarter', 'Quarters'], ['year', 'Years'], ['class', 'Class'], ['customer', 'Customer'], ['vendor', 'Vendor']];
   const CMP_TIME = { pl: ['py', 'pp', 'mtd', 'qtd', 'ytd', 'pyytd'], bs: ['py', 'pp'], bva: [] };
-  const CMP_CALC = { pl: ['chg', 'pchg', 'row', 'col', 'inc', 'exp'], bs: ['chg', 'pchg', 'row', 'col'], bva: ['row', 'col', 'inc', 'exp'] };
+  const CMP_CALC = { pl: ['chg', 'pchg', 'row', 'col', 'inc', 'exp'], bs: ['chg', 'pchg', 'row', 'col'], bva: ['pbud', 'row', 'col', 'inc', 'exp'] };
   const VIEW = { density: ['compact', 'normal', 'cozy', 'comfort'], zoom: [75, 90, 100, 125, 150] };
   const RM = OB.reportModel;
   const DENSITY_LABEL = { compact: 'Compact', normal: 'Normal', cozy: 'Cozy', comfort: 'Comfort' };
   const SECTION_KEYS = {
     pl: R.PL_SECTION_TITLES,
-    bva: R.PL_SECTION_TITLES,
+    bva: R.PL_SECTION_TITLES.map((x) => [x[0], UI.bva.TITLES[x[0]] || x[1]]),
     bs: [['assets', 'ASSETS'], ['ca', 'Current Assets'], ['bank', 'Checking/Savings'], ['ar', 'Accounts Receivable'], ['oca', 'Other Current Assets'], ['fa', 'Fixed Assets'], ['oa', 'Other Assets'], ['le', 'LIABILITIES & EQUITY'], ['liab', 'Liabilities'], ['cl', 'Current Liabilities'], ['ap', 'Accounts Payable'], ['cc', 'Credit Cards'], ['ocl', 'Other Current Liabilities'], ['ltl', 'Long-Term Liabilities'], ['equity', 'Equity']]
   };
   const HIDE_KEYS = ['co', 'title', 'period', 'date', 'time', 'basis'];
@@ -24130,7 +24459,7 @@
     const s = OB.reportModel.fmtNumber(v, p, opts);
     return s && !opts.pct && !opts.ratio && v < 0 && p.red === '1' ? `<span class="neg-red">${s}</span>` : s;
   }
-  const plain = (v, opts) => (v === null || v === undefined || (v === 0 && opts.empty)) ? '' : opts.pct ? (isFinite(v) ? (Math.round(v * 10) / 10).toFixed(1) + '%' : '') : UI.m(v, opts.bold);
+  const plain = (v, opts) => typeof v === 'string' ? v : (v === null || v === undefined || (v === 0 && opts.empty)) ? '' : opts.pct ? (isFinite(v) ? (Math.round(v * 10) / 10).toFixed(1) + '%' : '') : UI.m(v, opts.bold);
 
   /* ---------- page ---------- */
   UI.renderStatementPage = (el, key, rawParams) => {
@@ -24143,13 +24472,15 @@
     }
     const titles = {}; Object.keys(p).forEach((k) => { if (k.indexOf('t_') === 0 && p[k]) titles[k.slice(2)] = p[k]; });
     const t0 = performance.now();
-    let st;
+    if (kind === 'bva') p.budget = UI.bva.pick(b, p).id;
+    let st, bva = null;
     try {
-      st = R.statement(b, { kind, from: p.from, to: p.to, basis: p.basis, columns: p.by, compare: p.cmpList, classId: p.class || '', contactId: p.contact || undefined,
-        accountTypes: p.atypes ? p.atypes.split(',') : null, budgetId: p.budget, rows: p.rows || 'active', cols: p.cols || 'active', titles });
+      const so = { kind, from: p.from, to: p.to, basis: p.basis, columns: p.by, compare: p.cmpList, classId: p.class || '', contactId: p.contact || undefined,
+        accountTypes: p.atypes ? p.atypes.split(',') : null, budgetId: p.budget, rows: p.rows || 'active', cols: p.cols || 'active', titles };
+      if (kind === 'bva') { bva = UI.bva.build(b, p, so); st = bva.st; } else st = R.statement(b, so);
     } catch (e) { console.error(e); el.innerHTML = UI.page(TITLES[key], '', `<div class="banner danger">${esc(e.message)}</div>`); return; }
     const ms = Math.round(performance.now() - t0);
-    const title = p.title || (saved ? saved.name : TITLES[key]);
+    const title = p.title || (saved ? saved.name : TITLES[key]) + (bva && bva.line ? ': ' + st.lineLabel : '');
     const ranges = UI.ranges();
     const v = view();
     const vbudget = kind === 'bva' ? st.budget : null;
@@ -24178,7 +24509,7 @@
           ${v.hdr === 'none' || p.hideList.indexOf('title') >= 0 ? `<h1 class="sr-only">${esc(title)}</h1>` : ''}${saved ? `<span class="sb-tag" title="Saved report based on ${esc(TITLES[key])}">${esc(title)}</span>` : ''}
 ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</span>
           <span class="spacer"></span>
-          <button type="button" class="btn small${chartOn ? ' on' : ''}" id="st-chart" aria-pressed="${chartOn}" data-testid="st-chart-btn" title="Show a chart above the report">Chart</button>
+          ${bva && (bva.view === 'summary' || bva.line) ? '' : `<button type="button" class="btn small${chartOn ? ' on' : ''}" id="st-chart" aria-pressed="${chartOn}" data-testid="st-chart-btn" title="Show a chart above the report">Chart</button>`}
           <button type="button" class="btn small" id="st-customize" data-key="u" data-testid="st-customize">Customize</button>
           <button type="button" class="btn small" id="st-save" data-key="s">${saved ? 'Save' : 'Save customization'}</button>
           <button type="button" class="icon-btn" id="st-print" data-key="p" title="Print" aria-label="Print">${icon('<path d="M5.5 7.5V3h9v4.5M5.5 14H3.5v-6.5h13V14h-2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="5.5" y="11.5" width="9" height="5.5" fill="none" stroke="currentColor" stroke-width="1.5"/>')}</button>
@@ -24220,7 +24551,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
           ${kind === 'bs' ? '' : `<label class="sb-f"><span>From</span><input type="date" id="st-from" value="${esc(p.from)}"></label>`}
           <label class="sb-f"><span>${kind === 'bs' ? 'As of' : 'To'}</span><input type="date" id="st-to" value="${esc(p.to)}"></label>
           <label class="sb-f"><span>Show Columns</span><select id="st-by">${BY.filter((x) => (kind !== 'bs' || ['class', 'customer', 'vendor'].indexOf(x[0]) < 0) && (x[0] !== 'class' || b.feature('classes') || p.by === 'class')).map(([k, l]) => `<option value="${k}"${p.by === k ? ' selected' : ''}>${k === 'total' ? 'Total only' : l}</option>`).join('')}</select></label>
-          <label class="sb-f"><span>Sort By</span><select id="st-sortby" data-testid="st-sortby"><option value="">Default</option>${st.cols.map((c, i) => `<option value="${i}"${parseSort(p.sort) && parseSort(p.sort).col === i ? ' selected' : ''}>${esc(c.label || 'Total')}</option>`).join('')}</select></label>
+          <label class="sb-f"><span>Sort By</span><select id="st-sortby" data-testid="st-sortby"><option value="">Default</option>${st.cols.map((c, i) => c.text ? '' : `<option value="${i}"${parseSort(p.sort) && parseSort(p.sort).col === i ? ' selected' : ''}>${esc(c.label || 'Total')}</option>`).join('')}</select></label>
           ${parseSort(p.sort) ? `<button type="button" class="btn small cz-dir" id="st-sortdir" data-testid="st-sortdir" aria-label="${parseSort(p.sort).dir === 'asc' ? 'Ascending order' : 'Descending order'}" title="Click to reverse the order">${parseSort(p.sort).dir === 'asc' ? 'Low→High ↑' : 'High→Low ↓'}</button>` : ''}
           ${kind === 'bva' ? `<label class="sb-f"><span>Budget</span><select id="st-budget">${b.activeBudgets().map((x) => `<option value="${esc(x.id)}"${vbudget && vbudget.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
           <div class="sb-f sb-cmp"><span id="st-cmp-l">${kind === 'bva' ? 'Show' : 'Compare to'}</span>
@@ -24234,7 +24565,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
           <div class="sb-f sb-look"><span id="st-look-l">Layout</span><div class="sb-seg" role="radiogroup" aria-labelledby="st-look-l">${lookBtns.map((k) => `<button type="button" role="radio" aria-checked="${look === k}" data-look="${k}"${k === coLook ? ' title="Company layout (Settings > Company)"' : ''}>${esc(lookName(k))}</button>`).join('')}</div></div>
           <div class="sb-f sb-basis"><span id="st-basis-l">Report Basis:</span><div class="qb-radios" role="radiogroup" aria-labelledby="st-basis-l">
             <button type="button" role="radio" aria-checked="${p.basis === 'accrual'}" data-basis="accrual">Accrual</button><button type="button" role="radio" aria-checked="${p.basis === 'cash'}" data-basis="cash">Cash</button></div></div>
-        </form>
+        ${bva ? UI.bva.bar(b, p, vbudget, bva) : ''}</form>
       </div>
       <div class="sb-frame scroll-area" id="st-frame">
         <article class="report sb-report look-${esc((look === 'two' || look === 'step') && (st.cols.length !== 1 || st.template) ? 'classic' : look)} d-${esc(v.density)}${p.band === '1' ? ' banded' : ''} grid-${esc(p.grid || 'none')}${lineHdr ? ' hdr-line' : ''}" aria-label="${esc(title)}">
@@ -24244,7 +24575,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
             ${p.hideList.indexOf('period') < 0 ? `<p>${esc(periodText)}${p.class ? ' · Class: ' + esc(p.class === '__none' ? 'Not specified' : b.classFullName(p.class)) : ''}${vbudget ? ' · ' + esc(vbudget.name) : ''}</p>` : ''}
           </header>`}
           ${kind === 'bs' && !st.balanced ? '<div class="banner danger">The balance sheet does not balance. Run Settings → Data integrity.</div>' : ''}
-          ${chartOn ? `<div class="sb-chart" id="st-chartbox" data-testid="st-chart">${chartHtml(st)}</div>` : ''}
+          ${bva ? UI.bva.notes(p, vbudget, bva) + UI.bva.head(b, p, bva, modern && chartOn) : chartOn ? `<div class="sb-chart" id="st-chartbox" data-testid="st-chart">${chartHtml(st)}</div>` : ''}
           <div class="sb-table-wrap" id="st-table"></div>
           ${p.note ? `<div class="sb-note"><strong>Note:</strong> ${esc(p.note)}</div>` : ''}
           ${corner ? '' : `<footer class="al-${esc(p.falign)}">${footerText(p, ms)}</footer>`}
@@ -24293,6 +24624,7 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
 
     /* --- interactions --- */
     const nav = (changes) => {
+      if (bva && changes.by && changes.by !== 'total' && !changes.bview) changes.bview = 'detail';   // other columns belong to the full table
       const np = Object.assign({}, p, changes);
       if (saved) np.saved = saved.id;
       UI.go('#/report/' + key + '?' + paramString(np) + (saved ? '&saved=' + encodeURIComponent(saved.id) : ''));
@@ -24310,7 +24642,8 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     // Sort By (1.76): the same sort as the column header buttons, kept with the report and its saved view
     el.querySelector('#st-sortby').addEventListener('change', (e) => nav({ sort: e.target.value === '' ? '' : e.target.value + ':desc' }));
     const sdir = el.querySelector('#st-sortdir'); if (sdir) sdir.addEventListener('click', () => { const cur = parseSort(p.sort); nav({ sort: cur.col + ':' + (cur.dir === 'asc' ? 'desc' : 'asc') }); });
-    const bsel = el.querySelector('#st-budget'); if (bsel) bsel.addEventListener('change', () => nav({ budget: bsel.value }));
+    const bsel = el.querySelector('#st-budget'); if (bsel) bsel.addEventListener('change', () => nav(UI.bva.changeBudget(b, p, vbudget, bsel.value)));
+    if (bva) UI.bva.wire(el, p, vbudget, nav);
     const csel = el.querySelector('#st-class'); if (csel) csel.addEventListener('change', () => nav({ class: csel.value }));
     el.querySelector('#st-form').addEventListener('submit', (e) => e.preventDefault());
     // TallyPrime-style button panel (F2 Period, Alt+N Auto column, Alt+C New column, Ctrl+B Basis, Alt+F5 Detailed, F12 Configure)
@@ -24470,13 +24803,15 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     if (!state.sort || !n.children) return n.children;
     const ci = state.sort.col, d = state.sort.dir === 'asc' ? 1 : -1;
     const own = n.children.filter((c) => c.ownRow), rest = n.children.filter((c) => !c.ownRow);
-    rest.sort((a, z) => ((a.cells[ci] || 0) - (z.cells[ci] || 0)) * d);
+    const val = (n) => typeof n.cells[ci] === 'number' ? n.cells[ci] : 0;
+    rest.sort((a, z) => (val(a) - val(z)) * d);
     return own.concat(rest);
   }
   /** The statement table, reused by the statement designer preview (same drill-down, collapse and sort). */
   UI.statementTable = (state) => tableHtml(state);
   function tableHtml(state) {
-    const { st, p } = state, cols = st.cols, b = UI.book;
+    const { st, p } = state, cols = st.cols, b = UI.book, starts = {};
+    st.groups.forEach((g) => { starts[g.start] = true; });
     const ncol = cols.length + 1;
     let head = '';
     const sortBtn = (i, label) => {
@@ -24485,17 +24820,18 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     };
     if (st.multiHeader) {
       head = `<tr class="grp"><th class="lbl"><span class="sr-only">Account</span></th>${st.groups.map((g) => `<th colspan="${g.span}" class="gh">${esc(g.label)}</th>`).join('')}</tr>
-        <tr><th class="lbl"><span class="sr-only">Account</span></th>${cols.map((c, i) => `<th class="num${c.variant === 'cur' ? ' gstart' : ''}">${sortBtn(i, c.label)}${esc(c.label)}</th>`).join('')}</tr>`;
-    } else head = `<tr><th class="lbl"><span class="sr-only">Account</span></th>${cols.map((c, i) => `<th class="num">${sortBtn(i, c.label)}${esc(c.label)}</th>`).join('')}</tr>`;
+        <tr><th class="lbl"><span class="sr-only">Account</span></th>${cols.map((c, i) => `<th class="num${starts[i] ? ' gstart' : ''}">${c.text ? '' : sortBtn(i, c.label)}${esc(c.label)}</th>`).join('')}</tr>`;
+    } else head = `<tr><th class="lbl"><span class="sr-only">Account</span></th>${cols.map((c, i) => `<th class="num">${c.text ? '' : sortBtn(i, c.label)}${esc(c.label)}</th>`).join('')}</tr>`;
     let body = '';
     const one = cols.length === 1 && !st.template, step = state.look === 'step' && one;   // stepped and two-sided need a single amount column
     const drill = (n, c, inner) => {
       if (!inner || c.pct || !c.value || c.bud) return inner;
+      if (n.source) { const src = Object.assign({}, n.source, n.source.kind === 'group' && /^s:/.test(n.source.key) ? { accountId: '' } : {}); return drill(src, Object.assign({}, c, { from: n.from, to: n.to }), inner); }   // one line by month
       if (n.netIncome) return `<a href="#/report/pnl?${UI.qs({ range: 'custom', from: U.fiscalYearStart(c.to, b.company.fiscalYearStartMonth), to: c.to, basis: p.basis })}">${inner}</a>`;
       // totals, groups and computed lines (Total Income, Gross Profit, Net Income…) open Transaction Detail By Account
       if (!n.accountId || n.accGroup) {
         if (!state.key || !/^(pnl|bs|bva)$/.test(state.key)) return inner;
-        const node = n.kind === 'net' ? (n.section ? 'net:' + n.section : '') : n.kind === 'group' ? n.key : '';
+        const node = /^s:/.test(n.key) ? n.key : n.kind === 'net' ? (n.section ? 'net:' + n.section : '') : n.kind === 'group' ? n.key : '';
         if (!node) return inner;
         const q = { src: st.kind === 'bs' ? 'bs' : 'pnl', node, range: 'custom', from: st.kind === 'bs' ? U.fiscalYearStart(c.to, b.company.fiscalYearStartMonth) : c.from, to: c.to, basis: p.basis };
         if (c.f && c.f.clsExact !== undefined) q.class = c.f.clsExact || '__none'; else if (p.class) q.class = p.class;
@@ -24516,10 +24852,10 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     const cellsHtml = (n, opts) => n.cells.map((v, i) => {
       const c = cols[i];
       const pct = c.pct || n.fmt === 'pct', ratio = n.fmt === 'ratio' && !c.pct;
-      const txt = fmt(v, p, { pct, ratio, empty: v === 0, symbol: opts.total && !pct && !ratio });
-      const cc = n.cond ? OB.reportModel.condClass(n, v, c) : '';
+      const txt = typeof v === 'string' ? esc(v) : RM.plus(c, v, p) + fmt(v, p, { pct, ratio, empty: v === 0, symbol: opts.total && !pct && !ratio });
+      const cc = n.cond || n.good ? OB.reportModel.condClass(n, v, c) : '';
       const inner = opts.link ? drill(n, c, txt) : txt;
-      return `<td class="num${c.variant === 'cur' && st.multiHeader ? ' gstart' : ''}${pct ? ' pct' : ''}${cc ? ' c-' + cc : ''}${txt ? '' : ' nil'}">${step && inner ? `<span class="stp">${inner}</span>` : inner}</td>`;
+      return `<td class="num${starts[i] && st.multiHeader ? ' gstart' : ''}${c.text ? ' txt' : ''}${pct ? ' pct' : ''}${cc ? ' c-' + cc : ''}${txt ? '' : ' nil'}">${step && inner ? `<span class="stp">${inner}</span>` : inner}</td>`;
     }).join('');
     const rowCls = (n) => { const s = n.style || {}; return (s.bold ? ' r-bold' : '') + (s.italic ? ' r-italic' : '') + (s.line === 'above' ? ' r-line' : s.line === 'double' ? ' r-dline' : '') + (s.pageBreak ? ' r-break' : ''); };
     const pad = (d) => `style="padding-left:${0.6 + d * 1.05}rem"`;
@@ -24757,13 +25093,17 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
       <table class="data"><thead><tr><th>Budget</th><th>Fiscal year</th><th>Class</th><th class="num">Income</th><th class="num">Expenses</th><th class="num">Net income</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
       ${list.map((x) => { const t = budgetTotals(b, x); return `<tr><td><a href="#/budget/${esc(x.id)}">${esc(x.name)}</a></td><td>${esc(fyLabel(b, x.fyStart))}</td><td>${esc(x.classId ? b.classFullName(x.classId) : 'All')}</td>
         <td class="num">${UI.money(t.income + t.oi)}</td><td class="num">${UI.money(t.cogs + t.expense + t.oe)}</td><td class="num">${UI.money(t.net)}</td>
-        <td class="actions-cell"><a class="btn ghost small" href="#/budget/${esc(x.id)}">Edit</a><a class="btn ghost small" href="#/report/bva?${UI.qs({ budget: x.id, range: 'custom', from: x.fyStart, to: U.addDays(U.addMonths(x.fyStart, 12), -1), by: 'month', class: x.classId })}">Budget vs. actuals</a><button class="btn ghost small" data-copy="${esc(x.id)}">Copy</button><button class="btn ghost small" data-del="${esc(x.id)}">Delete</button></td></tr>`; }).join('')}</tbody></table>`
+        <td class="actions-cell"><a class="btn ghost small" href="#/budget/${esc(x.id)}">Edit</a><a class="btn ghost small" href="#/report/bva?${UI.qs({ budget: x.id, range: 'custom', from: x.fyStart, to: U.addDays(U.addMonths(x.fyStart, 12), -1), class: x.classId })}">Budget vs. actuals</a><button class="btn ghost small" data-ren="${esc(x.id)}">Rename</button><button class="btn ghost small" data-copy="${esc(x.id)}">Copy</button><button class="btn ghost small" data-del="${esc(x.id)}">Delete</button></td></tr>`; }).join('')}</tbody></table>`
       : UI.empty('A budget sets a monthly target for each income and expense account. Start from zero, from last year’s actual results, or from another budget.', '<button class="btn primary" id="bd-new2">Create your first budget</button>'),
     'Compare plans with results in <a href="#/report/bva">Budget vs. Actuals</a>.');
     const nw = (copyOf) => newBudget(copyOf).then((x) => { if (x) UI.go('#/budget/' + x.id); });
     el.querySelector('#bd-new').addEventListener('click', () => nw());
     const n2 = el.querySelector('#bd-new2'); if (n2) n2.addEventListener('click', () => nw());
     el.querySelectorAll('[data-copy]').forEach((x) => x.addEventListener('click', () => nw(x.dataset.copy)));
+    el.querySelectorAll('[data-ren]').forEach((x) => x.addEventListener('click', () => {
+      const bud = b.budgets.find((y) => y.id === x.dataset.ren);
+      UI.prompt('Rename budget', 'Name', bud.name, { ok: 'Rename' }).then((n) => n && b.saveBudget(Object.assign({}, bud, { name: n })).then(() => { UI.toast('Budget renamed.'); UI.render(); }, UI.error));
+    }));
     el.querySelectorAll('[data-del]').forEach((x) => x.addEventListener('click', () => {
       const bud = b.budgets.find((y) => y.id === x.dataset.del);
       UI.confirm('Delete budget', `<p>Delete the budget “${esc(bud.name)}”? Your transactions are not affected.</p>`, { danger: true, ok: 'Delete budget' }).then((ok) => ok && b.deleteBudget(bud.id).then(() => { UI.toast('Budget deleted.'); UI.render(); }));
@@ -24801,105 +25141,222 @@ ${modern ? `          <span class="sb-rtitle" aria-hidden="true">${esc(title)}</
     }).catch((e) => { UI.error(e); return null; });
   }
 
+  /* The budget editor (1.93): one working copy of the amounts, shown by month, quarter, single month, 6 months or full year. */
+  const BE = OB.budget;
+  const MODES = [['months', 'Month by month'], ['quarters', 'Quarter'], ['single', 'Single month'], ['half', '6 months'], ['year', 'Full year']];
+  const MODE_HINT = {
+    months: 'Type an amount for each month. A yearly amount typed in <strong>Total</strong> spreads evenly over the months.',
+    quarters: 'Type one amount per quarter. It is split evenly over its 3 months, so the quarter total stays exactly what you typed.',
+    single: 'Only the month you pick changes. The other months stay as they are, which is zero in a blank budget.',
+    half: 'Type one amount for the 6 months. It is split evenly over them. The other 6 months do not change.',
+    year: 'Type one amount for the year. It is divided over the months with the split you choose.'
+  };
+  const SPLITS = [['12', 'Evenly by 12 months'], ['q', 'By 4 quarters'], ['m', 'Custom % per month']];
+  const readPct = (v) => { v = String(v).trim().replace(/%$/, ''); return v === '' ? 0 : /^[-+]?\d*\.?\d+$/.test(v) && +v >= -100 && +v <= 10000 ? +v : NaN; };
+
   routes.budget = (el, r) => {
     const b = UI.book, bud = b.budgets.find((x) => x.id === r.id && !x.deleted);
     if (!b.feature('budgets')) return budgetsOff(el);
     if (!bud) { el.innerHTML = UI.page('Budget not found', '', UI.empty('This budget does not exist.', '<a class="btn" href="#/budgets">Back to budgets</a>')); return; }
-    const months = Array.from({ length: 12 }, (_, k) => U.addMonths(bud.fyStart, k));
-    const rows = [];
-    PL_GROUPS.forEach(([type, label]) => {
-      const accs = b.sortedAccounts((a) => a.type === type && (a.active || bud.amounts[a.id]));
-      if (accs.length) rows.push({ group: type, label, accs });
-    });
-    const val = (id, k) => bud.amounts[id] ? bud.amounts[id][k] : 0;
-    const inp = (id, k) => { const v = val(id, k); return `<input class="money bd-in" inputmode="decimal" data-acc="${esc(id)}" data-m="${k}" value="${v ? U.fmtInput(v) : ''}" placeholder="0" aria-label="${esc(b.accountLabel(id))} ${esc(U.monthLabel(months[k]))}">`; };
+    const months = BE.range(0, 11).map((k) => U.addMonths(bud.fyStart, k)), lab = (k) => U.monthLabel(months[k]), short = (k) => lab(k).slice(0, 3);
+    const accs = BE.accounts(b, bud.amounts), rows = PL_GROUPS.map(([type, label]) => ({ group: type, label, accs: accs.filter((a) => a.type === type) })).filter((g) => g.accs.length);
+    const work = {}; accs.forEach((a) => { work[a.id] = (bud.amounts[a.id] || new Array(12).fill(0)).slice(); });
+    const view = Object.assign({ mode: 'months', month: 0, half: 0 }, OB.prefs.get('budgetEntry') || {}), splitKey = 'budgetSplit:' + bud.id;
+    const split = Object.assign(BE.newSplit(), OB.prefs.get(splitKey) || {}), undo = [];
+    const sumOf = (id, ms) => ms.reduce((t, k) => t + work[id][k], 0);
+    const cents = (x) => { try { return U.toCents(x || 0); } catch (e) { return NaN; } };
+    const columns = () => {
+      const all = BE.range(0, 11), q = (i) => BE.range(i * 3, i * 3 + 2), m = view.mode;
+      const cols = m === 'months' ? all.map((k) => ({ label: lab(k), months: [k], edit: true })) : m === 'quarters' ? [0, 1, 2, 3].map((i) => ({ label: 'Q' + (i + 1), sub: short(i * 3) + ' – ' + short(i * 3 + 2), months: q(i), edit: true }))
+        : m === 'single' ? [{ label: lab(view.month), months: [view.month], edit: true }] : m === 'half' ? [{ label: view.half ? 'H2' : 'H1', sub: short(view.half * 6) + ' – ' + short(view.half * 6 + 5), months: BE.range(view.half * 6, view.half * 6 + 5), edit: true }]
+        : [{ label: 'Full year', months: all, edit: true, split: true }].concat([0, 1, 2, 3].map((i) => ({ label: 'Q' + (i + 1), sub: short(i * 3) + ' – ' + short(i * 3 + 2), months: q(i) })));
+      return m === 'year' ? cols : cols.concat([{ label: 'Total', months: all, edit: m === 'months', total: true }]);
+    };
+    const seg = (name, list, cur) => `<div class="sb-seg" role="radiogroup" aria-label="${name}">${list.map(([k, l]) => `<button type="button" role="radio" aria-checked="${String(k) === String(cur)}" data-bd-${name}="${k}">${esc(l)}</button>`).join('')}</div>`;
+    const monthOpts = (cur) => months.map((_, k) => `<option value="${k}"${k === cur ? ' selected' : ''}>${esc(lab(k))}</option>`).join('');
+    let cols = columns();
+
     el.innerHTML = `<div class="page fill bd-page">
       <div class="page-head"><div><a href="#/budgets" class="back">Budgets</a><h1>${esc(bud.name)}</h1><p class="sub">${esc(fyLabel(b, bud.fyStart))}${bud.classId ? ' · Class: ' + esc(b.classFullName(bud.classId)) : ''} · amounts in each account’s normal direction (income and expenses both positive)</p></div>
-        <div class="actions"><button type="button" class="btn" id="bd-tools" aria-haspopup="menu" data-key="j,d">Adjust…</button><a class="btn" href="#/report/bva?${UI.qs({ budget: bud.id, range: 'custom', from: bud.fyStart, to: U.addDays(U.addMonths(bud.fyStart, 12), -1), by: 'month', class: bud.classId })}">Budget vs. actuals</a>
+        <div class="actions"><button type="button" class="btn" id="bd-undo" disabled>Undo</button><button type="button" class="btn" id="bd-copym">Copy month…</button><button type="button" class="btn" id="bd-tools" data-key="j,d">Adjust…</button>
+          <div class="menu-wrap"><button type="button" class="btn" id="bd-csv" aria-haspopup="menu" aria-expanded="false">CSV ▾</button><div class="menu" role="menu" hidden><button type="button" role="menuitem" data-csv="import">Import CSV…</button><button type="button" role="menuitem" data-csv="template">Download template</button><button type="button" role="menuitem" data-csv="export">Export this budget</button></div></div>
+          <a class="btn" href="#/report/bva?${UI.qs({ budget: bud.id, range: 'custom', from: bud.fyStart, to: U.addDays(U.addMonths(bud.fyStart, 12), -1), class: bud.classId })}">Budget vs. actuals</a>
           <button type="button" class="btn" data-act="close" data-key="l,o">Close</button><button type="button" class="btn primary" id="bd-save" data-key="s">Save</button><span class="form-status" aria-live="off"></span></div></div>
-      <p class="muted small no-print">A yearly amount typed in <strong>Total</strong> spreads evenly over the months.</p>
-      <form id="bd-form" class="scroll-area table-wrap" autocomplete="off"><table class="data bd-grid"><thead><tr><th class="bd-acc">Account</th>${months.map((mm) => `<th class="num">${esc(U.monthLabel(mm))}</th>`).join('')}<th class="num">Total</th><th><span class="sr-only">Row actions</span></th></tr></thead><tbody>
-        ${rows.map((g) => `<tr class="group"><td colspan="15">${esc(g.label)}</td></tr>` + g.accs.map((a) => `<tr data-row="${esc(a.id)}" data-type="${g.group}"><td class="bd-acc">${esc(b.accountLabel(a.id))}</td>${months.map((_, k) => `<td class="num">${inp(a.id, k)}</td>`).join('')}
-          <td class="num"><input class="money bd-tot" inputmode="decimal" data-tot="${esc(a.id)}" aria-label="${esc(b.accountLabel(a.id))} total for the year"></td>
+      <div class="bd-entry no-print" id="bd-entry"></div>
+      <form id="bd-form" class="scroll-area table-wrap" autocomplete="off"></form></div>`;
+    const form = el.querySelector('#bd-form'), entry = el.querySelector('#bd-entry');
+
+    const drawEntry = () => {
+      entry.innerHTML = `<div class="bva-row"><span class="bva-l">Enter by</span>${seg('mode', MODES, view.mode)}${view.mode === 'single' ? `<select id="bd-month" aria-label="Month to enter">${monthOpts(view.month)}</select>` : ''}${view.mode === 'half' ? seg('half', [[0, `H1 (${short(0)} – ${short(5)})`], [1, `H2 (${short(6)} – ${short(11)})`]], view.half) : ''}</div>
+        ${view.mode !== 'year' ? '' : `<div class="bva-row"><span class="bva-l">Split</span>${seg('split', SPLITS, split.type)}<button type="button" class="btn small" id="bd-resplit">Apply split to all accounts</button></div>
+          ${split.type === '12' ? '' : `<div class="bva-row bd-pcts">${split[split.type].map((v, i) => `<label><span>${split.type === 'q' ? 'Q' + (i + 1) : esc(short(i))} %</span><input inputmode="decimal" data-pct="${i}" value="${v}"></label>`).join('')}<span id="bd-pcttot" aria-live="polite"></span></div>`}`}
+        <p class="muted small">${MODE_HINT[view.mode]}${view.mode === 'year' ? ' A new split applies to amounts you type from now on; “Apply split to all accounts” divides the existing totals again.' : ''}</p>`;
+      pctState();
+    };
+    const pctState = () => {
+      const bad = view.mode === 'year' && (!BE.splitOk(split) || !!entry.querySelector('[data-pct].invalid')), t = entry.querySelector('#bd-pcttot');
+      if (t) { t.textContent = `Total ${BE.splitTotal(split)}%` + (bad ? '. It must be exactly 100% before you can enter amounts.' : ''); t.className = bad ? 'warn-text' : 'muted'; }
+      const rs = entry.querySelector('#bd-resplit'); if (rs) rs.disabled = bad;
+      if (view.mode === 'year') form.querySelectorAll('.bd-in').forEach((x) => { x.disabled = bad; });
+    };
+    const drawGrid = () => {
+      cols = columns();
+      const blank = cols.map((c, i) => `<td class="num" data-c="${i}"></td>`).join('');
+      form.innerHTML = `<table class="data bd-grid${view.mode === 'months' ? '' : ' bd-few'}"><thead><tr><th class="bd-acc">Account</th>${cols.map((c) => `<th class="num">${esc(c.label)}${c.sub ? `<small>${esc(c.sub)}</small>` : ''}</th>`).join('')}<th><span class="sr-only">Row actions</span></th></tr></thead><tbody>
+        ${rows.map((g) => `<tr class="group"><td colspan="${cols.length + 2}">${esc(g.label)}</td></tr>` + g.accs.map((a) => `<tr data-row="${esc(a.id)}" data-type="${g.group}"><td class="bd-acc">${esc(b.accountLabel(a.id))}</td>${cols.map((c, i) => c.edit
+          ? `<td class="num"><input class="money bd-in${c.total ? ' bd-tot' : ''}" inputmode="decimal" data-c="${i}" placeholder="0" aria-label="${esc(b.accountLabel(a.id))} ${esc(c.total ? 'total for the year' : c.label)}"></td>` : `<td class="num" data-c="${i}"></td>`).join('')}
           <td class="rm"><div class="menu-wrap"><button type="button" class="btn ghost small icon" data-rowmenu aria-haspopup="menu" aria-label="Row actions for ${esc(a.name)}">⋯</button><div class="menu" role="menu" hidden>
             <button type="button" role="menuitem" data-ra="across">Copy first month across</button><button type="button" role="menuitem" data-ra="spread">Spread total evenly</button><button type="button" role="menuitem" data-ra="clear">Clear row</button></div></div></td></tr>`).join('') +
-          `<tr class="subtotal" data-sub="${g.group}"><td class="bd-acc">Total ${esc(g.label)}</td>${months.map((_, k) => `<td class="num" data-sm="${k}"></td>`).join('')}<td class="num" data-sm="t"></td><td></td></tr>`).join('')}
-        <tr class="grand" data-net><td class="bd-acc">Net income</td>${months.map((_, k) => `<td class="num" data-nm="${k}"></td>`).join('')}<td class="num" data-nm="t"></td><td></td></tr>
-      </tbody></table></form></div>`;
-    const form = el.querySelector('#bd-form');
-    const cents = (x) => { try { return U.toCents(x || 0); } catch (e) { return NaN; } };
-    const rowVals = (tr) => [...tr.querySelectorAll('.bd-in')].map((x) => cents(x.value) || 0);
-    const recalc = () => {
-      const sums = {}; PL_GROUPS.forEach(([t]) => { sums[t] = new Array(13).fill(0); });
-      form.querySelectorAll('tr[data-row]').forEach((tr) => {
-        const v = rowVals(tr), tot = U.sum(v);
-        const ti = tr.querySelector('.bd-tot'); if (document.activeElement !== ti) ti.value = tot ? U.fmtInput(tot) : '';
-        v.forEach((c, k) => { sums[tr.dataset.type][k] += c; }); sums[tr.dataset.type][12] += tot;
-      });
-      PL_GROUPS.forEach(([t]) => { const sub = form.querySelector(`[data-sub="${t}"]`); if (sub) sub.querySelectorAll('[data-sm]').forEach((td) => { td.innerHTML = UI.money(sums[t][td.dataset.sm === 't' ? 12 : +td.dataset.sm]); }); });
-      form.querySelectorAll('[data-nm]').forEach((td) => { const k = td.dataset.nm === 't' ? 12 : +td.dataset.nm; td.innerHTML = UI.money(sums.income[k] - sums.cogs[k] - sums.expense[k] + sums.oi[k] - sums.oe[k], { strong: true }); });
+          `<tr class="subtotal" data-sub="${g.group}"><td class="bd-acc">Total ${esc(g.label)}</td>${blank}<td></td></tr>`).join('')}
+        <tr class="grand" data-net><td class="bd-acc">Net income</td>${blank}<td></td></tr>
+      </tbody></table>`;
+      recalc();
     };
-    const spread = (tr, total) => {
-      const ins = [...tr.querySelectorAll('.bd-in')];
-      const base = Math.trunc(total / 12), rem = total - base * 12;
-      ins.forEach((x, k) => { const c = base + (k === 11 ? rem : 0); x.value = c ? U.fmtInput(c) : ''; });
+    /** Totals and every box except the one being typed in. */
+    const recalc = () => {
+      const sums = {}; PL_GROUPS.forEach(([t]) => { sums[t] = cols.map(() => 0); });
+      form.querySelectorAll('tr[data-row]').forEach((tr) => {
+        const vals = cols.map((c) => sumOf(tr.dataset.row, c.months));
+        vals.forEach((v, i) => { sums[tr.dataset.type][i] += v; });
+        tr.querySelectorAll('[data-c]').forEach((x) => { const v = vals[+x.dataset.c]; if (x.tagName !== 'INPUT') x.innerHTML = UI.money(v); else if (x !== document.activeElement && !x.classList.contains('invalid')) x.value = v ? U.fmtInput(v) : ''; });
+      });
+      PL_GROUPS.forEach(([t]) => { form.querySelectorAll(`[data-sub="${t}"] [data-c]`).forEach((td) => { td.innerHTML = UI.money(sums[t][+td.dataset.c]); }); });
+      form.querySelectorAll('[data-net] [data-c]').forEach((td) => { const k = +td.dataset.c; td.innerHTML = UI.money(sums.income[k] - sums.cogs[k] - sums.expense[k] + sums.oi[k] - sums.oe[k], { strong: true }); });
+      el.querySelector('#bd-undo').disabled = !undo.length;
+    };
+    const remember = () => { const s = JSON.stringify(work); if (undo[undo.length - 1] !== s) undo.push(s); if (undo.length > 50) undo.shift(); };
+    /** One change to the working copy: undoable, redrawn, and the unsaved mark kept right. */
+    const change = (fn) => { remember(); fn(); form.querySelectorAll('.invalid').forEach((x) => x.classList.remove('invalid')); recalc(); tracker.refresh(); };
+    const write = (x) => {
+      const id = x.closest('tr').dataset.row, c = cols[+x.dataset.c], v = cents(x.value);
+      x.classList.toggle('invalid', isNaN(v)); if (isNaN(v)) return false;
+      if (v !== sumOf(id, c.months)) { remember(); work[id] = BE.spread(work[id], c.months, v, c.split ? split : null); }
+      return true;
     };
     form.addEventListener('change', (e) => {
-      const t = e.target;
-      if (t.classList.contains('bd-in')) { const c = cents(t.value); if (isNaN(c)) { t.classList.add('invalid'); return; } t.classList.remove('invalid'); t.value = c ? U.fmtInput(c) : ''; }
-      if (t.classList.contains('bd-tot')) { const c = cents(t.value); if (isNaN(c)) { t.classList.add('invalid'); return; } t.classList.remove('invalid'); spread(t.closest('tr'), c); }
+      const t = e.target; if (!t.classList.contains('bd-in')) return;
+      if (write(t)) { const v = sumOf(t.closest('tr').dataset.row, cols[+t.dataset.c].months); t.value = v ? U.fmtInput(v) : ''; }
       recalc();
     });
-    form.addEventListener('input', (e) => { if (e.target.classList.contains('bd-in')) recalc(); });
     form.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || !e.target.matches('input')) return;
       e.preventDefault();
-      const all = [...form.querySelectorAll('input')]; const i = all.indexOf(e.target);
       e.target.dispatchEvent(new Event('change', { bubbles: true }));
-      const tr = e.target.closest('tr'), next = tr.nextElementSibling && tr.nextElementSibling.dataset.row !== undefined ? tr.nextElementSibling : null;
-      const col = [...tr.querySelectorAll('input')].indexOf(e.target);
-      const target = e.shiftKey ? all[i - 1] : next ? next.querySelectorAll('input')[col] : all[i + 1];
+      const col = [...form.querySelectorAll(`input[data-c="${e.target.dataset.c}"]`)], i = col.indexOf(e.target), all = [...form.querySelectorAll('input')];
+      const target = col[i + (e.shiftKey ? -1 : 1)] || (e.shiftKey ? null : all[all.indexOf(e.target) + 1]);
       if (target) { target.focus(); target.select(); }
     });
+    form.addEventListener('submit', (e) => e.preventDefault());
     form.addEventListener('click', (e) => {
       const rm = e.target.closest('[data-rowmenu]');
       if (rm) { const m = rm.nextElementSibling, open = m.hidden; document.querySelectorAll('.bd-grid .menu').forEach((x) => { x.hidden = true; }); m.hidden = !open; if (open) m.querySelector('button').focus(); return; }
       const ra = e.target.closest('[data-ra]');
       if (ra) {
-        const tr = ra.closest('tr'), ins = [...tr.querySelectorAll('.bd-in')];
-        if (ra.dataset.ra === 'across') ins.forEach((x) => { x.value = ins[0].value; });
-        if (ra.dataset.ra === 'spread') spread(tr, U.sum(rowVals(tr)));
-        if (ra.dataset.ra === 'clear') ins.forEach((x) => { x.value = ''; });
-        ra.closest('.menu').hidden = true; recalc(); form.dispatchEvent(new Event('input'));
+        const id = ra.closest('tr').dataset.row, a = ra.dataset.ra;
+        ra.closest('.menu').hidden = true;
+        change(() => { work[id] = a === 'across' ? new Array(12).fill(work[id][0]) : a === 'spread' ? BE.spread(null, BE.range(0, 11), U.sum(work[id])) : new Array(12).fill(0); });
       }
     });
-    const gather = () => { const amounts = {}; form.querySelectorAll('tr[data-row]').forEach((tr) => { amounts[tr.dataset.row] = rowVals(tr); }); return amounts; };
+    const hasInvalid = () => { const x = form.querySelector('.invalid'); if (x) { UI.toast('Fix the highlighted amounts first.', 'error'); x.focus(); } return !!x; };
+    const keep = () => OB.prefs.set('budgetEntry', view);
+    entry.addEventListener('click', (e) => {
+      const x = e.target.closest('button'); if (!x) return; const d = x.dataset;
+      if (x.id === 'bd-resplit') { change(() => { Object.keys(work).forEach((id) => { work[id] = BE.spread(work[id], BE.range(0, 11), U.sum(work[id]), split); }); }); return UI.toast('Year totals divided again with this split.'); }
+      if (hasInvalid()) return;
+      if (d.bdMode) view.mode = d.bdMode; else if (d.bdHalf) view.half = +d.bdHalf; else if (d.bdSplit) { split.type = d.bdSplit; OB.prefs.set(splitKey, split); } else return;
+      keep(); drawGrid(); drawEntry();
+      const again = entry.querySelector('[aria-checked=true]' + (d.bdMode ? '[data-bd-mode]' : d.bdHalf ? '[data-bd-half]' : '[data-bd-split]')); if (again) again.focus();
+    });
+    entry.addEventListener('change', (e) => { if (e.target.id === 'bd-month') { if (hasInvalid()) { e.target.value = view.month; return; } view.month = +e.target.value; keep(); drawGrid(); } });
+    entry.addEventListener('input', (e) => {
+      const x = e.target; if (x.dataset.pct === undefined) return;
+      const v = x.value.trim().replace(/%$/, ''), ok = /^(\d+\.?\d*|\.\d+)$/.test(v); x.classList.toggle('invalid', !ok);
+      if (ok) { split[split.type][+x.dataset.pct] = +v; if (BE.splitOk(split)) OB.prefs.set(splitKey, split); }
+      pctState();
+    });
+
     const save = () => {
       if (form.querySelector('.invalid')) { UI.setStatus('failed', 'Fix the highlighted amounts.'); return Promise.resolve(false); }
-      return b.saveBudget(Object.assign({}, bud, { amounts: gather() }));
+      return b.saveBudget(Object.assign({}, b.budgets.find((x) => x.id === bud.id), { amounts: U.clone(work) }));
     };
-    const submit = () => UI.runSave(el.querySelector('#bd-save'), save, 'Budget saved').then((ok) => { if (ok) tracker.reset(); return ok; });
-    const tracker = UI.trackForm(form, { snapshot: () => JSON.stringify(gather()), save: submit });
+    const submit = () => {
+      const f = document.activeElement; if (f && form.contains(f) && f.classList.contains('bd-in')) write(f);   // Ctrl+S while still in a box
+      return UI.runSave(el.querySelector('#bd-save'), save, 'Budget saved').then((ok) => { if (ok) tracker.reset(); return ok; });
+    };
+    const typing = () => { const f = document.activeElement; return f && form.contains(f) && f.classList.contains('bd-in') && cents(f.value) !== sumOf(f.closest('tr').dataset.row, cols[+f.dataset.c].months) ? f.value : ''; };
+    drawGrid(); drawEntry();
+    const tracker = UI.trackForm(form, { snapshot: () => JSON.stringify(work) + typing(), save: submit });
     el.querySelector('#bd-save').addEventListener('click', submit);
     el.querySelector('[data-act="close"]').addEventListener('click', () => UI.go('#/budgets'));
-    el.querySelector('#bd-tools').addEventListener('click', () => UI.modal({
+    el.querySelector('#bd-undo').addEventListener('click', () => { const s = undo.pop(); if (!s) return; Object.assign(work, JSON.parse(s)); form.querySelectorAll('.invalid').forEach((x) => x.classList.remove('invalid')); recalc(); tracker.refresh(); });
+
+    /* ---------- tools ---------- */
+    const scope = `<label class="field"><span>Accounts</span><select id="bt-scope"><option value="all">All accounts</option>${rows.map((g) => `<option value="${g.group}">${esc(g.label)} only</option>`).join('')}</select></label>`;
+    const inScope = (v) => accs.filter((a) => v === 'all' || a.type === v).map((a) => a.id);
+    const pctErr = () => { UI.toast('Enter a % of -100 or more, such as 5 or -5.', 'error'); return false; };
+    el.querySelector('#bd-copym').addEventListener('click', () => { if (hasInvalid()) return; UI.modal({
+      title: 'Copy a month forward',
+      html: `<div class="form-grid"><label class="field"><span>Copy this month</span><select id="bt-from">${monthOpts(view.mode === 'single' ? Math.min(view.month, 10) : 0)}</select></label><label class="field"><span>To every month after it, through</span><select id="bt-to">${monthOpts(11)}</select></label>${scope}
+        <label class="field"><span>Change by (%)</span><input id="bt-pct" inputmode="decimal" value="0"></label></div>
+        <label class="check"><input type="checkbox" id="bt-comp"> Apply the % again each month (each month grows from the one before)</label><label class="check"><input type="checkbox" id="bt-round" checked> Round changed amounts to whole dollars</label>`,
+      actions: [{ label: 'Cancel', value: null }, { label: 'Copy', primary: true, collect: (m) => {
+        const v = { from: +m.querySelector('#bt-from').value, to: +m.querySelector('#bt-to').value, pct: readPct(m.querySelector('#bt-pct').value), compound: m.querySelector('#bt-comp').checked, whole: m.querySelector('#bt-round').checked, w: m.querySelector('#bt-scope').value };
+        if (v.to <= v.from) { UI.toast('The last month must be after the month you copy.', 'error'); return false; }
+        return isNaN(v.pct) ? pctErr() : v;
+      } }]
+    }).then((v) => { if (!v) return; change(() => inScope(v.w).forEach((id) => { work[id] = BE.copyForward(work[id], v.from, v.to, v); })); UI.toast(`${lab(v.from)} copied through ${lab(v.to)}.`); }); });
+    el.querySelector('#bd-tools').addEventListener('click', () => { if (hasInvalid()) return; UI.modal({
       title: 'Adjust budget',
-      html: `<label class="field"><span>Change every amount by (%)</span><input id="adj-pct" inputmode="decimal" value="5"></label><label class="check"><input type="checkbox" id="adj-round" checked> Round to whole dollars</label>
-        <fieldset class="cz-types"><legend>Apply to</legend><label class="check"><input type="radio" name="adj-w" value="all" checked> All accounts</label><label class="check"><input type="radio" name="adj-w" value="income"> Income accounts only</label><label class="check"><input type="radio" name="adj-w" value="exp"> Expense accounts only</label></fieldset>`,
-      actions: [{ label: 'Cancel', value: null }, { label: 'Apply', primary: true, collect: (m) => ({ pct: parseFloat(m.querySelector('#adj-pct').value) || 0, round: m.querySelector('#adj-round').checked, w: m.querySelector('[name="adj-w"]:checked').value }) }]
-    }).then((v) => {
-      if (!v) return;
-      form.querySelectorAll('tr[data-row]').forEach((tr) => {
-        const inc = tr.dataset.type === 'income' || tr.dataset.type === 'oi';
-        if ((v.w === 'income' && !inc) || (v.w === 'exp' && inc)) return;
-        tr.querySelectorAll('.bd-in').forEach((x) => { let c = cents(x.value) || 0; c = c * (1 + v.pct / 100); c = v.round ? Math.round(c / 100) * 100 : Math.round(c); x.value = c ? U.fmtInput(c) : ''; });
+      html: `<div class="form-grid"><label class="field"><span>Change every amount by (%)</span><input id="adj-pct" inputmode="decimal" value="5"></label>${scope}<label class="field"><span>From</span><select id="bt-from">${monthOpts(0)}</select></label><label class="field"><span>Through</span><select id="bt-to">${monthOpts(11)}</select></label></div>
+        <label class="check"><input type="checkbox" id="adj-round" checked> Round to whole dollars</label>`,
+      actions: [{ label: 'Cancel', value: null }, { label: 'Apply', primary: true, collect: (m) => {
+        const v = { pct: readPct(m.querySelector('#adj-pct').value), round: m.querySelector('#adj-round').checked, w: m.querySelector('#bt-scope').value, from: +m.querySelector('#bt-from').value, to: +m.querySelector('#bt-to').value };
+        if (v.to < v.from) { UI.toast('The last month must not be before the first.', 'error'); return false; }
+        return isNaN(v.pct) ? pctErr() : v;
+      } }]
+    }).then((v) => { if (v) change(() => inScope(v.w).forEach((id) => { work[id] = work[id].map((c, k) => k >= v.from && k <= v.to ? BE.change(c, v.pct, v.round) : c); })); }); });
+
+    const csvBtn = el.querySelector('#bd-csv'), csvMenu = csvBtn.nextElementSibling;
+    csvBtn.addEventListener('click', (e) => { e.stopPropagation(); csvMenu.hidden = !csvMenu.hidden; csvBtn.setAttribute('aria-expanded', String(!csvMenu.hidden)); if (!csvMenu.hidden) csvMenu.querySelector('button').focus(); });
+    csvMenu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); csvMenu.hidden = true; csvBtn.setAttribute('aria-expanded', 'false'); csvBtn.focus(); } });
+    csvMenu.addEventListener('click', (e) => {
+      const x = e.target.closest('[data-csv]'); if (!x) return; csvMenu.hidden = true; csvBtn.setAttribute('aria-expanded', 'false');
+      const file = (name, data) => { const f = U.safeFileName(name) + '.csv'; U.download(f, '\uFEFF' + U.toCSV(BE.csvRows(b, bud.fyStart, data)), 'text/csv;charset=utf-8'); UI.toast('Exported ' + f); };
+      if (x.dataset.csv === 'template') return file(b.company.name + '_Budget_template');
+      if (x.dataset.csv === 'export') return hasInvalid() ? null : file(b.company.name + '_' + bud.name, work);
+      if (!hasInvalid()) importCsv();
+    });
+    const importCsv = () => {
+      let res = null;
+      return UI.modal({
+        title: 'Import budget from CSV', wide: true,
+        html: `<p class="muted">Columns can be Jan to Dec, Q1 to Q4, or one column named Annual. Blank cells leave the budget as it is. From Excel, save the sheet as CSV first. Nothing is saved until you press Save on the budget.</p>
+          <label class="field"><span>CSV file</span><input type="file" id="bi-file" accept=".csv,.txt,text/csv"></label><label class="field"><span>Or paste the rows, with headings</span><textarea id="bi-text" rows="5"></textarea></label><div id="bi-res" aria-live="polite"></div>`,
+        actions: [{ label: 'Cancel', value: null }, { label: 'Import', primary: true, collect: () => { if (res && res.rows.length && !res.errors.length) return res; UI.toast('Choose a file that reads without errors first.', 'error'); return false; } }],
+        onMount: (m) => {
+          const list = (x) => `<ul>${x.slice(0, 12).map((t) => `<li>${esc(t)}</li>`).join('')}${x.length > 12 ? `<li>and ${x.length - 12} more</li>` : ''}</ul>`;
+          const read = (text) => {
+            res = text.trim() ? BE.readCsv(text, b, bud.fyStart) : null;
+            if (res && res.kind === 'year' && !BE.splitOk(split)) res.errors.push('The full-year split does not total 100%. Fix it first.');
+            m.querySelector('#bi-res').innerHTML = !res ? '' : `<p><strong>${res.rows.length} ${res.rows.length === 1 ? 'account' : 'accounts'}</strong> with amounts${res.kind ? ' by ' + res.kind : ''}.</p>` + (res.errors.length ? `<p class="warn-text">Fix these, then try again:</p>${list(res.errors)}` : '') + (res.unknown.length ? `<p>Not income or expense accounts in this company, so they will be skipped:</p>${list(res.unknown)}` : '');
+          };
+          m.querySelector('#bi-text').addEventListener('input', (e) => read(e.target.value));
+          m.querySelector('#bi-file').addEventListener('change', (e) => {
+            const f = e.target.files[0]; if (!f) return;
+            if (/\.xls[xmb]?$/i.test(f.name)) return UI.toast('This is an Excel file. Save it as CSV in Excel first.', 'error');
+            f.text().then((t) => { m.querySelector('#bi-text').value = t; read(t); });
+          });
+        }
+      }).then((v) => {
+        if (!v) return;
+        const off = v.rows.filter((x) => !work[x.id]);   // an inactive account the file names
+        change(() => v.rows.forEach((x) => { if (work[x.id]) x.cells.forEach((c) => { work[x.id] = BE.spread(work[x.id], c.months, c.cents, split); }); }));
+        UI.toast(`${v.rows.length - off.length} ${v.rows.length - off.length === 1 ? 'account' : 'accounts'} imported. Press Save to keep them.` + (off.length ? ` Skipped ${off.length} inactive.` : ''));
       });
-      recalc(); tracker.refresh();
-    }));
-    recalc();
+    };
   };
 
-  document.addEventListener('click', (e) => { if (!e.target.closest || !e.target.closest('.bd-grid .menu-wrap')) document.querySelectorAll('.bd-grid .menu').forEach((x) => { x.hidden = true; }); });
+  document.addEventListener('click', (e) => { if (!e.target.closest || !e.target.closest('.bd-grid .menu-wrap')) document.querySelectorAll('.bd-grid .menu').forEach((x) => { x.hidden = true; }); if (!e.target.closest || !e.target.closest('.bd-page .actions .menu-wrap')) document.querySelectorAll('.bd-page .actions .menu').forEach((x) => { x.hidden = true; }); });
 
   /* =============== 1099 setup =============== */
   routes['1099'] = (el) => {

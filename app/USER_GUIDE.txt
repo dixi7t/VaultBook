@@ -1158,6 +1158,27 @@ TOTAL BY, SORT BY AND CUSTOMIZE REPORT (every report; 1.76)
 - Transactions, account registers, Customers and Vendors have Total By and
   Sort By above the list.
 
+BUDGETS AND BUDGET VS. ACTUALS
+Enter: open Budgets, make a new budget (blank, from last year's actuals, or a
+copy) and press Edit.
+- Enter by: Month by month, Quarter, Single month, 6 months or Full year. A
+  quarter or 6-month amount is split evenly over its months. A full-year
+  amount is split evenly, by 4 quarter percentages or by your own month
+  percentages, which must add to 100%.
+- Copy month copies one month to later months, with a % change if you want.
+  Adjust changes amounts by a %. Undo takes back the last change.
+- CSV: download the template, fill it in and import it, or export the budget.
+  Check the amounts, then press Save. Nothing is saved before that.
+Compare: open Reports -> Budget vs. Actuals.
+- Pick the period of the budget year: a month, a quarter, H1, H2, 6 months,
+  full year, YTD (year to date) or custom dates.
+- View: Summary and charts, Every account, or Monthly breakdown.
+- Difference $ is actual minus budget. Difference % is that amount divided by
+  the budget; with no budget it says "No budget".
+- Green helps profit and red hurts it: income over budget is green, a cost
+  over budget is red. Set the limit for the Favorable / Unfavorable flag.
+- Print makes the report PDF. The charts are on screen only.
+
 REPORT RECONCILIATION (Reports -> For my accountant)
 One page that proves the trial balance, balance sheet, profit and loss, cash
 flow and A/R and A/P aging all tie to the posted ledger for a period.

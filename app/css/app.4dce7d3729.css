@@ -2115,6 +2115,50 @@ article.report.cz-nored .amt.neg, article.report.cz-nored .neg-red { color: inhe
 .cz-f select { min-width: 8.5rem; }
 .cz-listbar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; margin-left: auto; }
 
+/* ---------- Budget entry and Budget vs. Actuals (1.93) — js/ui-planning.js, js/ui-bva.js ---------- */
+.bva-bar { flex: 1 0 100%; display: grid; gap: 6px; }
+.bva-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.bva-row > span { font-size: var(--fs-footnote); }
+.bva-l { font-weight: 600; white-space: nowrap; }
+.bva-row .sb-seg { flex-wrap: wrap; row-gap: 3px; }
+.bva-row select, .bva-row input { height: 28px; padding-top: 0; padding-bottom: 0; font-size: var(--fs-footnote); width: auto; max-width: 100%; }
+.bva-row select { padding-right: 1.7rem; }
+.bva-in { display: inline-flex; align-items: center; gap: 6px; }
+.bva-in > span { font-size: var(--fs-footnote); font-weight: 600; white-space: nowrap; }
+#bva-lim { width: 5.5rem; text-align: right; }
+#bva-line { max-width: 20rem; }
+.bva-note { font-size: var(--fs-footnote); background: var(--warning-soft); border: 1px solid var(--warning-line); border-radius: var(--radius-s); padding: .35rem .7rem; margin: 0 0 .5rem; }
+.bva-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .6rem; margin: .4rem 0 .8rem; font-family: var(--ui); }
+.bva-tile { border: 1px solid var(--line); border-radius: var(--radius); padding: .55rem .75rem; background: var(--surface); }
+.bva-tile span { display: block; font-size: 12px; color: var(--text-3); }
+.bva-tile b { display: block; font-size: 1.25rem; line-height: 1.35; letter-spacing: -.02em; }
+.bva-tile em { font-style: normal; font-size: 12px; font-weight: 600; display: block; }
+.bva-tile .c-good { color: var(--success); } .bva-tile .c-bad { color: var(--danger); }
+.bva-charts { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: .6rem; margin: 0 0 1rem; font-family: var(--ui); }
+.bva-charts.one { grid-template-columns: 1fr; max-width: 1000px; }
+.bva-charts figure { margin: 0; border: 1px solid var(--line); border-radius: var(--radius); padding: .6rem .75rem; background: var(--surface); min-width: 0; }
+.bva-charts figcaption { display: flex; flex-wrap: wrap; gap: .1rem .9rem; font-size: 12px; color: var(--text-2); }
+.bva-charts figcaption strong { flex: 1 0 100%; font-size: 14px; color: var(--text); }
+.bva-key i, .bva-tip i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: .35rem; vertical-align: -1px; }
+.bva-charts i.bud { background: #8a94a6; } .bva-charts i.act { background: var(--accent); }
+.bva-charts svg { display: block; width: 100%; height: auto; margin-top: .3rem; }
+.bva-charts svg text { font-size: 11px; fill: var(--text-3); } .bva-charts svg .val { fill: var(--text); font-weight: 600; }
+.bva-charts .bud { fill: #8a94a6; } .bva-charts .act { fill: var(--accent); }
+.bva-charts .grid { stroke: var(--line); } .bva-charts .zero { stroke: var(--text-3); }
+.bva-charts .hit { fill: transparent; outline: none; } .bva-charts .hit:hover, .bva-charts .hit:focus { fill: var(--accent); fill-opacity: .08; }
+.bva-tip { position: absolute; z-index: 5; pointer-events: none; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-s); box-shadow: var(--shadow-2); padding: .4rem .6rem; font-size: 12px; white-space: nowrap; }
+#main .sb-report table.sb-table td.num.c-good, #main .sb-report table.sb-table td.num.c-good a { color: var(--success); font-weight: 600; }
+#main .sb-report table.sb-table td.num.c-bad, #main .sb-report table.sb-table td.num.c-bad a { color: var(--danger); font-weight: 600; }
+table.sb-table td.num.txt { font-size: .92em; white-space: nowrap; }
+.bd-entry { display: grid; gap: .45rem; margin-bottom: .6rem; }
+.bd-entry p { margin: 0; }
+.bd-pcts label { display: grid; gap: 1px; font-size: var(--fs-caption); color: var(--text-3); }
+.bd-pcts input { width: 4rem; text-align: right; }
+.bd-page .actions .menu-wrap .menu { top: calc(100% + 4px); bottom: auto; }
+table.bd-grid thead small { display: block; font-weight: 400; color: var(--text-3); }
+table.bd-grid.bd-few { min-width: 0; width: auto; }
+table.bd-grid.bd-few td.num, table.bd-grid.bd-few th.num { min-width: 8rem; }
+
 /* == css/nav.css == */
 /* OfflineBooks US — QuickBooks-style hover-triggered flyout navigation.
    Primary items stay in the rail; hovering a group opens a floating submenu
