@@ -128,7 +128,7 @@
   // rows that only hold tick boxes (deposits, reconcile, pay bills…) take the cursor too; Space ticks them
   const TEXTY = 'input:not([type=checkbox]):not([type=radio]), select, textarea';
   const rowList = () => [...document.querySelectorAll('#main table.data tbody tr, #main table.statement tbody tr, #main table.sb-table tbody tr:not(.r-gap), #main table.tbl tbody tr, #main .ledger-table tbody tr, #main table.bf-table tbody tr, #main ul.report-links > li, #main [data-kbrow]')]
-    .filter((tr) => tr.offsetParent !== null && !tr.querySelector(TEXTY) && !tr.closest('form.txform') && !tr.classList.contains('vr-line') && !tr.closest('.modal'));
+    .filter((tr) => tr.offsetParent !== null && !tr.querySelector(TEXTY) && !tr.closest('form.txform') && !tr.closest('.bd-grid') && !tr.classList.contains('vr-line') && !tr.closest('.modal'));
   function cursorIndex() { return rowList().findIndex((tr) => tr.classList.contains('kb-row')); }
   function setCursor(i, focusScroll) {
     const rows = rowList(); if (!rows.length) return false;

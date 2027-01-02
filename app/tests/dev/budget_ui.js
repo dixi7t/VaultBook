@@ -45,6 +45,33 @@ let fail = 0, n = 0; const ok = (v, m, i) => { n++; if (!v) fail++; console.log(
   await cell(car, 1).fill('30'); await wait(60); ok(await ev(() => OB.ui.dirty), 'Typing marks the budget unsaved');
   await go('#/budget/' + id); await mode('months'); await shot('2-budget-entry-months');
 
+  /* ---- moving between the boxes by keyboard (1.93.1) ---- */
+  const press = async (...ks) => { for (const k of ks) await pg.keyboard.press(k); }, rows = await pg.locator('.bd-grid tr[data-row]').evaluateAll((x) => x.map((r) => r.dataset.row));
+  const at = () => ev(() => { const a = document.activeElement, r = a.closest('tr[data-row]'); return r && a.classList.contains('bd-in') ? r.dataset.row + ':' + a.dataset.c : a.tagName; });
+  const is = async (r, c, m) => { const v = await at(); ok(v === rows[r] + ':' + c, m, [v, rows[r] + ':' + c]); };
+  await ev(() => { document.activeElement.blur(); document.getElementById('main').focus(); });
+  await press('ArrowDown'); await is(0, 0, 'An arrow key goes into the first box when no box is selected');
+  ok(!(await pg.locator('.bd-grid .kb-row').count()), 'Heading and total rows do not take the yellow row cursor');
+  await press('ArrowRight', 'ArrowRight'); await is(0, 2, 'Right arrow moves one month on');
+  await press('ArrowDown'); await is(1, 2, 'Down arrow moves to the next account'); await press('ArrowLeft'); await is(1, 1, 'Left arrow moves one month back');
+  await press('ArrowUp'); await is(0, 1, 'Up arrow moves to the account above'); await press('ArrowUp'); await is(0, 1, 'and stays on the first account');
+  const nInc = await pg.locator('tr[data-type=income]').count(); for (let i = 0; i < nInc; i++) await press('ArrowDown'); await is(nInc, 1, 'Down arrow passes total and heading rows');
+  await press('ArrowUp', 'ArrowRight'); await pg.keyboard.type('1234'); await press('ArrowRight'); await is(nInc - 1, 3, 'Right arrow leaves a box after typing');
+  ok(await cell(rows[nInc - 1], 2).inputValue() === '1,234.00', 'and keeps the amount typed', await cell(rows[nInc - 1], 2).inputValue());
+  await pg.keyboard.type('56'); await press('ArrowLeft'); await is(nInc - 1, 3, 'Left arrow still moves inside an amount being typed'); await pg.keyboard.type('7'); await press('ArrowDown');
+  ok(await cell(rows[nInc - 1], 3).inputValue() === '576.00', 'so it can be corrected', await cell(rows[nInc - 1], 3).inputValue());
+  await press('Enter'); await is(nInc + 1, 3, 'Enter goes down'); await press('Shift+Enter'); await is(nInc, 3, 'Shift+Enter goes up'); await press('Tab'); await is(nInc, 4, 'Tab goes right');
+  const seen = () => ev(() => { const a = document.activeElement, r = a.getBoundingClientRect(); return [[r.left + 3, r.top + 3], [r.right - 3, r.bottom - 3]].every(([x, y]) => document.elementFromPoint(x, y) === a); });
+  for (let i = 0; i < 12; i++) await press('ArrowRight'); await is(nInc, 12, 'Right arrow stops at the Total box'); ok(await seen(), 'which is scrolled into view');
+  for (let i = 0; i < 12; i++) await press('ArrowLeft'); await is(nInc, 0, 'Left arrow comes back to January'); ok(await seen(), 'and January is not hidden under the account names');
+  for (let i = 0; i < rows.length; i++) await press('ArrowDown'); await is(rows.length - 1, 0, 'Down arrow reaches the last account'); ok(await seen(), 'in view');
+  for (let i = 0; i < rows.length; i++) await press('ArrowUp'); await is(0, 0, 'Up arrow returns to the first'); ok(await seen(), 'and it is not hidden under the headings');
+  for (const [m, last] of [['quarters', 3], ['single', 0], ['half', 0], ['year', 0]]) {
+    await mode(m); await press('ArrowDown'); await is(0, 0, 'Down arrow goes from the "' + m + '" button into the boxes');
+    for (let i = 0; i <= last; i++) await press('ArrowRight'); await press('ArrowDown'); await is(1, last, 'and arrows move between boxes there');
+  }
+  await mode('months');
+
   /* ---- report ---- */
   await go('#/report/bva?budget=' + id);
   ok(await pg.locator('.bva-charts figure').count() === 3 && await pg.locator('.bva-tile').count() === 6, 'Report opens on the summary with 3 charts'); await shot('3-summary');

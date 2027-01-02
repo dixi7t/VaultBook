@@ -589,3 +589,7 @@ Next: the user loads the demo company from the start screen (Alt+L) and reviews 
 ### 2027-01-02 — BVA — Budget entry modes and Budget vs. Actuals views (1.93.0)
 - New `app/js/budget.js` (pure helpers: splits, copy, CSV) and `app/js/ui-bva.js` (periods, views, flag, charts); budget editor in `ui-planning.js`; `R.statement` `layout:'diff'`, `R.budgetFlag`, `R.statementTotals`, `R.budgetSeries` in `statements.js`; tones in `report-model.js`. DATA_VERSION unchanged. See DEC-070.
 - Next: user reviews the pull request; then the date-dependent tests VI-06 and customize_ui, which also fail on main.
+
+### 2027-01-02 — BVA — Keyboard movement in the budget grid (1.93.1)
+- User report: "NOT ABLE TO MOVE BETWEEN BOXES THROUGH KEYBOARD". Cause: the grid handled only Enter and Tab, and with no box focused the arrow keys moved the list row cursor (`ui-keys.js` `rowList`) over the heading and total rows.
+- `ui-planning.js`: arrow keys between boxes, entry into the grid, scrolling clear of the fixed headings. `ui-keys.js`: `.bd-grid` rows are not in `rowList`.
